@@ -1,0 +1,14 @@
+version: "2"
+run:
+  go: "1.26"
+linters:
+  default: standard
+  settings:
+    staticcheck:
+      checks: [all, -ST1005]
+  exclusions:
+    rules:
+      - path: _test\.go
+        linters: [errcheck]
+      - linters: [errcheck]
+        source: '(\.Close\(\)|fmt\.Fprint)'

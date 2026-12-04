@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+artifact=${1:-dist/alpine-minimal/disk.qcow2}
+timeout_seconds=${CRAMPON_BOOT_TIMEOUT:-120}
+qemu=${QEMU_SYSTEM_X86_64:-qemu-system-x86_64}
+ovmf_code=${OVMF_CODE:-/usr/share/edk2/ovmf/OVMF_CODE.fd}
+ovmf_vars=${OVMF_VARS:-/usr/share/edk2/ovmf/OVMF_VARS.fd}
+
+for required in "$artifact" "$ovmf_code" "$ovmf_vars"; do
+    if [[ ! -r "$required" ]]; then
+        echo "boot test: cannot read $required" >&2
+        exit 2
+    fi
+done
+command -v "$qemu" >/dev/null || { echo "boot test: $qemu is not installed" >&2; exit 2; }
+command -v timeout >/dev/null || { echo "boot test: timeout is not installed" >&2; exit 2; }
+
+work=$(mktemp -d -t crampon-boot.XXXXXXXX)
+vm_pid=
+cleanup() {
+    if [[ -n "$vm_pid" ]] && kill -0 "$vm_pid" 2>/dev/null; then
+        kill "$vm_pid" 2>/dev/null || true
+        wait "$vm_pid" 2>/dev/null || true
+    fi
+    rm -rf -- "$work"
+}
+trap cleanup EXIT
+cp --reflink=auto -- "$artifact" "$work/disk.qcow2"
+cp -- "$ovmf_vars" "$work/OVMF_VARS.fd"
+
+set +e
+timeout --signal=TERM --kill-after=10 "$timeout_seconds" \
+    "$qemu" \
+    -machine q35,accel=kvm:tcg \
+    -cpu host \
+    -smp 2 \
+    -m 512M \
+    -nodefaults \
+    -drive "if=pflash,format=raw,unit=0,readonly=on,file=$ovmf_code" \
+    -drive "if=pflash,format=raw,unit=1,file=$work/OVMF_VARS.fd" \
+    -drive "if=virtio,format=qcow2,file=$work/disk.qcow2" \
+    -device virtio-rng-pci \
+    -chardev stdio,id=serial0,signal=off \
+    -device isa-serial,chardev=serial0 \
+    -display none \
+    -monitor none \
+    -no-reboot </dev/null >"$work/console.log" 2>&1 &
+vm_pid=$!
+while kill -0 "$vm_pid" 2>/dev/null; do
+    if grep -q 'alpine-minimal login:' "$work/console.log"; then
+        kill "$vm_pid" 2>/dev/null || true
+        break
+    fi
+    sleep 0.25
+done
+wait "$vm_pid"
+status=$?
+vm_pid=
+set -e
+
+if ! grep -Eq 'Welcome to Alpine Linux|alpine-minimal login:' "$work/console.log"; then
+    echo "boot test: Alpine did not reach userspace (QEMU status $status)" >&2
+    tail -n 120 "$work/console.log" >&2
+    exit 1
+fi
+if ! grep -q 'alpine-minimal login:' "$work/console.log"; then
+    echo "boot test: login prompt was not reached (QEMU status $status)" >&2
+    tail -n 120 "$work/console.log" >&2
+    exit 1
+fi
+
+kernel=$(sed -n 's/.*Linux version \([^ ]*\).*/\1/p' "$work/console.log" | head -n1)
+echo "boot test passed: UEFI fallback loader reached Alpine ${kernel:+(kernel $kernel)}"

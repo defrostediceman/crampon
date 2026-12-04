@@ -1,0 +1,59 @@
+--- a/alpine-make-vm-image
++++ b/alpine-make-vm-image
+@@ -218,6 +218,7 @@
+ create_gpt() {
+ 	local dev="$1"
+ 	local mode="$2"
++	local esp_size="${CRAMPON_ESP_SIZE:-128M}"
+ 
+ 	case "$mode" in
+ 		BIOS) printf '%s\n' \
+@@ -226,7 +227,7 @@
+ 			| sfdisk "$dev" ;;
+ 		UEFI) printf '%s\n' \
+ 			'label: gpt' \
+-			'name=efi,type=U,size=128M,bootable' \
++			"name=efi,type=U,size=$esp_size,bootable" \
+ 			'name=system,type=L' \
+ 			| sfdisk "$dev" ;;
+ 		*) die "Invalid mode: $mode" ;;
+@@ -483,8 +484,10 @@
+ [ $# -eq 0 ] || { SCRIPT=$(realpath "$1"); shift; }
+ 
+ if [ "$CLEANUP" != 'no' ]; then
+-	trap 'cleanup; exit 0' EXIT
+-	trap 'cleanup; exit 130' HUP INT TERM
++	trap 'status=$?; cleanup; exit $status' EXIT
++	trap 'trap - EXIT; cleanup; exit 129' HUP
++	trap 'trap - EXIT; cleanup; exit 130' INT
++	trap 'trap - EXIT; cleanup; exit 143' TERM
+ fi
+ 
+ #-----------------------------------------------------------------------
+@@ -610,13 +613,14 @@
+ prepare_chroot .
+ 
+ #-----------------------------------------------------------------------
+-einfo "Installing kernel linux-$KERNEL_FLAVOR"
++kernel_package="${CRAMPON_KERNEL_PACKAGE:-linux-$KERNEL_FLAVOR}"
++einfo "Installing kernel $kernel_package"
+ 
+ if [ "$KERNEL_FLAVOR" = 'virt' ]; then
+-	_apk add --root . linux-$KERNEL_FLAVOR
++	_apk add --root . "$kernel_package"
+ else
+ 	# Avoid installing *all* linux-firmware-* packages (see #21).
+-	_apk add --root . linux-$KERNEL_FLAVOR linux-firmware-none
++	_apk add --root . "$kernel_package" linux-firmware-none
+ fi
+ 
+ #-----------------------------------------------------------------------
+@@ -711,7 +715,7 @@
+ 	[ "$FS_SKEL_CHOWN" ] \
+ 		&& rsync_opts="--chown $FS_SKEL_CHOWN" \
+ 		|| rsync_opts='--numeric-ids'
+-	rsync --archive --info=NAME2 --whole-file $rsync_opts "$FS_SKEL_DIR"/ . >&2
++	rsync --archive --no-perms --no-owner --no-group --info=NAME2 --whole-file $rsync_opts "$FS_SKEL_DIR"/ . >&2
+ 
+ 	# rsync may modify perms of the rootfs dir itself, so make sure it's correct.
+ 	install -d -m 0755 -o root -g root .

@@ -1,0 +1,32 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "dependencyDashboard": true,
+  "labels": ["dependencies"],
+  "packageRules": [
+    {
+      "matchManagers": ["gomod"],
+      "groupName": "Go dependencies",
+      "automerge": false
+    },
+    {
+      "matchManagers": ["github-actions"],
+      "pinDigests": true,
+      "automerge": false
+    },
+    {
+      "matchDatasources": ["docker"],
+      "pinDigests": true,
+      "automerge": false
+    }
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^third_party/alpine-make-vm-image/provenance\\.toml$/"],
+      "matchStrings": ["tag = \\\"(?<currentValue>v[0-9.]+)\\\""],
+      "depNameTemplate": "alpinelinux/alpine-make-vm-image",
+      "datasourceTemplate": "github-tags"
+    }
+  ]
+}

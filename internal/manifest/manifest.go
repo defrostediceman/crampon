@@ -1,0 +1,171 @@
+// Package manifest records build provenance, inventory, and artifact digests.
+package manifest
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/defrostediceman/crampon/internal/alpine"
+	"github.com/defrostediceman/crampon/internal/config"
+	"github.com/defrostediceman/crampon/internal/staging"
+)
+
+type Document struct {
+	ManifestVersion int               `json:"manifest_version"`
+	FrontendVersion string            `json:"frontend_version"`
+	SchemaVersion   int               `json:"schema_version"`
+	BuiltAt         time.Time         `json:"built_at"`
+	Backend         Backend           `json:"backend"`
+	Alpine          alpine.Resolution `json:"alpine"`
+	Effective       config.Summary    `json:"effective"`
+	ConfigSHA256    string            `json:"config_sha256"`
+	Inputs          []staging.Input   `json:"inputs"`
+	Packages        []string          `json:"packages"`
+	Guest           Guest             `json:"guest"`
+	Image           Image             `json:"image"`
+	Checks          []string          `json:"checks"`
+	BootTested      bool              `json:"boot_tested"`
+}
+type Guest struct {
+	KernelRelease string `json:"kernel_release"`
+	RootUUID      string `json:"root_uuid"`
+}
+type Backend struct {
+	Repository      string `json:"repository"`
+	Commit          string `json:"commit"`
+	OriginalSHA256  string `json:"original_sha256"`
+	EffectiveSHA256 string `json:"effective_sha256"`
+	PatchID         string `json:"patch_id"`
+	APKToolsVersion string `json:"apk_tools_version"`
+	APKToolsSHA256  string `json:"apk_tools_sha256"`
+	TrustMaterialID string `json:"trust_material_id"`
+}
+type Image struct {
+	File          string `json:"file"`
+	Format        string `json:"format"`
+	VirtualSize   uint64 `json:"virtual_size"`
+	AllocatedSize int64  `json:"allocated_size"`
+	SHA256        string `json:"sha256"`
+}
+
+func New(frontend string, cfg *config.Config, res alpine.Resolution, inputs []staging.Input, packages []string, guest Guest, imagePath string, backend Backend) (*Document, error) {
+	configHash, err := hashFile(cfg.SourcePath)
+	if err != nil {
+		return nil, err
+	}
+	if inputs == nil {
+		inputs = []staging.Input{}
+	}
+	imageHash, err := hashFile(imagePath)
+	if err != nil {
+		return nil, err
+	}
+	info, err := os.Stat(imagePath)
+	if err != nil {
+		return nil, err
+	}
+	allocated := info.Size()
+	if stat, ok := info.Sys().(*syscall.Stat_t); ok {
+		allocated = stat.Blocks * 512
+	}
+	virtual, err := config.ParseSize(cfg.Image.Size)
+	if err != nil {
+		return nil, err
+	}
+	return &Document{ManifestVersion: 1, FrontendVersion: frontend, SchemaVersion: cfg.SchemaVersion, BuiltAt: time.Now().UTC(), Backend: backend, Alpine: res, Effective: cfg.Summary(), ConfigSHA256: configHash, Inputs: inputs, Packages: packages, Guest: guest, Image: Image{File: filepath.Base(imagePath), Format: cfg.Image.Format, VirtualSize: virtual, AllocatedSize: allocated, SHA256: imageHash}, Checks: []string{"backend completed cleanup", "guest report parsed", "requested packages present", "image exists and is non-empty", "checksums generated"}, BootTested: false}, nil
+}
+
+func ReadGuestReport(path string) (Guest, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return Guest{}, err
+	}
+	defer f.Close()
+	var report Guest
+	decoder := json.NewDecoder(io.LimitReader(f, 64<<10))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&report); err != nil {
+		return Guest{}, fmt.Errorf("decode guest report: %w", err)
+	}
+	valid := func(value string) bool {
+		return value != "" && !strings.ContainsAny(value, "\x00\r\n\t \"\\")
+	}
+	if !valid(report.KernelRelease) || !valid(report.RootUUID) {
+		return Guest{}, errors.New("guest report contains invalid kernel release or root UUID")
+	}
+	return report, nil
+}
+
+func Write(dir string, doc *Document) error {
+	path := filepath.Join(dir, "manifest.json")
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	enc := json.NewEncoder(f)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(doc); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return WriteChecksums(dir, []string{doc.Image.File, "manifest.json"})
+}
+
+func WriteChecksums(dir string, names []string) error {
+	sort.Strings(names)
+	f, err := os.OpenFile(filepath.Join(dir, "SHA256SUMS"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		sum, err := hashFile(filepath.Join(dir, name))
+		if err != nil {
+			_ = f.Close()
+			return err
+		}
+		if _, err := fmt.Fprintf(f, "%s  %s\n", sum, name); err != nil {
+			_ = f.Close()
+			return err
+		}
+	}
+	return f.Close()
+}
+func hashFile(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+func ReadPackages(path string) ([]string, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, s := range strings.Split(string(b), "\n") {
+		if s != "" {
+			out = append(out, s)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
