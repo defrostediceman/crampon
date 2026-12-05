@@ -1,5 +1,8 @@
 # Architecture
 
+This document describes the implementation boundary. For user-facing settings,
+see the [configuration reference](configuration.md).
+
 ```text
 image.toml
     │ strict decode, defaults, offline validation
