@@ -71,15 +71,15 @@ func TestPublishNoReplace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	artifact := filepath.Join(work, "artifact")
-	if err := os.Mkdir(artifact, 0o700); err != nil {
+	artefact := filepath.Join(work, "artefact")
+	if err := os.Mkdir(artefact, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(artifact, "marker"), []byte("ok"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(artefact, "marker"), []byte("ok"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	final := filepath.Join(parent, "final")
-	if err := publishNoReplace(work, artifact, final); err != nil {
+	if err := publishNoReplace(work, artefact, final); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(final, "marker")); err != nil {
@@ -90,7 +90,7 @@ func TestPublishNoReplace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	second := filepath.Join(secondWork, "artifact")
+	second := filepath.Join(secondWork, "artefact")
 	if err := os.Mkdir(second, 0o700); err != nil {
 		t.Fatal(err)
 	}

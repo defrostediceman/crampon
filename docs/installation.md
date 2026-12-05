@@ -58,6 +58,6 @@ crampon validate --json examples/minimal.toml
 sudo crampon build examples/minimal.toml
 ```
 
-Validation is offline, unprivileged, and non-mutating. A build repeats the same
-validation and then performs host preflight. Crampon refuses an existing output
-directory and has no overwrite option.
+Validation is offline, unprivileged, and does not change anything. A build
+repeats the same validation and then checks the host. Crampon refuses an
+existing output directory and has no overwrite option.

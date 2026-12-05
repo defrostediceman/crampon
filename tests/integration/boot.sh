@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-artifact=${1:-dist/alpine-minimal/disk.qcow2}
+image=${1:-dist/alpine-minimal/disk.qcow2}
 timeout_seconds=${CRAMPON_BOOT_TIMEOUT:-120}
 qemu=${QEMU_SYSTEM_X86_64:-qemu-system-x86_64}
 ovmf_code=${OVMF_CODE:-/usr/share/edk2/ovmf/OVMF_CODE.fd}
 ovmf_vars=${OVMF_VARS:-/usr/share/edk2/ovmf/OVMF_VARS.fd}
 
-for required in "$artifact" "$ovmf_code" "$ovmf_vars"; do
+for required in "$image" "$ovmf_code" "$ovmf_vars"; do
     if [[ ! -r "$required" ]]; then
         echo "boot test: cannot read $required" >&2
         exit 2
@@ -26,7 +26,7 @@ cleanup() {
     rm -rf -- "$work"
 }
 trap cleanup EXIT
-cp --reflink=auto -- "$artifact" "$work/disk.qcow2"
+cp --reflink=auto -- "$image" "$work/disk.qcow2"
 cp -- "$ovmf_vars" "$work/OVMF_VARS.fd"
 
 set +e

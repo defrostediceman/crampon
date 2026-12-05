@@ -1,4 +1,4 @@
-// Package build runs the pinned image backend and publishes verified artifacts.
+// Package build runs the pinned image backend and publishes verified artefacts.
 package build
 
 import (
@@ -86,12 +86,12 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 	if err := os.Chmod(apkPath, 0o700); err != nil {
 		return err
 	}
-	artifact := filepath.Join(work, "artifact")
-	if err := os.Mkdir(artifact, 0o700); err != nil {
+	artefact := filepath.Join(work, "artefact")
+	if err := os.Mkdir(artefact, 0o700); err != nil {
 		return err
 	}
 	imageName := "disk." + cfg.Image.Format
-	imagePath := filepath.Join(artifact, imageName)
+	imagePath := filepath.Join(artefact, imageName)
 	args := backendArgs(cfg, stage, keysDir, imagePath)
 	env := []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C", "LC_ALL=C", "HOME=/root", "INSTALL_HOST_PKGS=no", "APK=" + apkPath, "APK_OPTS=--no-progress", "CRAMPON_ESP_SIZE=512M", "CRAMPON_KERNEL_PACKAGE=" + kernelPackage(cfg)}
 	fmt.Fprintln(opts.Stderr, "starting pinned alpine-make-vm-image backend")
@@ -116,13 +116,13 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 	if err != nil {
 		return err
 	}
-	if err := manifest.Write(artifact, doc); err != nil {
+	if err := manifest.Write(artefact, doc); err != nil {
 		return err
 	}
-	if err := chownForInvoker(artifact); err != nil {
+	if err := chownForInvoker(artefact); err != nil {
 		return err
 	}
-	if err := publishNoReplace(work, artifact, cfg.Image.OutputDir); err != nil {
+	if err := publishNoReplace(work, artefact, cfg.Image.OutputDir); err != nil {
 		return err
 	}
 	cleanup = true
@@ -278,7 +278,7 @@ func acquireLock() (*os.File, error) {
 	}
 	return f, nil
 }
-func publishNoReplace(work, artifact, final string) error {
+func publishNoReplace(work, artefact, final string) error {
 	parent := filepath.Dir(final)
 	parentFD, err := unix.Open(parent, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
@@ -290,8 +290,8 @@ func publishNoReplace(work, artifact, final string) error {
 		return err
 	}
 	defer func() { _ = unix.Close(workFD) }()
-	if err := unix.Renameat2(workFD, filepath.Base(artifact), parentFD, filepath.Base(final), unix.RENAME_NOREPLACE); err != nil {
-		return fmt.Errorf("publish artifact: %w", err)
+	if err := unix.Renameat2(workFD, filepath.Base(artefact), parentFD, filepath.Base(final), unix.RENAME_NOREPLACE); err != nil {
+		return fmt.Errorf("publish artefact: %w", err)
 	}
 	return nil
 }

@@ -289,7 +289,7 @@ func validateUsers(c *Config, add func(string, ...any)) {
 		}
 	}
 	if c.SSH.Enabled && !keyed {
-		add("ssh.enabled: requires a non-root user with an authorized key")
+		add("ssh.enabled: requires a non-root user with an authorised key")
 	}
 }
 

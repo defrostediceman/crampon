@@ -5,16 +5,17 @@ hooks run as guest root while the image is mounted; a chroot is an installation
 mechanism, not a boundary for hostile code. Run Crampon only on a trusted build
 host.
 
-The frontend limits ambient influence by:
+The frontend limits unexpected input from the host by:
 
 - strictly validating TOML and local paths;
-- snapshotting inputs into a private work directory;
-- invoking a peeled-commit backend with original and effective source hashes;
+- copying inputs into a private work directory;
+- using a backend pinned to an exact commit and checking its source hashes;
 - verifying the pinned APK bootstrap before execution;
 - supplying explicit Alpine signing keys and repository files;
-- using an allowlisted child environment;
+- passing only a defined set of environment variables to the backend;
 - retaining upstream mount and NBD cleanup;
-- publishing with an atomic no-replace rename only after verification.
+- moving completed output into place only after verification, without
+  overwriting an existing directory.
 
 The backend, container images, Go dependencies, and GitHub Actions are pinned.
 Stable Alpine repositories are still moving package sets. `manifest.json`

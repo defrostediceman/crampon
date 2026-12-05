@@ -1,7 +1,7 @@
 # Development
 
 The Go toolchain is pinned in `go.mod`. Release binaries use `CGO_ENABLED=0`,
-`-trimpath`, and `-buildvcs=false`. `just` is the orchestration interface:
+`-trimpath`, and `-buildvcs=false`. `just` runs project tasks:
 
 ```sh
 just test          # unprivileged unit tests
@@ -19,15 +19,15 @@ just release       # release binary and checksums
 
 Ordinary tests must not require root, attach NBD devices, or perform image
 builds. Privileged build, cancellation, and boot checks belong in disposable
-Linux builders. Never report a mocked runner as an image or boot test; preserve
-the published base and boot a copy.
+Linux builders. A mocked runner does not count as an image or boot test. Keep
+the published base unchanged and boot a copy.
 
 ## Dependency management
 
 Go modules and tools are pinned in `go.mod`. OCI images use digest references,
 GitHub Actions use commit references, and Renovate tracks updates. The embedded
-backend records its tag, peeled commit, original/effective hashes, patch ID, APK
-bootstrap checksum, and trust-material identifier.
+backend records its tag, exact commit, original and patched hashes, patch ID,
+APK bootstrap checksum, and signing-key identifier.
 
 Verify all external pins with:
 
@@ -42,11 +42,11 @@ just deps-verify
 just deps-update-upstream v0.13.5
 ```
 
-The updater resolves annotated tags to their peeled commit, downloads by that
-immutable commit, reapplies the checked-in adapter patch, and refreshes source
-and provenance hashes. It refuses the update if the patch no longer applies.
+The updater finds the exact commit to which an annotated tag points, downloads
+that commit, reapplies the checked-in patch, and refreshes the source records
+and hashes. It refuses the update if the patch no longer applies.
 
-After the mechanical update:
+After the updater finishes:
 
 1. verify the upstream commit and original SHA-256;
 2. review or refresh the narrow adapter patch and effective SHA-256;

@@ -16,20 +16,20 @@ Crampon does not invoke `sudo` itself.
 
 The host must expose the Linux NBD module before a build begins. Load and
 configure it according to the host distribution, then confirm that
-`/sys/module/nbd` and `/dev/nbd*` exist. Crampon deliberately does not mutate
-kernel-module state.
+`/sys/module/nbd` and `/dev/nbd*` exist. Crampon deliberately does not change
+the set of loaded kernel modules.
 
 ## Missing host utilities
 
-Preflight reports every required executable it cannot find. Install the
-distribution packages providing QEMU image/NBD tools, util-linux disk tools,
-ext4 and FAT filesystem tools, mount utilities, and rsync. See
+Before building, Crampon reports every required command it cannot find. Install
+the distribution packages that provide QEMU image and NBD tools, disk tools,
+ext4 and FAT file-system tools, mount utilities, and rsync. See
 [installation.md](installation.md) for the command list.
 
 ## Output directory already exists
 
 Crampon has no overwrite mode. Choose another `image.output_dir`, archive the
-existing artifact, or remove it deliberately before rebuilding. This protects a
+existing artefact, or remove it deliberately before rebuilding. This protects a
 successful image from a partial or accidental replacement.
 
 ## Package or kernel is unavailable

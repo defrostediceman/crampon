@@ -94,8 +94,8 @@ image-build config=config:
     sudo {{ dist }}/{{ binary }} build {{ config }}
 
 [group('integration')]
-boot-test artifact="dist/alpine-minimal/disk.qcow2":
-    tests/integration/boot.sh {{ artifact }}
+boot-test image="dist/alpine-minimal/disk.qcow2":
+    tests/integration/boot.sh {{ image }}
 
 [private]
 checksums:

@@ -13,12 +13,13 @@ branch = "v3.25" # also v3.24, v3.23, edge, or latest-stable
 Named branches stay on that branch. Point releases such as `v3.25.1` are
 rejected because repositories are organised by release branch.
 
-`latest-stable` is resolved once at build time using release metadata from the
-configured mirror. The resolved named branch and metadata digest are recorded
-in `manifest.json`; the guest repository file never retains the floating alias.
+`latest-stable` is resolved once at build time using release data from the
+configured mirror. The resolved branch and release-data checksum are recorded
+in `manifest.json`. The guest repository file contains the named branch rather
+than `latest-stable`.
 
 Use a different image name or output directory for each parallel release
-build, because Crampon never overwrites an existing artifact directory.
+build, because Crampon never overwrites an existing artefact directory.
 
 ## Official repositories
 
@@ -45,9 +46,9 @@ for stable branches. Crampon generates final URLs from the HTTPS mirror,
 resolved branch, and repository names.
 
 Arbitrary third-party repository URLs and signing keys are not supported by the
-v1 schema. A trusted build hook can modify APK configuration as an escape hatch,
-but that is not the declarative, verified repository model. First-class support
-requires explicit repository URLs, snapshotted trust keys, manifest provenance,
+v1 schema. A trusted build hook can modify APK configuration when necessary,
+but Crampon cannot validate that approach. Direct support requires explicit
+repository URLs, saved copies of trust keys, source details in the manifest,
 and conflict tests.
 
 ## Packages
@@ -89,6 +90,5 @@ the final package inventory; an unavailable combination fails rather than
 silently floating or mixing branches.
 
 Not every kernel family exists in every Alpine branch. Crampon v1 accepts all
-three variants, while the release's real UEFI boot qualification currently
-covers Alpine v3.25 with `linux-virt`. Treat other branch/flavour combinations
-as requiring integration qualification for your environment.
+three variants, but the release has only been tested to boot Alpine v3.25 with
+`linux-virt`. Test other branch and flavour combinations in your environment.

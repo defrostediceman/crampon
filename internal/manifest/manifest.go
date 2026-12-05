@@ -1,4 +1,4 @@
-// Package manifest records build provenance, inventory, and artifact digests.
+// Package manifest records source details, inventory, and artefact checksums.
 package manifest
 
 import (
