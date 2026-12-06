@@ -28,7 +28,7 @@ func TestResolveTestTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, target := range []string{dir, image} {
-		got, err := ResolveTestTarget(target)
+		got, err := ResolveTestTarget(target, nil)
 		if err != nil || got.Image != image || got.Arch != "aarch64" || got.Format != "vhdx" || got.SHA256 != goodSum {
 			t.Fatalf("%s: %+v %v", target, got, err)
 		}
@@ -44,7 +44,7 @@ func TestResolveTestTargetRejectsHostileManifests(t *testing.T) {
 	} {
 		dir := t.TempDir()
 		writeManifest(t, dir, m[0], m[1], m[2])
-		if _, err := ResolveTestTarget(dir); err == nil {
+		if _, err := ResolveTestTarget(dir, nil); err == nil {
 			t.Fatalf("%s: accepted", name)
 		}
 	}

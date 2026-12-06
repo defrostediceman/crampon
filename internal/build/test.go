@@ -34,13 +34,14 @@ type TestTarget struct {
 // seedFiles are the NoCloud files a seed directory may hold.
 var seedFiles = []string{"meta-data", "user-data", "network-config", "vendor-data"}
 
-// ResolveTestTarget finds the image to boot: the output of a configuration,
-// or an output directory (or a file in one). The image is the one its
-// manifest.json names, which must be a plain file name in that directory.
-func ResolveTestTarget(target string) (*TestTarget, error) {
+// ResolveTestTarget finds the image to boot: the output of a configuration
+// (with the same overrides it was built with), or an output directory (or a
+// file in one). The image is the one its manifest.json names, which must be a
+// plain file name in that directory.
+func ResolveTestTarget(target string, overrides []string) (*TestTarget, error) {
 	dir, mirror := target, defaultMirror
 	if strings.HasSuffix(target, ".toml") {
-		cfg, err := config.Load(target)
+		cfg, err := config.LoadWith(target, overrides)
 		if err != nil {
 			return nil, fmt.Errorf("configuration invalid: %w", err)
 		}
@@ -102,6 +103,9 @@ func Test(ctx context.Context, t *TestTarget, o backend.TestOptions, client *htt
 		if o.CIDATA, err = copySeed(o.CIDATA, filepath.Join(work, "cidata")); err != nil {
 			return err
 		}
+	}
+	if o.Cache != "" {
+		o.Cache = cacheFor(Options{CacheDir: o.Cache}, backend.HostArch(), stderr)
 	}
 	boot, err := bootstrap(ctx, client, filepath.Join(work, "backend"), t.Mirror, resolution.Branch)
 	if err != nil {

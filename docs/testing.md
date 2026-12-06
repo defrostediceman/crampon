@@ -24,6 +24,8 @@ which is slower but needs nothing extra.
 | --- | --- | --- |
 | `--expect regex` | none | Regular expression (Go RE2 syntax) that must also appear on the console, such as a first-boot script's output. |
 | `--timeout seconds` | `300` | How long to wait. |
+| `--set table.key=value` | none | With a configuration, the same overrides it was built with, so the test finds that build's output. |
+| `--no-cache` | off | Neither use nor fill the package cache for QEMU's packages (see [installation](installation.md)). |
 | `--cidata dir` | none | Attach a NoCloud seed: the `meta-data`, `user-data`, `network-config` and `vendor-data` files in the directory (regular files only; nothing else is copied) as a read-only FAT disk labelled `cidata`. |
 
 The disk copy is enlarged by 1 GiB first, as a VM's disk often is, so an

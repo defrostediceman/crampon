@@ -31,7 +31,7 @@ var (
 	// linux-pam, linux-headers) are ordinary packages.
 	kernelPackageRE = regexp.MustCompile(`^linux-(virt|lts|stable|edge|rpi[0-9]*)$`)
 	versionRE       = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9+_.~-]*-r[0-9]+$`)
-	reservedPaths   = []string{"/boot", "/dev", "/proc", "/run", "/sys", "/mnt", "/etc/apk", "/etc/passwd", "/etc/group", "/etc/shadow", "/etc/hostname", "/etc/network", "/etc/ssh", "/etc/localtime", "/etc/timezone", "/etc/alpine-release", "/etc/default/grub", "/etc/init.d/crampon-first-boot", "/etc/init.d/crampon-growroot", "/usr/libexec/crampon", "/var/lib/crampon"}
+	reservedPaths   = []string{"/boot", "/dev", "/proc", "/run", "/sys", "/mnt", "/etc/apk", "/etc/passwd", "/etc/group", "/etc/shadow", "/etc/hostname", "/etc/network", "/etc/ssh", "/etc/localtime", "/etc/timezone", "/etc/alpine-release", "/etc/default/grub", "/etc/update-grub.conf", "/etc/init.d/crampon-first-boot", "/etc/init.d/crampon-growroot", "/usr/libexec/crampon", "/var/lib/crampon"}
 )
 
 // ImageFormats are the disk image formats Crampon writes: qcow2 and raw for
@@ -46,7 +46,12 @@ const (
 	maxFileID = 65535
 )
 
-func Load(path string) (*Config, error) {
+// Load loads and validates the configuration at path.
+func Load(path string) (*Config, error) { return LoadWith(path, nil) }
+
+// LoadWith loads the configuration at path with the files it extends and the
+// given "table.key=value" overrides applied (see compose).
+func LoadWith(path string, overrides []string) (*Config, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return nil, fmt.Errorf("resolve config path: %w", err)
@@ -54,6 +59,12 @@ func Load(path string) (*Config, error) {
 	b, err := os.ReadFile(abs)
 	if err != nil {
 		return nil, fmt.Errorf("read config: %w", err)
+	}
+	files := []string{filepath.Base(abs)}
+	if len(overrides) > 0 || extends(b) {
+		if b, files, err = compose(abs, b, overrides); err != nil {
+			return nil, err
+		}
 	}
 	var cfg Config
 	decoder := toml.NewDecoder(bytes.NewReader(b))
@@ -63,6 +74,7 @@ func Load(path string) (*Config, error) {
 	}
 	sum := sha256.Sum256(b)
 	cfg.SourcePath, cfg.SourceDir, cfg.SourceSHA256 = abs, filepath.Dir(abs), hex.EncodeToString(sum[:])
+	cfg.SourceFiles, cfg.Overrides = files, append([]string(nil), overrides...)
 	applyDefaults(&cfg)
 	if err := validate(&cfg); err != nil {
 		return nil, err

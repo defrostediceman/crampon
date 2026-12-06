@@ -30,6 +30,7 @@ type TestOptions struct {
 	Expect       string `json:"expect"`       // extended regular expression that must also appear
 	Timeout      int    `json:"timeout"`      // seconds to wait for the boot
 	CIDATA       string `json:"cidata"`       // NoCloud seed directory in Work; "" for none
+	Cache        string `json:"cache"`        // apk cache directory for the QEMU root; "" for none
 }
 
 // growBy enlarges the disk before booting, as a VM's disk often is, so an
@@ -90,7 +91,7 @@ func bootTest(ctx context.Context, o *TestOptions, log io.Writer) (err error) {
 		return err
 	}
 	console := filepath.Join(work, "console.log")
-	b := &builder{ctx: ctx, o: &Options{Work: work, APK: o.APK, KeysDir: o.KeysDir, ToolsRepositories: o.Repositories}, log: log}
+	b := &builder{ctx: ctx, o: &Options{Work: work, APK: o.APK, KeysDir: o.KeysDir, ToolsRepositories: o.Repositories, ToolsCache: o.Cache}, log: log}
 	defer func() {
 		killStrays()
 		cleanup := unmountAll(work)

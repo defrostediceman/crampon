@@ -72,6 +72,10 @@ var efiTargets = map[string]efiTarget{
 	"aarch64": {Platform: "arm64-efi", Loader: "BOOTAA64.EFI"},
 }
 
+// grubTriggerConf disables the GRUB package's update-grub trigger while it
+// holds disable_trigger=1 (Alpine's grub package).
+const grubTriggerConf = "etc/update-grub.conf"
+
 // fsProgs are the guest file system tools: e2fsprogs for ext4 and dosfstools
 // for the EFI system partition.
 var fsProgs = []string{"e2fsprogs", "dosfstools"}

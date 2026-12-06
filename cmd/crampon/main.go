@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"sync/atomic"
 	"syscall"
 
@@ -60,7 +61,8 @@ func validate(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("validate", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	jsonOutput := fs.Bool("json", false, "write a machine-readable validation result")
-	fs.Usage = func() { fmt.Fprintln(stderr, "usage: crampon validate [--json] [config]") }
+	overrides := setFlag(fs)
+	fs.Usage = func() { fmt.Fprintln(stderr, "usage: crampon validate [--json] [--set table.key=value]... [config]") }
 	if err := fs.Parse(args); err != nil || fs.NArg() > 1 {
 		if err == nil {
 			fs.Usage()
@@ -71,7 +73,7 @@ func validate(args []string, stdout, stderr io.Writer) int {
 	if fs.NArg() == 1 {
 		path = fs.Arg(0)
 	}
-	cfg, err := config.Load(path)
+	cfg, err := config.LoadWith(path, *overrides)
 	if *jsonOutput {
 		result := config.JSONResult{Valid: err == nil, Diagnostics: []config.Diagnostic{}, DeferredChecks: []string{}}
 		if err != nil {
@@ -106,7 +108,9 @@ func validate(args []string, stdout, stderr io.Writer) int {
 func build(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("build", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	fs.Usage = func() { fmt.Fprintln(stderr, "usage: crampon build [config]") }
+	noCache := fs.Bool("no-cache", false, "do not reuse or keep downloaded packages")
+	overrides := setFlag(fs)
+	fs.Usage = func() { fmt.Fprintln(stderr, "usage: crampon build [--no-cache] [--set table.key=value]... [config]") }
 	if err := fs.Parse(args); err != nil || fs.NArg() > 1 {
 		if err == nil {
 			fs.Usage()
@@ -117,7 +121,7 @@ func build(args []string, stdout, stderr io.Writer) int {
 	if fs.NArg() == 1 {
 		path = fs.Arg(0)
 	}
-	cfg, err := config.Load(path)
+	cfg, err := config.LoadWith(path, *overrides)
 	if err != nil {
 		fmt.Fprintf(stderr, "configuration invalid: %v\n", err)
 		return 2
@@ -148,7 +152,11 @@ func build(args []string, stdout, stderr io.Writer) int {
 		cancel()
 		fmt.Fprintln(stderr, "interrupted: stopping the build (signal again to exit now)")
 	}()
-	if err := buildrun.Run(ctx, cfg, buildrun.Options{Version: version, Stdout: stderr, Stderr: stderr}); err != nil {
+	opts := buildrun.Options{Version: version, Stdout: stderr, Stderr: stderr}
+	if !*noCache {
+		opts.CacheDir = packageCache(stderr)
+	}
+	if err := buildrun.Run(ctx, cfg, opts); err != nil {
 		if errors.Is(err, context.Canceled) {
 			if code := signalCode.Load(); code != 0 {
 				return int(code)
@@ -160,14 +168,38 @@ func build(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+// packageCache returns where downloaded packages are kept between builds
+// ($XDG_CACHE_HOME/crampon/apk, normally ~/.cache/crampon/apk), or "" when
+// there is no cache directory.
+func packageCache(stderr io.Writer) string {
+	dir, err := os.UserCacheDir()
+	if err != nil {
+		fmt.Fprintf(stderr, "warning: not caching packages: %v\n", err)
+		return ""
+	}
+	return filepath.Join(dir, "crampon", "apk")
+}
+
+// setFlag adds the repeatable --set table.key=value flag.
+func setFlag(fs *flag.FlagSet) *[]string {
+	var overrides []string
+	fs.Func("set", "override a configuration value, as table.key=value (repeatable)", func(v string) error {
+		overrides = append(overrides, v)
+		return nil
+	})
+	return &overrides
+}
+
 func test(args []string, stderr io.Writer) int {
 	fs := flag.NewFlagSet("test", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	expect := fs.String("expect", "", "extended regular expression that must also appear on the serial console")
 	timeout := fs.Int("timeout", 300, "seconds to wait for the boot")
 	cidata := fs.String("cidata", "", "directory with user-data and meta-data to attach as a NoCloud seed")
+	noCache := fs.Bool("no-cache", false, "do not reuse or keep downloaded packages")
+	overrides := setFlag(fs)
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: crampon test [--expect regex] [--timeout seconds] [--cidata dir] [config | output-dir]")
+		fmt.Fprintln(stderr, "usage: crampon test [--no-cache] [--set table.key=value]... [--expect regex] [--timeout seconds] [--cidata dir] [config | output-dir]")
 	}
 	if err := fs.Parse(args); err != nil || fs.NArg() > 1 || *timeout <= 0 {
 		if err == nil {
@@ -179,14 +211,18 @@ func test(args []string, stderr io.Writer) int {
 	if fs.NArg() == 1 {
 		target = fs.Arg(0)
 	}
-	t, err := buildrun.ResolveTestTarget(target)
+	t, err := buildrun.ResolveTestTarget(target, *overrides)
 	if err != nil {
 		fmt.Fprintf(stderr, "test: %v\n", err)
 		return 2
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
-	err = buildrun.Test(ctx, t, backend.TestOptions{Expect: *expect, Timeout: *timeout, CIDATA: *cidata}, nil, stderr)
+	o := backend.TestOptions{Expect: *expect, Timeout: *timeout, CIDATA: *cidata}
+	if !*noCache {
+		o.Cache = packageCache(stderr)
+	}
+	err = buildrun.Test(ctx, t, o, nil, stderr)
 	if err != nil {
 		if ctx.Err() != nil {
 			return 130
@@ -209,10 +245,11 @@ func usage(w io.Writer) {
 	fmt.Fprintln(w, `Crampon builds Alpine VM images from declarative TOML.
 
 Usage:
-  crampon validate [--json] [config]
-  crampon build [config]
-  crampon test [--expect regex] [--cidata dir] [config | output-dir]
+  crampon validate [--json] [--set table.key=value]... [config]
+  crampon build [--no-cache] [--set table.key=value]... [config]
+  crampon test [--no-cache] [--set table.key=value]... [--expect regex] [--cidata dir] [config | output-dir]
   crampon --version
 
-Commands default to ./image.toml.`)
+Commands default to ./image.toml. --set overrides a configuration value,
+for example --set image.arch=aarch64; it may be repeated.`)
 }
