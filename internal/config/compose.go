@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 
@@ -100,6 +101,28 @@ func merge(dst, src map[string]any) map[string]any {
 	return dst
 }
 
+// stringField reports whether the dotted key names a string field of Config.
+func stringField(key string) bool {
+	t := reflect.TypeFor[Config]()
+	for _, name := range strings.Split(key, ".") {
+		if t.Kind() != reflect.Struct {
+			return false
+		}
+		found := false
+		for i := range t.NumField() {
+			f := t.Field(i)
+			if strings.Split(f.Tag.Get("toml"), ",")[0] == name {
+				t, found = f.Type, true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return t.Kind() == reflect.String
+}
+
 // applyOverride sets one "table.key=value" override. The value is read as a
 // TOML value (true, 1000, ["a", "b"], "quoted") and otherwise taken as a
 // string, so image.arch=aarch64 needs no quotes.
@@ -112,7 +135,11 @@ func applyOverride(doc map[string]any, o string) error {
 	var value any = raw
 	parsed := map[string]any{}
 	if err := toml.Unmarshal([]byte("v = "+raw), &parsed); err == nil {
-		value = parsed["v"]
+		// A text field keeps text that reads as a number or boolean, such as
+		// image.size=2147483648 or system.hostname=1234.
+		if _, isString := parsed["v"].(string); isString || !stringField(key) {
+			value = parsed["v"]
+		}
 	}
 	parts := strings.Split(key, ".")
 	table := doc

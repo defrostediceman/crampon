@@ -4,7 +4,7 @@ The Go toolchain is pinned in `go.mod`; `just` runs the tasks (`just` lists
 them):
 
 ```sh
-just check     # vendored reference, tests, vet and lint: what CI runs
+just check     # vendored reference, tests, vet and lint
 just build     # dist/crampon
 just image     # build examples/minimal.toml (CONFIG=… or an argument for another)
 just boot      # boot it with crampon test

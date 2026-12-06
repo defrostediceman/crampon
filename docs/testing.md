@@ -16,7 +16,7 @@ namespaces like a build, rootless or as root, and in the container image.
 - The image needs `boot.serial_console = true`. OCI images are not booted.
 - The copy must match the checksum in `manifest.json`.
 - It is enlarged by 1 GiB first, so `system.grow_root` has room to grow
-  (vhdx and vhd cannot be resized and boot at their size).
+  (only qcow2 and raw can be resized; other formats boot at their size).
 - An image for the host's architecture boots with KVM when `/dev/kvm` is
   usable; others, such as aarch64 on x86_64, are emulated.
 - On failure it prints the last 120 lines of the console and exits 1.

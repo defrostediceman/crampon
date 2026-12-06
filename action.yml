@@ -16,10 +16,10 @@ inputs:
       "source" to build Crampon from the action's own checkout instead.
     default: ""
   boot-test:
-    description: Boot the image under QEMU with fresh UEFI firmware and wait for the login prompt.
+    description: Boot the image with crampon test and wait for the login prompt; an OCI image is loaded into Docker and run instead.
     default: "true"
   boot-expect:
-    description: Extended regular expression that must also appear on the serial console during the boot test.
+    description: Regular expression that must appear on the serial console, or in an OCI image's output.
     default: ""
   boot-cidata:
     description: >-
@@ -38,7 +38,7 @@ outputs:
     description: Directory holding the image, manifest.json and SHA256SUMS.
     value: ${{ steps.build.outputs.output-dir }}
   image:
-    description: Path of the disk image.
+    description: Path of the image (a disk, or image.tar for an OCI image).
     value: ${{ steps.build.outputs.image }}
   manifest:
     description: Path of manifest.json.
@@ -147,16 +147,19 @@ runs:
         IMAGE: ${{ steps.build.outputs.image }}
       run: |
         if [[ "$FORMAT" == oci ]]; then
-          # Load the image into Docker and run its own command (stopped after
-          # the timeout); boot-expect must match what it prints.
+          # Load the image into Docker. Without boot-expect, check it runs a
+          # shell and is Alpine; with it, run the image's own command (killed
+          # after the timeout) and match what it prints.
           ref=$(docker load -i "$IMAGE" | sed -n 's/^Loaded image: //p' | tail -n1)
           [[ -n "$ref" ]] || { echo "docker load named no image" >&2; exit 1; }
-          out=$(timeout "$TIMEOUT" docker run --rm --pull=never --network none "$ref" 2>&1 || true)
-          printf '%s\n' "$out"
-          if [[ -n "$EXPECT" ]] && ! grep -Eq "$EXPECT" <<<"$out"; then
-            echo "container output does not match $EXPECT" >&2
-            exit 1
+          run=(docker run --rm --init --pull=never --network none)
+          if [[ -z "$EXPECT" ]]; then
+            "${run[@]}" --entrypoint /bin/sh "$ref" -c 'cat /etc/alpine-release'
+            exit 0
           fi
+          out=$(timeout -k 10 "$TIMEOUT" "${run[@]}" "$ref" 2>&1) || true
+          printf '%s\n' "$out"
+          grep -Eq "$EXPECT" <<<"$out" || { echo "container output does not match $EXPECT" >&2; exit 1; }
           exit 0
         fi
         sudo "$(command -v crampon)" test --expect "$EXPECT" --timeout "$TIMEOUT" --cidata "$CIDATA" "$OUTPUT_DIR"

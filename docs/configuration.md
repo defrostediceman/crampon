@@ -106,7 +106,7 @@ version, initramfs features) are described in
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `system.hostname` | the image name | Short hostname. |
+| `system.hostname` | the image name, when that is a valid hostname | Short hostname. |
 | `system.timezone` | `UTC` | IANA timezone, such as `Europe/London` (adds `tzdata`). |
 | `system.grow_root` | `false` | Grow the root partition and file system to the disk's size at every boot. Needs the `community` repository. |
 

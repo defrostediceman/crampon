@@ -18,6 +18,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/pelletier/go-toml/v2"
 )
@@ -191,6 +192,9 @@ func validate(c *Config) error {
 	}
 	if !nameRE.MatchString(c.Image.Name) || c.Image.Name == "." || c.Image.Name == ".." {
 		add("image.name: must be filename-safe")
+	}
+	if strings.ContainsFunc(c.Image.OutputDir, unicode.IsControl) {
+		add("image.output_dir: must not contain control characters")
 	}
 	if !slices.Contains(ImageFormats, c.Image.Format) {
 		add("image.format: must be one of %s", strings.Join(ImageFormats, ", "))
