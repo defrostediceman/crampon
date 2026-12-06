@@ -218,7 +218,6 @@ blk_uuid() {
 create_gpt() {
 	local dev="$1"
 	local mode="$2"
-	local esp_size="${CRAMPON_ESP_SIZE:-128M}"
 
 	case "$mode" in
 		BIOS) printf '%s\n' \
@@ -227,7 +226,7 @@ create_gpt() {
 			| sfdisk "$dev" ;;
 		UEFI) printf '%s\n' \
 			'label: gpt' \
-			"name=efi,type=U,size=$esp_size,bootable" \
+			'name=efi,type=U,size=128M,bootable' \
 			'name=system,type=L' \
 			| sfdisk "$dev" ;;
 		*) die "Invalid mode: $mode" ;;
@@ -484,10 +483,8 @@ SCRIPT=
 [ $# -eq 0 ] || { SCRIPT=$(realpath "$1"); shift; }
 
 if [ "$CLEANUP" != 'no' ]; then
-	trap 'status=$?; cleanup; exit $status' EXIT
-	trap 'trap - EXIT; cleanup; exit 129' HUP
-	trap 'trap - EXIT; cleanup; exit 130' INT
-	trap 'trap - EXIT; cleanup; exit 143' TERM
+	trap 'cleanup; exit 0' EXIT
+	trap 'cleanup; exit 130' HUP INT TERM
 fi
 
 #-----------------------------------------------------------------------
@@ -613,14 +610,13 @@ fsprogs_pkgs=
 prepare_chroot .
 
 #-----------------------------------------------------------------------
-kernel_package="${CRAMPON_KERNEL_PACKAGE:-linux-$KERNEL_FLAVOR}"
-einfo "Installing kernel $kernel_package"
+einfo "Installing kernel linux-$KERNEL_FLAVOR"
 
 if [ "$KERNEL_FLAVOR" = 'virt' ]; then
-	_apk add --root . "$kernel_package"
+	_apk add --root . linux-$KERNEL_FLAVOR
 else
 	# Avoid installing *all* linux-firmware-* packages (see #21).
-	_apk add --root . "$kernel_package" linux-firmware-none
+	_apk add --root . linux-$KERNEL_FLAVOR linux-firmware-none
 fi
 
 #-----------------------------------------------------------------------
@@ -715,7 +711,7 @@ if [ "$FS_SKEL_DIR" ]; then
 	[ "$FS_SKEL_CHOWN" ] \
 		&& rsync_opts="--chown $FS_SKEL_CHOWN" \
 		|| rsync_opts='--numeric-ids'
-	rsync --archive --no-perms --no-owner --no-group --info=NAME2 --whole-file $rsync_opts "$FS_SKEL_DIR"/ . >&2
+	rsync --archive --info=NAME2 --whole-file $rsync_opts "$FS_SKEL_DIR"/ . >&2
 
 	# rsync may modify perms of the rootfs dir itself, so make sure it's correct.
 	install -d -m 0755 -o root -g root .

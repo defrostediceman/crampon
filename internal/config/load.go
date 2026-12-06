@@ -30,6 +30,13 @@ var (
 	reservedPaths = []string{"/boot", "/dev", "/proc", "/run", "/sys", "/mnt", "/etc/apk", "/etc/passwd", "/etc/group", "/etc/shadow", "/etc/hostname", "/etc/network", "/etc/ssh", "/etc/localtime", "/etc/timezone", "/etc/alpine-release", "/etc/default/grub", "/etc/init.d/crampon-first-boot", "/usr/libexec/crampon", "/var/lib/crampon"}
 )
 
+// Guest IDs are limited to the 65536 IDs a rootless build maps; ordinary users
+// also stay below nobody (65534).
+const (
+	maxUserID = 65533
+	maxFileID = 65535
+)
+
 func Load(path string) (*Config, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
@@ -282,6 +289,9 @@ func validateUsers(c *Config, add func(string, ...any)) {
 		if u.GID < 1000 {
 			add("users[%d].gid: must be at least 1000", i)
 		}
+		if u.UID > maxUserID || u.GID > maxUserID {
+			add("users[%d]: uid and gid must be at most %d", i, maxUserID)
+		}
 		if names[u.Name] || ids[u.UID] || gids[u.GID] {
 			add("users[%d]: duplicate name, UID, or GID", i)
 		}
@@ -337,8 +347,8 @@ func validateFiles(c *Config, add func(string, ...any)) {
 		if f.Destination == "/etc/resolv.conf" && c.Network.Mode == "static" && len(c.Network.DNS) > 0 {
 			add("files[%d].destination: /etc/resolv.conf is written from network.dns", i)
 		}
-		if f.UID < 0 || f.GID < 0 {
-			add("files[%d]: uid and gid must not be negative", i)
+		if f.UID < 0 || f.GID < 0 || f.UID > maxFileID || f.GID > maxFileID {
+			add("files[%d]: uid and gid must be between 0 and %d", i, maxFileID)
 		}
 		if f.Source != nil {
 			if err := validateInput(c.SourceDir, *f.Source); err != nil {
@@ -468,6 +478,16 @@ func (c *Config) Summary() Summary {
 func WriteSummary(w io.Writer, c *Config) {
 	s := c.Summary()
 	fmt.Fprintf(w, "image: %s (%s, %s, %s)\noutput: %s\nalpine: %s\nkernel: %s\nboot: %s\npackages: %d requested\nfiles: %d; build hooks: %d; first-boot scripts: %d\n", s.Name, s.Architecture, s.Format, s.Size, s.OutputDir, s.AlpineBranch, s.Kernel, s.Boot, len(s.Packages), s.FileCount, s.BuildHookCount, s.FirstBootScriptCount)
+}
+
+// KernelArgs returns the kernel command line after root=UUID=...: the
+// initramfs modules to load and, if enabled, the serial console.
+func (c *Config) KernelArgs() string {
+	args := "modules=" + strings.Join(c.Kernel.InitramfsFeatures, ",")
+	if c.Boot.SerialConsole {
+		args += " console=ttyS0,115200"
+	}
+	return args
 }
 
 // EffectivePackages returns user requests plus feature packages owned by

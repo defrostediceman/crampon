@@ -4,31 +4,20 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/defrostediceman/crampon/internal/config"
-	"github.com/defrostediceman/crampon/internal/staging"
 )
 
-func TestBackendArgsAreExplicit(t *testing.T) {
+func TestKernelPackage(t *testing.T) {
 	cfg, err := config.Load(filepath.Join("..", "..", "examples", "minimal.toml"))
 	if err != nil {
 		t.Fatal(err)
-	}
-	args := backendArgs(cfg, &staging.Result{Repositories: "/repos", Skeleton: "/skel", GuestScript: "/hook"}, "/keys", "/image")
-	joined := strings.Join(args, " ")
-	for _, expected := range []string{"--boot-mode UEFI", "--image-size 2147483648", "--repositories-file /repos", "--keys-dir /keys", "--serial-console", "-- /image /hook"} {
-		if !strings.Contains(joined, expected) {
-			t.Errorf("backend arguments do not contain %q: %s", expected, joined)
-		}
 	}
 	if got := kernelPackage(cfg); got != "linux-virt" {
 		t.Fatalf("kernelPackage() = %q", got)
@@ -59,32 +48,6 @@ func TestVerifyInventory(t *testing.T) {
 	cfg.Kernel.Version = "7.3.6-r0"
 	if err := verifyInventory(cfg, installed); err == nil {
 		t.Fatal("a different kernel version satisfied the pin")
-	}
-}
-
-func TestRunBackendAbortKillsAtOnce(t *testing.T) {
-	script := filepath.Join(t.TempDir(), "backend")
-	// Ignore SIGTERM so only the abort path can stop it before the 30s grace period.
-	if err := os.WriteFile(script, []byte("#!/bin/sh\ntrap '' TERM\nwhile :; do sleep 0.1; done\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	abort := make(chan struct{})
-	result := make(chan error, 1)
-	go func() {
-		result <- runBackend(ctx, abort, script, nil, []string{"PATH=/usr/bin:/bin"}, io.Discard, io.Discard)
-	}()
-	time.Sleep(200 * time.Millisecond)
-	cancel()
-	time.Sleep(200 * time.Millisecond)
-	close(abort)
-	select {
-	case err := <-result:
-		if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "killed") {
-			t.Fatalf("unexpected result: %v", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("abort did not kill the backend")
 	}
 }
 

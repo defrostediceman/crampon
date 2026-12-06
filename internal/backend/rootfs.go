@@ -1,0 +1,493 @@
+package backend
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"syscall"
+
+	"golang.org/x/sys/unix"
+)
+
+// guestEnv is the environment of every command run in the guest chroot.
+var guestEnv = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C", "LC_ALL=C", "HOME=/root"}
+
+// devNodes are bound from the host into the chroot's private /dev.
+var devNodes = []string{"null", "zero", "full", "random", "urandom", "tty"}
+
+type builder struct {
+	ctx      context.Context
+	o        *Options
+	dir      string   // root file system directory
+	root     *os.Root // every write into the image goes through this
+	log      io.Writer
+	rootUUID string
+}
+
+// build runs every step inside the helper. The root file system directory is
+// always removed afterwards, but only once nothing is mounted inside it.
+func build(ctx context.Context, o *Options, log io.Writer) (err error) {
+	dir := filepath.Join(o.Work, "rootfs")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		return err
+	}
+	defer func() {
+		killStrays()
+		cleanup := unmountAll(dir)
+		if cleanup == nil {
+			cleanup = os.RemoveAll(dir)
+		}
+		if err == nil {
+			err = cleanup
+		}
+	}()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	b := &builder{ctx: ctx, o: o, dir: dir, root: root, log: log}
+	if b.rootUUID, err = newUUID(); err != nil {
+		return err
+	}
+	steps := []struct {
+		name string
+		run  func() error
+	}{
+		{"Installing base system", b.installBase},
+		{"Preparing chroot", b.prepareChroot},
+		{"Installing kernel " + o.KernelPackage, b.installKernel},
+		{"Installing and configuring mkinitfs", b.installMkinitfs},
+		{"Configuring system", b.configureSystem},
+		{"Enabling base system services", b.enableServices},
+		{"Installing additional packages", b.installPackages},
+		{"Copying content of the skeleton into image", b.copySkeleton},
+		{"Executing script in chroot", b.runScript},
+		{"Generating initramfs", b.generateInitramfs},
+		{"Installing GRUB", b.installGRUB},
+		{"Finishing root file system", b.finish},
+	}
+	for _, s := range steps {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		fmt.Fprintf(log, "\n> %s\n", s.name)
+		if err := s.run(); err != nil {
+			return fmt.Errorf("%s: %w", strings.ToLower(s.name[:1])+s.name[1:], err)
+		}
+	}
+	// Nothing may still run in, or be mounted inside, the tree that is
+	// about to become the image.
+	killStrays()
+	if err := unmountAll(dir); err != nil {
+		return err
+	}
+	fmt.Fprintf(log, "\n> Creating %s disk image\n", o.Format)
+	return assemble(ctx, b, o, dir, b.rootUUID)
+}
+
+// run runs a host command, logging its output.
+func (b *builder) run(name string, args ...string) error {
+	return b.runEnv(nil, name, args...)
+}
+
+func (b *builder) runEnv(env []string, name string, args ...string) error {
+	cmd := exec.CommandContext(b.ctx, name, args...)
+	cmd.Env = append([]string{"PATH=" + hostPath, "LANG=C", "LC_ALL=C"}, env...)
+	cmd.Stdout, cmd.Stderr = b.log, b.log
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	return nil
+}
+
+// apk runs the verified apk.static against the root file system.
+func (b *builder) apk(args ...string) error {
+	full := []string{"--no-progress", "--root", b.dir}
+	if b.o.Arch != "" {
+		full = append(full, "--arch", b.o.Arch)
+	}
+	return b.run(b.o.APK, append(full, args...)...)
+}
+
+// chroot runs a shell command inside the guest.
+func (b *builder) chroot(dir, script string) error {
+	cmd := exec.CommandContext(b.ctx, "/bin/sh", "-euc", script)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Chroot: b.dir}
+	cmd.Dir = dir
+	cmd.Env = guestEnv
+	cmd.Stdout, cmd.Stderr = b.log, b.log
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("in chroot: %s: %w", script, err)
+	}
+	return nil
+}
+
+func (b *builder) writeFile(name string, data []byte, mode os.FileMode) error {
+	if err := b.root.MkdirAll(path.Dir(name), 0o755); err != nil {
+		return err
+	}
+	if info, err := b.root.Lstat(name); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		if err := b.root.Remove(name); err != nil {
+			return err
+		}
+	}
+	f, err := b.root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+func (b *builder) appendFile(name, line string) error {
+	f, err := b.root.OpenFile(name, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := io.WriteString(f, line); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+// editFile applies re/repl to every line of an existing file.
+func (b *builder) editFile(name string, re *regexp.Regexp, repl string) error {
+	data, err := b.root.ReadFile(name)
+	if err != nil {
+		return err
+	}
+	info, err := b.root.Stat(name)
+	if err != nil {
+		return err
+	}
+	return b.writeFile(name, re.ReplaceAll(data, []byte(repl)), info.Mode().Perm())
+}
+
+// mountpoint returns the host path of a directory in the image, creating it
+// and refusing a symlink, so a mount can never land outside the image.
+func (b *builder) mountpoint(name string) (string, error) {
+	if err := b.root.MkdirAll(name, 0o755); err != nil {
+		return "", err
+	}
+	info, err := b.root.Lstat(name)
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("/%s in the image is not a directory", name)
+	}
+	return filepath.Join(b.dir, name), nil
+}
+
+func (b *builder) installBase() error {
+	repos, err := os.ReadFile(b.o.Repositories)
+	if err != nil {
+		return err
+	}
+	if err := b.writeFile("etc/apk/repositories", repos, 0o644); err != nil {
+		return err
+	}
+	keys, err := os.ReadDir(b.o.KeysDir)
+	if err != nil {
+		return err
+	}
+	for _, k := range keys {
+		data, err := os.ReadFile(filepath.Join(b.o.KeysDir, k.Name()))
+		if err != nil {
+			return err
+		}
+		if err := b.writeFile("etc/apk/keys/"+k.Name(), data, 0o644); err != nil {
+			return err
+		}
+	}
+	if err := b.apk("add", "--update-cache", "--initdb", basePackage); err != nil {
+		return err
+	}
+	return b.apk(append([]string{"add"}, fsProgs...)...)
+}
+
+// prepareChroot gives package scripts and the guest script /proc, /sys and a
+// private /dev. The mounts exist only in this helper's mount namespace.
+func (b *builder) prepareChroot() error {
+	proc, err := b.mountpoint("proc")
+	if err != nil {
+		return err
+	}
+	if err := unix.Mount("proc", proc, "proc", unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, ""); err != nil {
+		return fmt.Errorf("mount /proc: %w", err)
+	}
+	sys, err := b.mountpoint("sys")
+	if err != nil {
+		return err
+	}
+	if err := unix.Mount("/sys", sys, "", unix.MS_BIND|unix.MS_REC, ""); err != nil {
+		return fmt.Errorf("bind /sys: %w", err)
+	}
+	dev, err := b.mountpoint("dev")
+	if err != nil {
+		return err
+	}
+	if err := unix.Mount("tmpfs", dev, "tmpfs", unix.MS_NOSUID|unix.MS_NOEXEC, "mode=0755,size=1m"); err != nil {
+		return fmt.Errorf("mount /dev: %w", err)
+	}
+	for _, n := range devNodes {
+		target := filepath.Join(dev, n)
+		if err := os.WriteFile(target, nil, 0o644); err != nil {
+			return err
+		}
+		if err := unix.Mount("/dev/"+n, target, "", unix.MS_BIND, ""); err != nil {
+			return fmt.Errorf("bind /dev/%s: %w", n, err)
+		}
+	}
+	for name, target := range map[string]string{"fd": "/proc/self/fd", "stdin": "/proc/self/fd/0", "stdout": "/proc/self/fd/1", "stderr": "/proc/self/fd/2"} {
+		if err := os.Symlink(target, filepath.Join(dev, name)); err != nil {
+			return err
+		}
+	}
+	for _, d := range []string{"pts", "shm"} {
+		if err := os.Mkdir(filepath.Join(dev, d), 0o755); err != nil {
+			return err
+		}
+	}
+	resolv, err := os.ReadFile("/etc/resolv.conf")
+	if err != nil {
+		return fmt.Errorf("host resolv.conf: %w", err)
+	}
+	return b.writeFile("etc/resolv.conf", append(resolv, []byte("\n"+resolvConfMark+"\n")...), 0o644)
+}
+
+func (b *builder) installKernel() error {
+	args := []string{"add", b.o.KernelPackage}
+	if b.o.KernelFlavour != virtFlavour {
+		args = append(args, firmwarePackage)
+	}
+	return b.apk(args...)
+}
+
+var mkinitfsFeatures = regexp.MustCompile(`(?m)^[# ]*(features)=.*$`)
+
+func (b *builder) installMkinitfs() error {
+	if err := b.apk("add", mkinitfsPackage); err != nil {
+		return err
+	}
+	return b.editFile("etc/mkinitfs/mkinitfs.conf", mkinitfsFeatures, `${1}="`+strings.Join(initfsFeatures(b.o.InitfsFeatures), " ")+`"`)
+}
+
+// initfsFeatures is upstream's "base $ROOTFS $INITFS_FEATURES", sorted and
+// without duplicates.
+func initfsFeatures(extra []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, f := range append([]string{"base", rootfsType}, extra...) {
+		if !seen[f] {
+			seen[f] = true
+			out = append(out, f)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (b *builder) configureSystem() error {
+	fstab := fmt.Sprintf("# <fs>\t\t<mountpoint>\t<type>\t<opts>\t\t<dump/pass>\nUUID=%s\t/\t\t%s\t%s\t0 1\nLABEL=%s\t/boot\t\tvfat\t%s\t0 2\n",
+		b.rootUUID, rootfsType, fstabRootOptions, espLabel, fstabESPOptions)
+	if err := b.writeFile("etc/fstab", []byte(fstab), 0o644); err != nil {
+		return err
+	}
+	if err := b.writeFile("etc/network/interfaces", []byte(defaultInterfaces), 0o644); err != nil {
+		return err
+	}
+	for _, d := range []string{"etc/network/if-post-up.d", "etc/network/if-post-down.d"} {
+		if err := b.root.MkdirAll(d, 0o755); err != nil {
+			return err
+		}
+	}
+	if !b.o.SerialConsole {
+		return nil
+	}
+	if err := b.appendFile("etc/securetty", serialPort+"\n"); err != nil {
+		return err
+	}
+	return b.editFile("etc/inittab", regexp.MustCompile(`(?m)^[# ]*(`+serialPort+`:.*)$`), "${1}")
+}
+
+func (b *builder) enableServices() error {
+	for _, r := range baseServices {
+		svc := r.Service
+		if r.IfPresent {
+			if _, err := b.root.Stat("etc/init.d/" + svc); err != nil {
+				if r.Fallback == "" {
+					continue
+				}
+				svc = r.Fallback
+			}
+		}
+		dir := "etc/runlevels/" + r.Runlevel
+		if err := b.root.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+		if err := b.root.Symlink("/etc/init.d/"+svc, dir+"/"+svc); err != nil && !errors.Is(err, fs.ErrExist) {
+			return err
+		}
+		fmt.Fprintf(b.log, " * service %s added to runlevel %s\n", svc, r.Runlevel)
+	}
+	return nil
+}
+
+func (b *builder) installPackages() error {
+	if len(b.o.Packages) == 0 {
+		return nil
+	}
+	return b.apk(append([]string{"add"}, b.o.Packages...)...)
+}
+
+// copySkeleton copies the staged files into the image. New directories get
+// mode 0755; existing directories keep their owner, group and mode, and a file
+// that replaces a symlink replaces the link rather than its target.
+func (b *builder) copySkeleton() error {
+	if b.o.SkeletonDir == "" {
+		return nil
+	}
+	return filepath.WalkDir(b.o.SkeletonDir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(b.o.SkeletonDir, p)
+		if err != nil || rel == "." {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		switch {
+		case d.IsDir():
+			if info, err := b.root.Lstat(rel); err == nil && info.IsDir() {
+				return nil
+			}
+			return b.root.Mkdir(rel, 0o755)
+		case d.Type().IsRegular():
+			data, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			info, err := d.Info()
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(b.log, "/%s\n", rel)
+			return b.writeFile(rel, data, info.Mode().Perm()&^0o022)
+		default:
+			return fmt.Errorf("skeleton entry %s is not a regular file or directory", rel)
+		}
+	})
+}
+
+// runScript binds the script's directory at /mnt and runs it there.
+func (b *builder) runScript() error {
+	if b.o.Script == "" {
+		return nil
+	}
+	mnt, err := b.mountpoint("mnt")
+	if err != nil {
+		return err
+	}
+	if err := unix.Mount(filepath.Dir(b.o.Script), mnt, "", unix.MS_BIND, ""); err != nil {
+		return fmt.Errorf("bind script directory: %w", err)
+	}
+	runErr := b.chroot("/mnt", "./"+filepath.Base(b.o.Script))
+	// Processes the script left behind would keep /mnt busy.
+	killStrays()
+	if err := unix.Unmount(mnt, unix.MNT_DETACH); err != nil {
+		return errors.Join(runErr, fmt.Errorf("unmount /mnt: %w", err))
+	}
+	return runErr
+}
+
+// generateInitramfs rebuilds the initramfs once everything is configured.
+func (b *builder) generateInitramfs() error {
+	entries, err := fs.ReadDir(b.root.FS(), "lib/modules")
+	if err != nil {
+		return err
+	}
+	if len(entries) != 1 || !entries[0].IsDir() {
+		return fmt.Errorf("expected exactly one kernel in /lib/modules, found %d", len(entries))
+	}
+	return b.chroot("/", "mkinitfs "+shellQuote(entries[0].Name()))
+}
+
+// installGRUB lays out what grub-install --removable would: the EFI image at
+// the removable-media fallback path, GRUB's modules, font and environment
+// block, and a configuration. Nothing here probes a device. The image's prefix
+// is /grub on the partition it was loaded from (the ESP, mounted at /boot in
+// the guest), where grub-mkconfig in the running guest rewrites grub.cfg on
+// kernel upgrades.
+func (b *builder) installGRUB() error {
+	for _, d := range []string{"boot/EFI/BOOT", "boot/grub/x86_64-efi", "boot/grub/fonts"} {
+		if err := b.root.MkdirAll(d, 0o755); err != nil {
+			return err
+		}
+	}
+	modules := "part_gpt fat ext2 normal linux echo search search_fs_uuid search_label configfile gzio all_video test"
+	script := "cp /usr/lib/grub/x86_64-efi/*.mod /usr/lib/grub/x86_64-efi/*.lst /boot/grub/x86_64-efi/\n" +
+		"if [ -f /usr/share/grub/unicode.pf2 ]; then cp /usr/share/grub/unicode.pf2 /boot/grub/fonts/; fi\n" +
+		"grub-editenv /boot/grub/grubenv create\n" +
+		"grub-mkimage -O x86_64-efi -o /boot/EFI/BOOT/BOOTX64.EFI -p /grub " + modules
+	if err := b.chroot("/", script); err != nil {
+		return err
+	}
+	if info, err := b.root.Stat("boot/EFI/BOOT/BOOTX64.EFI"); err != nil || info.Size() == 0 {
+		return errors.New("GRUB EFI image was not created")
+	}
+	return b.writeFile("boot/grub/grub.cfg", []byte(grubConfig(b.o.KernelFlavour, b.rootUUID, b.o.KernelArgs)), 0o644)
+}
+
+func grubConfig(flavour, rootUUID, args string) string {
+	cmdline := strings.TrimSpace("root=UUID=" + rootUUID + " " + args)
+	return fmt.Sprintf("set timeout=1\n\nmenuentry 'Alpine Linux' {\n\tlinux /vmlinuz-%s %s\n\tinitrd /initramfs-%s\n}\n", flavour, cmdline, flavour)
+}
+
+func (b *builder) finish() error {
+	if data, err := b.root.ReadFile("etc/resolv.conf"); err == nil && strings.Contains(string(data), resolvConfMark) {
+		if err := b.writeFile("etc/resolv.conf", []byte(defaultResolvConf), 0o644); err != nil {
+			return err
+		}
+	}
+	entries, err := fs.ReadDir(b.root.FS(), "var/cache/apk")
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	for _, e := range entries {
+		if err := b.root.RemoveAll("var/cache/apk/" + e.Name()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func shellQuote(v string) string { return "'" + strings.ReplaceAll(v, "'", `'\''`) + "'" }
+
+func newUUID() (string, error) {
+	var u [16]byte
+	if _, err := rand.Read(u[:]); err != nil {
+		return "", err
+	}
+	u[6] = u[6]&0x0f | 0x40
+	u[8] = u[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", u[0:4], u[4:6], u[6:8], u[8:10], u[10:16]), nil
+}

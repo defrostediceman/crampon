@@ -146,6 +146,8 @@ func TestInvalidConfigurations(t *testing.T) {
 		"relative home":        minimal + "\n[[users]]\nname = \"a\"\nuid = 1000\nhome = \"home/a\"\n",
 		"malformed group":      minimal + "\n[[users]]\nname = \"a\"\nuid = 1000\ngroups = [\"no such group\"]\n",
 		"low gid":              minimal + "\n[[users]]\nname = \"a\"\nuid = 1000\ngid = 100\n",
+		"uid beyond mapping":   minimal + "\n[[users]]\nname = \"a\"\nuid = 70000\n",
+		"file owner too high":  minimal + "\n[[files]]\ncontent = \"x\"\ndestination = \"/opt/x\"\nuid = 70000\n",
 		"negative file owner":  minimal + "\n[[files]]\ncontent = \"x\"\ndestination = \"/opt/x\"\nuid = -5\n",
 		"managed grub file":    minimal + "\n[[files]]\ncontent = \"x\"\ndestination = \"/etc/default/grub\"\n",
 		"ancestor of managed":  minimal + "\n[[files]]\ncontent = \"x\"\ndestination = \"/usr/libexec\"\n",

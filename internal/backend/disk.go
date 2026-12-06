@@ -1,0 +1,202 @@
+package backend
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+)
+
+// partition is one entry of `sfdisk --json`.
+type partition struct {
+	Start uint64 `json:"start"`
+	Size  uint64 `json:"size"`
+}
+
+type partitionTable struct {
+	PartitionTable struct {
+		SectorSize uint64      `json:"sectorsize"`
+		Partitions []partition `json:"partitions"`
+	} `json:"partitiontable"`
+}
+
+// gptScript is the sfdisk input: upstream's UEFI layout with the ESP size
+// Crampon uses.
+func gptScript(espSize uint64) string {
+	return fmt.Sprintf("label: gpt\nname=efi,type=U,size=%dKiB,bootable\nname=system,type=L\n", espSize>>10)
+}
+
+// assemble turns the root file system directory into the disk image:
+// a GPT disk file, an ESP holding /boot, and an ext4 root file system.
+func assemble(ctx context.Context, b *builder, o *Options, dir, rootUUID string) error {
+	raw := filepath.Join(o.Work, "disk.raw")
+	if err := createSparse(raw, int64(o.Size)); err != nil {
+		return err
+	}
+	layout, err := partitionDisk(ctx, raw, o.ESPSize)
+	if err != nil {
+		return err
+	}
+	ss := layout.PartitionTable.SectorSize
+	esp, system := layout.PartitionTable.Partitions[0], layout.PartitionTable.Partitions[1]
+
+	espImage := filepath.Join(o.Work, "esp.img")
+	if err := buildESP(b, espImage, filepath.Join(dir, "boot"), esp.Size*ss); err != nil {
+		return err
+	}
+	rootImage := filepath.Join(o.Work, "root.img")
+	if err := createSparse(rootImage, int64(system.Size*ss)); err != nil {
+		return err
+	}
+	if err := b.run("mkfs.ext4", "-q", "-F", "-L", ext4Label, "-U", rootUUID, "-O", ext4Features,
+		"-E", ext4Extended+",root_owner=0:0", "-d", dir, rootImage); err != nil {
+		return err
+	}
+	for _, part := range []struct {
+		image  string
+		offset uint64
+	}{{espImage, esp.Start * ss}, {rootImage, system.Start * ss}} {
+		if err := copyInto(raw, int64(part.offset), part.image); err != nil {
+			return err
+		}
+		if err := os.Remove(part.image); err != nil {
+			return err
+		}
+	}
+	if o.Format == "raw" {
+		return os.Rename(raw, o.Output)
+	}
+	if err := b.run("qemu-img", "convert", "-f", "raw", "-O", o.Format, raw, o.Output); err != nil {
+		return err
+	}
+	return os.Remove(raw)
+}
+
+func createSparse(name string, size int64) error {
+	f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	if err := f.Truncate(size); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+// partitionDisk writes the GPT and returns the resulting layout.
+func partitionDisk(ctx context.Context, raw string, espSize uint64) (*partitionTable, error) {
+	cmd := exec.CommandContext(ctx, "sfdisk", "--quiet", "--no-reread", "--no-tell-kernel", raw)
+	cmd.Stdin = bytes.NewBufferString(gptScript(espSize))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return nil, fmt.Errorf("sfdisk: %v: %s", err, out)
+	}
+	out, err := exec.CommandContext(ctx, "sfdisk", "--json", raw).Output()
+	if err != nil {
+		return nil, fmt.Errorf("sfdisk --json: %w", err)
+	}
+	return parseLayout(out)
+}
+
+func parseLayout(out []byte) (*partitionTable, error) {
+	var t partitionTable
+	if err := json.Unmarshal(out, &t); err != nil {
+		return nil, fmt.Errorf("parse partition table: %w", err)
+	}
+	if t.PartitionTable.SectorSize == 0 || len(t.PartitionTable.Partitions) != 2 {
+		return nil, errors.New("unexpected partition table: want two partitions")
+	}
+	return &t, nil
+}
+
+// buildESP creates a FAT32 EFI system partition image holding the contents
+// of the image's /boot, then empties /boot, which becomes its mount point.
+// FAT cannot store symlinks, so they are dropped (Alpine adds /boot/boot -> .),
+// as they are when packages install onto a mounted ESP.
+func buildESP(b *builder, image, boot string, size uint64) error {
+	err := filepath.WalkDir(boot, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.Type()&fs.ModeSymlink == 0 {
+			return err
+		}
+		fmt.Fprintf(b.log, "skipping symlink %s: FAT cannot store it\n", strings.TrimPrefix(p, filepath.Dir(boot)))
+		return os.Remove(p)
+	})
+	if err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(boot)
+	if err != nil {
+		return err
+	}
+	if len(entries) == 0 {
+		return errors.New("/boot is empty")
+	}
+	var id [4]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return err
+	}
+	if err := b.run("mkfs.fat", "-F", "32", "-n", espLabel, "-i", fmt.Sprintf("%08X", binary.BigEndian.Uint32(id[:])), "-C", image, fmt.Sprint(size>>10)); err != nil {
+		return err
+	}
+	args := []string{"-s", "-p", "-m", "-Q", "-i", image}
+	var names []string
+	for _, e := range entries {
+		names = append(names, filepath.Join(boot, e.Name()))
+	}
+	sort.Strings(names)
+	args = append(append(args, names...), "::/")
+	if err := b.runEnv([]string{"MTOOLS_SKIP_CHECK=1"}, "mcopy", args...); err != nil {
+		return err
+	}
+	for _, n := range names {
+		if err := os.RemoveAll(n); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// copyInto writes src into dst at offset, skipping all-zero blocks so the
+// sparse disk file stays sparse.
+func copyInto(dst string, offset int64, src string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	buf := make([]byte, 1<<20)
+	zero := make([]byte, len(buf))
+	pos := offset
+	for {
+		n, readErr := io.ReadFull(in, buf)
+		if n > 0 && !bytes.Equal(buf[:n], zero[:n]) {
+			if _, err := out.WriteAt(buf[:n], pos); err != nil {
+				_ = out.Close()
+				return err
+			}
+		}
+		pos += int64(n)
+		if errors.Is(readErr, io.EOF) || errors.Is(readErr, io.ErrUnexpectedEOF) {
+			break
+		}
+		if readErr != nil {
+			_ = out.Close()
+			return readErr
+		}
+	}
+	return out.Close()
+}

@@ -1,19 +1,10 @@
+# Reference copy of alpine-make-vm-image. Crampon does not run this script:
+# internal/backend follows it (see internal/backend/facts.go), and the signing
+# keys and apk-tools pin are read from it. scripts/deps-update-backend.sh
+# keeps this file, embed.go and SHA256SUMS in step.
 repository = "https://github.com/alpinelinux/alpine-make-vm-image"
 tag = "v0.13.4"
 commit = "ab659ff532b0e27684a08d11df116b9f7665081a"
 upstream_sha1 = "33b338dc0d2ce67a8dd4f1701862f051aed565f1"
 upstream_sha256 = "c643b7f894e34575836c4835bd2ded6f27958ea5212c1295b4f82ccd0b670029"
-effective_sha256 = "7798cb5aeccbdb27786516b62ea8ebe9c089e0faf91040e09a7f074243129f05"
-patch_id = "crampon-v1-30008f99a5f6"
 license_sha256 = "e744ff75cb028f28940fa27be4f53063cd1c5db37e2b785c46fe17da8341c2ba"
-
-[apk_tools]
-version = "2.14.10"
-url_x86_64 = "https://gitlab.alpinelinux.org/api/v4/projects/5/packages/generic/v2.14.10/x86_64/apk.static"
-sha256_x86_64 = "34bb1a96f0258982377a289392d4ea9f3f4b767a4bb5806b1b87179b79ad8a1c"
-
-[adapters]
-esp_size = "Expose CRAMPON_ESP_SIZE; v1 supplies 512M."
-kernel_constraint = "Expose CRAMPON_KERNEL_PACKAGE for an exact first-install APK constraint."
-skeleton_metadata = "Do not apply skeleton directory owner/group/mode over package directories."
-cleanup_status = "Preserve backend failure and signal exit statuses after cleanup."

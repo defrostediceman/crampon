@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Verifies the vendored alpine-make-vm-image reference against upstream and
+# the apk-tools bootstrap it pins.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -12,10 +14,7 @@ tag=$(value tag)
 commit=$(value commit)
 upstream_sha1=$(value upstream_sha1)
 upstream_sha=$(value upstream_sha256)
-effective_sha=$(value effective_sha256)
 license_sha=$(value license_sha256)
-apk_url=$(value url_x86_64)
-apk_sha=$(value sha256_x86_64)
 
 (cd "$vendor" && sha256sum --check --status SHA256SUMS)
 
@@ -29,18 +28,18 @@ if [[ "$resolved" != "$commit" ]]; then
     exit 1
 fi
 
-curl --fail --silent --show-error --location "https://raw.githubusercontent.com/alpinelinux/alpine-make-vm-image/$commit/alpine-make-vm-image" -o "$tmp/upstream"
-curl --fail --silent --show-error --location "https://raw.githubusercontent.com/alpinelinux/alpine-make-vm-image/$commit/LICENSE" -o "$tmp/LICENSE"
+raw="https://raw.githubusercontent.com/alpinelinux/alpine-make-vm-image/$commit"
+curl --fail --silent --show-error --location "$raw/alpine-make-vm-image" -o "$tmp/upstream"
+curl --fail --silent --show-error --location "$raw/LICENSE" -o "$tmp/LICENSE"
 printf '%s  %s\n' "$upstream_sha" "$tmp/upstream" "$license_sha" "$tmp/LICENSE" | sha256sum --check --status
 printf '%s  %s\n' "$upstream_sha1" "$tmp/upstream" | sha1sum --check --status
-cmp "$tmp/upstream" "$vendor/alpine-make-vm-image.upstream"
+cmp "$tmp/upstream" "$vendor/alpine-make-vm-image"
 cmp "$tmp/LICENSE" "$vendor/LICENSE"
-cp "$tmp/upstream" "$tmp/effective"
-(cd "$tmp" && mv effective alpine-make-vm-image && git apply "$vendor/crampon.patch" && mv alpine-make-vm-image effective)
-printf '%s  %s\n' "$effective_sha" "$tmp/effective" | sha256sum --check --status
-cmp "$tmp/effective" "$vendor/alpine-make-vm-image"
-sh -n "$vendor/alpine-make-vm-image"
 
+# The apk-tools bootstrap the backend downloads is the one upstream pins.
+apk_url=$(sed -n 's/^: ${APK_TOOLS_URI:="\(.*\)"}$/\1/p' "$vendor/alpine-make-vm-image" | sed 's/\$HOST_ARCH/x86_64/')
+apk_sha=$(sed -n 's/^[[:space:]]*x86_64) : ${APK_TOOLS_SHA256:="\([0-9a-f]\{64\}\)"};;$/\1/p' "$vendor/alpine-make-vm-image")
+[[ -n "$apk_url" && -n "$apk_sha" ]] || { echo "apk-tools pin not found in the upstream script" >&2; exit 1; }
 curl --fail --silent --show-error --location "$apk_url" -o "$tmp/apk.static"
 printf '%s  %s\n' "$apk_sha" "$tmp/apk.static" | sha256sum --check --status
 

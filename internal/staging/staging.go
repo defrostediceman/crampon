@@ -210,13 +210,11 @@ func renderGuestScript(c *config.Config) string {
 	for i := range c.Hooks.Build {
 		fmt.Fprintf(&b, "crampon_run_hook %d /mnt/build-%03d.sh || { echo 'Crampon: build hook %d failed or timed out' >&2; exit 1; }\n", c.Hooks.TimeoutSeconds, i, i)
 	}
-	b.WriteString("echo 'Crampon: configuring boot loader'\nroot_uuid=$(awk '$2 == \"/\" { sub(/^UUID=/, \"\", $1); print $1; exit }' /etc/fstab)\n[ -n \"$root_uuid\" ] || { echo 'Crampon: root UUID missing from /etc/fstab' >&2; exit 1; }\n")
-	serial := ""
-	if c.Boot.SerialConsole {
-		serial = " console=ttyS0,115200"
-	}
-	fmt.Fprintf(&b, "printf 'GRUB_TIMEOUT=1\\nGRUB_DISABLE_OS_PROBER=true\\nGRUB_CMDLINE_LINUX_DEFAULT=\"root=UUID=%%s modules=%s%s\"\\n' \"$root_uuid\" > /etc/default/grub\n", strings.Join(c.Kernel.InitramfsFeatures, ","), serial)
-	b.WriteString("grub-install --target=x86_64-efi --efi-directory=/boot --boot-directory=/boot --removable --no-nvram\necho 'Crampon: generating GRUB configuration'\ngrub-mkconfig -o /boot/grub/grub.cfg\nrm -f /boot/startup.nsh\n[ -s /boot/EFI/BOOT/BOOTX64.EFI ]\necho 'Crampon: recording guest metadata'\napk info -v > /mnt/packages.txt\nuname_kernel=$(ls /lib/modules | head -n1)\nprintf '{\"kernel_release\":\"%s\",\"root_uuid\":\"%s\"}\\n' \"$uname_kernel\" \"$root_uuid\" > /mnt/guest-report.json\nrm -f /etc/ssh/ssh_host_* /var/lib/dhcpcd/*.lease /var/lib/misc/random-seed\n")
+	// The backend installs GRUB with the same command line; grub-mkconfig in
+	// the running guest reads it from /etc/default/grub on kernel upgrades.
+	b.WriteString("root_uuid=$(awk '$2 == \"/\" { sub(/^UUID=/, \"\", $1); print $1; exit }' /etc/fstab)\n[ -n \"$root_uuid\" ] || { echo 'Crampon: root UUID missing from /etc/fstab' >&2; exit 1; }\n")
+	fmt.Fprintf(&b, "printf 'GRUB_TIMEOUT=1\\nGRUB_DISABLE_OS_PROBER=true\\nGRUB_CMDLINE_LINUX_DEFAULT=\"root=UUID=%%s %s\"\\n' \"$root_uuid\" > /etc/default/grub\n", c.KernelArgs())
+	b.WriteString("echo 'Crampon: recording guest metadata'\napk info -v > /mnt/packages.txt\nuname_kernel=$(ls /lib/modules | head -n1)\nprintf '{\"kernel_release\":\"%s\",\"root_uuid\":\"%s\"}\\n' \"$uname_kernel\" \"$root_uuid\" > /mnt/guest-report.json\nrm -f /etc/ssh/ssh_host_* /var/lib/dhcpcd/*.lease /var/lib/misc/random-seed\n")
 	return b.String()
 }
 

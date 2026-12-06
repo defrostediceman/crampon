@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"syscall"
 
+	"github.com/defrostediceman/crampon/internal/backend"
 	buildrun "github.com/defrostediceman/crampon/internal/build"
 	"github.com/defrostediceman/crampon/internal/config"
 	"github.com/defrostediceman/crampon/internal/preflight"
@@ -20,9 +21,15 @@ import (
 
 var version = "devel"
 
-const backendRevision = upstream.Tag + "+" + upstream.PatchID
+const backendRevision = "native, following alpine-make-vm-image " + upstream.Tag
 
-func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
+func main() {
+	// The image backend re-executes this binary inside its namespaces.
+	if len(os.Args) > 1 && os.Args[1] == backend.HelperCommand {
+		os.Exit(backend.HelperMain(os.Args[2:]))
+	}
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
@@ -135,7 +142,7 @@ func build(args []string, stdout, stderr io.Writer) int {
 			signalCode.Store(int32(128 + value))
 		}
 		cancel()
-		fmt.Fprintln(stderr, "interrupted: cleaning up (signal again to kill the backend now)")
+		fmt.Fprintln(stderr, "interrupted: stopping the build (signal again to kill it now)")
 		if _, ok := <-signals; ok {
 			close(abort)
 		}
