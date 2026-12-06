@@ -50,7 +50,7 @@ func TestExtendsMergesTablesAndReplacesArrays(t *testing.T) {
 
 func TestOverrides(t *testing.T) {
 	cfg, err := LoadWith(writeConfig(t, minimal), []string{
-		"image.arch=aarch64", "boot.serial_console=true", `alpine.packages=["curl", "jq"]`, "system.hostname=web-1",
+		"image.arch=aarch64", "boot.serial_console=true", `alpine.packages=["curl", "jq"]`, "system.hostname = web-1",
 	})
 	if err != nil {
 		t.Fatal(err)

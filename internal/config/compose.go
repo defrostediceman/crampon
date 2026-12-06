@@ -112,7 +112,7 @@ func merge(dst, src map[string]any) map[string]any {
 // string, so image.arch=aarch64 needs no quotes.
 func applyOverride(doc map[string]any, o string) error {
 	key, raw, ok := strings.Cut(o, "=")
-	key = strings.TrimSpace(key)
+	key, raw = strings.TrimSpace(key), strings.TrimSpace(raw)
 	if !ok || !overrideKey.MatchString(key) {
 		return fmt.Errorf("--set %q: want table.key=value", o)
 	}
