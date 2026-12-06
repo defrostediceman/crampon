@@ -439,16 +439,33 @@ func (b *builder) configureSystem() error {
 		if err := b.appendFile("etc/securetty", port+"\n"); err != nil {
 			return err
 		}
-		inittab = serialGetty(inittab, port)
+		inittab = serialGetty(inittab, port, b.o.ConsoleAutologin)
+	}
+	if b.o.ConsoleAutologin {
+		if err := b.writeFile(autologinPath, []byte("#!/bin/sh\nexec /bin/login -f root\n"), 0o755); err != nil {
+			return err
+		}
 	}
 	return b.writeFile("etc/inittab", inittab, info.Mode().Perm())
 }
 
+// autologinPath is the program the consoles' getty runs instead of
+// /bin/login with boot.console_autologin.
+const autologinPath = "usr/libexec/crampon/autologin"
+
 // serialGetty enables a getty on port in inittab: it uncomments the port's
 // line, as upstream does for ttyS0, or adds one when Alpine ships none
-// (ttyAMA0, hvc0).
-func serialGetty(inittab []byte, port string) []byte {
+// (ttyAMA0, hvc0). With autologin the getty asks for no name and runs
+// autologinPath, which logs root in, in place of /bin/login.
+func serialGetty(inittab []byte, port string, autologin bool) []byte {
 	line := regexp.MustCompile(`(?m)^[# ]*(` + regexp.QuoteMeta(port) + `:.*)$`)
+	if autologin {
+		entry := port + "::respawn:/sbin/getty -n -l /" + autologinPath + " -L 0 " + port + " vt100"
+		if line.Match(inittab) {
+			return line.ReplaceAllLiteral(inittab, []byte(entry))
+		}
+		return append(bytes.TrimRight(inittab, "\n"), []byte("\n"+entry+"\n")...)
+	}
 	if line.Match(inittab) {
 		return line.ReplaceAll(inittab, []byte("${1}"))
 	}

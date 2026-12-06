@@ -52,7 +52,9 @@ var firmware = map[string][2]string{
 }
 
 var (
-	loginPrompt   = regexp.MustCompile(`[A-Za-z0-9-]+ login:`)
+	// The guest is up at its login prompt or, with console autologin, at
+	// root's shell prompt.
+	loginPrompt   = regexp.MustCompile(`[A-Za-z0-9-]+ login:|[A-Za-z0-9-]+:~# `)
 	kernelVersion = regexp.MustCompile(`Linux version (\S+)`)
 )
 

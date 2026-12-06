@@ -122,6 +122,7 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 		KernelArgs:        cfg.KernelArgs(),
 		InitfsFeatures:    cfg.Kernel.InitramfsFeatures,
 		Consoles:          cfg.Consoles(),
+		ConsoleAutologin:  cfg.Boot.ConsoleAutologin,
 		Packages:          cfg.EffectivePackages(),
 		SkeletonDir:       stage.Skeleton,
 		Script:            stage.GuestScript,

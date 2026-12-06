@@ -217,6 +217,9 @@ func validate(c *Config) error {
 	if c.Kernel.Flavour != "virt" && c.Kernel.Flavour != "lts" && c.Kernel.Flavour != "stable" {
 		add("kernel.flavour: must be virt, lts, or stable")
 	}
+	if c.Boot.ConsoleAutologin && len(c.Consoles()) == 0 {
+		add("boot.console_autologin: needs boot.serial_console or boot.virtio_console")
+	}
 	// The kernel opens its console before any module loads, and only the virt
 	// kernel builds the virtio console in (lts and stable have it as a module).
 	if c.Boot.VirtioConsole && c.Kernel.Flavour != "virt" {
@@ -306,10 +309,11 @@ func validateContainer(c *Config, add func(string, ...any)) {
 		return
 	}
 	for name, set := range map[string]bool{
-		"boot.serial_console": c.Boot.SerialConsole,
-		"boot.virtio_console": c.Boot.VirtioConsole,
-		"system.grow_root":    c.System.GrowRoot,
-		"cloud.init":          c.Cloud.Init != "none",
+		"boot.serial_console":    c.Boot.SerialConsole,
+		"boot.virtio_console":    c.Boot.VirtioConsole,
+		"boot.console_autologin": c.Boot.ConsoleAutologin,
+		"system.grow_root":       c.System.GrowRoot,
+		"cloud.init":             c.Cloud.Init != "none",
 	} {
 		if set {
 			add("%s: an OCI image has no boot; remove it", name)

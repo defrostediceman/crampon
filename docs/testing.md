@@ -1,7 +1,7 @@
 # Boot testing
 
 `crampon test` boots an image and waits until its serial console shows the
-login prompt:
+login prompt (or root's shell prompt, with `boot.console_autologin`):
 
 ```sh
 crampon test image.toml          # the configuration's output

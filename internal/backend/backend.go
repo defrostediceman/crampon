@@ -55,16 +55,17 @@ type Options struct {
 	ToolsRepositories string `json:"tools_repositories"`
 	// ToolsCache and GuestCache are apk cache directories for the tools root
 	// and the guest; "" for none.
-	ToolsCache     string   `json:"tools_cache"`
-	GuestCache     string   `json:"guest_cache"`
-	KernelFlavour  string   `json:"kernel_flavour"`  // --kernel-flavor
-	KernelPackage  string   `json:"kernel_package"`  // APK constraint for the kernel package
-	KernelArgs     string   `json:"kernel_args"`     // kernel arguments after root=UUID=...
-	InitfsFeatures []string `json:"initfs_features"` // --initfs-features
-	Consoles       []string `json:"consoles"`        // devices that get a getty, such as ttyS0 (--serial-console) or hvc0
-	Packages       []string `json:"packages"`        // --packages
-	SkeletonDir    string   `json:"skeleton_dir"`    // --fs-skel-dir
-	Script         string   `json:"script"`          // <script>, run in the chroot (--script-chroot)
+	ToolsCache       string   `json:"tools_cache"`
+	GuestCache       string   `json:"guest_cache"`
+	KernelFlavour    string   `json:"kernel_flavour"`    // --kernel-flavor
+	KernelPackage    string   `json:"kernel_package"`    // APK constraint for the kernel package
+	KernelArgs       string   `json:"kernel_args"`       // kernel arguments after root=UUID=...
+	InitfsFeatures   []string `json:"initfs_features"`   // --initfs-features
+	Consoles         []string `json:"consoles"`          // devices that get a getty, such as ttyS0 (--serial-console) or hvc0
+	ConsoleAutologin bool     `json:"console_autologin"` // root is logged in on the consoles without a password
+	Packages         []string `json:"packages"`          // --packages
+	SkeletonDir      string   `json:"skeleton_dir"`      // --fs-skel-dir
+	Script           string   `json:"script"`            // <script>, run in the chroot (--script-chroot)
 	// Container, when set, makes the build an OCI image at Output instead of
 	// a disk: no kernel, boot loader or disk is built.
 	Container *ContainerOptions `json:"container,omitempty"`
