@@ -208,8 +208,13 @@ authorised key, since keys can come from the metadata.
 With `image.format = "oci"` Crampon builds the root file system alone, with the
 same packages, users, files, timezone and build hooks, and writes it as an OCI
 image archive, `image.tar`, instead of a disk. There is no kernel, initramfs,
-boot loader, `fstab` or OpenRC base services, and `image.size` and the kernel
-settings are not used. `boot.serial_console`, `boot.virtio_console`,
+boot loader, `fstab` or OpenRC base services, and the kernel settings are not
+used. `image.size` caps the total size of the image's files. Root has no
+empty password (`*`, as in Alpine's own images) unless a build hook sets one,
+and sockets left in the file system are not included. Services, first-boot
+scripts, SSH and networking are configured as for a disk but only take effect
+in a container that runs OpenRC as its init (for example under
+`systemd-nspawn --boot`); a runtime normally runs `container.cmd` instead. `boot.serial_console`, `boot.virtio_console`,
 `system.grow_root` and `cloud.init` are rejected.
 
 `image.name` is the image's name (lowercase letters, digits and `.` `_` `-`);
@@ -220,7 +225,7 @@ settings are not used. `boot.serial_console`, `boot.virtio_console`,
 | `container.tag` | `latest` | The image's tag. |
 | `container.cmd` | `["/bin/sh"]` (when no entrypoint) | The default command. |
 | `container.entrypoint` | none | The entrypoint. |
-| `container.env` | none | `KEY=value` entries, after a default `PATH`. |
+| `container.env` | none | `KEY=value` entries; a default `PATH` comes first unless one is given. |
 | `container.working_dir` | none | Absolute working directory. |
 | `container.user` | root | User, UID or `user:group` the container runs as. |
 
@@ -228,8 +233,8 @@ The archive is an OCI image layout with one layer and also carries Docker's
 `manifest.json`, so every common runtime loads it:
 
 ```sh
-podman load -i dist/app/image.tar                 # localhost/app:latest
-docker load -i dist/app/image.tar                 # app:latest
+podman load -i dist/app/image.tar                 # then: podman run app:latest
+docker load -i dist/app/image.tar                 # then: docker run app:latest
 skopeo copy oci-archive:dist/app/image.tar docker://registry.example/app:1
 ```
 

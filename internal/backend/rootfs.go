@@ -313,6 +313,9 @@ func (b *builder) installBase() error {
 	if err := b.apk("add", "--update-cache", "--initdb", basePackage); err != nil {
 		return err
 	}
+	if b.o.Container != nil {
+		return nil // file system tools for the disk's fsck
+	}
 	return b.apk(append([]string{"add"}, fsProgs...)...)
 }
 

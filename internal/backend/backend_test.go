@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"context"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -218,12 +219,20 @@ func TestWriteOCIKeepsLinksAndOwners(t *testing.T) {
 	if err := os.Symlink("/bin/busybox", filepath.Join(dir, "bin", "ls")); err != nil {
 		t.Fatal(err)
 	}
-	b := &builder{ctx: context.Background(), o: &Options{Work: work, Arch: "aarch64", Container: &ContainerOptions{Name: "t", Tag: "1", Cmd: []string{"/bin/sh"}}}, log: io.Discard}
-	out := filepath.Join(work, "image.tar")
-	if err := b.writeOCI(dir, out); err != nil {
+	sock, err := net.Listen("unix", filepath.Join(dir, "bin", "socket"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	f, err := os.Open(filepath.Join(work, "layer.tar.gz"))
+	defer sock.Close()
+	b := &builder{ctx: context.Background(), o: &Options{Work: work, Arch: "aarch64", Size: 1 << 20, Container: &ContainerOptions{Name: "t", Tag: "1", Cmd: []string{"/bin/sh"}}}, log: io.Discard}
+	if err := b.writeOCI(dir, filepath.Join(work, "image.tar")); err != nil {
+		t.Fatal(err)
+	}
+	layer, _, err := b.writeLayer(dir, filepath.Join(work, "check.tar.gz"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(layer.path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,5 +264,19 @@ func TestWriteOCIKeepsLinksAndOwners(t *testing.T) {
 	}
 	if h := got["bin/busybox"]; h == nil || h.Uid != os.Getuid() || h.Uname != "" {
 		t.Fatalf("owner should be the numeric owner only: %+v", h)
+	}
+	if _, ok := got["bin/socket"]; ok {
+		t.Fatal("a socket must be left out")
+	}
+	b.o.Size = 1 // smaller than busybox (its hard link adds nothing)
+	if _, _, err := b.writeLayer(dir, filepath.Join(work, "small.tar.gz")); err == nil || !strings.Contains(err.Error(), "image.size") {
+		t.Fatalf("want the size cap, got %v", err)
+	}
+	b.o.Size = 1 << 20
+	if err := os.WriteFile(filepath.Join(dir, ".wh.etc"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := b.writeLayer(dir, filepath.Join(work, "wh.tar.gz")); err == nil || !strings.Contains(err.Error(), "whiteout") {
+		t.Fatalf("want the whiteout refusal, got %v", err)
 	}
 }

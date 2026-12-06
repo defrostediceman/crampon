@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -77,7 +78,7 @@ func (b *builder) writeOCI(dir, out string) error {
 		"architecture": platform[0],
 		"os":           "linux",
 		"config": map[string]any{
-			"Env":        append([]string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}, c.Env...),
+			"Env":        containerEnv(c.Env),
 			"Cmd":        c.Cmd,
 			"Entrypoint": c.Entrypoint,
 			"WorkingDir": c.WorkingDir,
@@ -109,7 +110,7 @@ func (b *builder) writeOCI(dir, out string) error {
 		"manifests": []ociDescriptor{{
 			MediaType: mediaManifest, Digest: "sha256:" + manifestBlob.digest, Size: manifestBlob.size,
 			// Podman reads ref.name; Docker and containerd read image.name.
-			Annotations: map[string]string{"org.opencontainers.image.ref.name": c.Tag, "io.containerd.image.name": ref},
+			Annotations: map[string]string{"org.opencontainers.image.ref.name": c.Tag, "io.containerd.image.name": "docker.io/library/" + ref},
 		}},
 	})
 	if err != nil {
@@ -123,6 +124,7 @@ func (b *builder) writeOCI(dir, out string) error {
 	if err != nil {
 		return err
 	}
+	defer func() { _ = os.Remove(layer.path) }()
 	return writeArchive(out, []archiveEntry{
 		{name: "oci-layout", data: []byte(`{"imageLayoutVersion":"1.0.0"}`)},
 		{name: "index.json", data: index},
@@ -131,6 +133,17 @@ func (b *builder) writeOCI(dir, out string) error {
 		{name: "blobs/sha256/" + manifestBlob.digest, data: manifestBlob.data},
 		{name: "blobs/sha256/" + layer.digest, file: layer.path},
 	})
+}
+
+// containerEnv is the image's environment: a default PATH, unless env sets
+// one, then env.
+func containerEnv(env []string) []string {
+	for _, e := range env {
+		if strings.HasPrefix(e, "PATH=") {
+			return env
+		}
+	}
+	return append([]string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}, env...)
 }
 
 // jsonBlob encodes v as a blob.
@@ -156,7 +169,7 @@ func (b *builder) writeLayer(dir, path string) (*blob, string, error) {
 	gz := gzip.NewWriter(io.MultiWriter(f, compressed))
 	uncompressed := sha256.New()
 	tw := tar.NewWriter(io.MultiWriter(gz, uncompressed))
-	if err := walkLayer(b, dir, tw); err != nil {
+	if err := walkLayer(b, dir, tw, int64(b.o.Size)); err != nil {
 		return nil, "", err
 	}
 	if err := errors.Join(tw.Close(), gz.Close()); err != nil {
@@ -173,9 +186,12 @@ func sum(h hash.Hash) string { return hex.EncodeToString(h.Sum(nil)) }
 
 // walkLayer adds every entry beneath dir to tw in lexical order, keeping
 // owners, modes, hard links, device nodes and extended attributes (such as
-// file capabilities).
-func walkLayer(b *builder, dir string, tw *tar.Writer) error {
+// file capabilities). Sockets are left out, as other image builders do. The
+// files' total size may not exceed limit (image.size), so a huge sparse file
+// fails the build rather than filling the disk.
+func walkLayer(b *builder, dir string, tw *tar.Writer, limit int64) error {
 	links := map[[2]uint64]string{}
+	var total int64
 	return filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -190,6 +206,13 @@ func walkLayer(b *builder, dir string, tw *tar.Writer) error {
 		info, err := os.Lstat(p)
 		if err != nil {
 			return err
+		}
+		if info.Mode()&fs.ModeSocket != 0 {
+			return nil
+		}
+		// Runtimes read .wh. names as deletions in a lower layer.
+		if strings.HasPrefix(d.Name(), ".wh.") {
+			return fmt.Errorf("%s: a file named .wh.* would be read as a layer whiteout", rel)
 		}
 		st, ok := info.Sys().(*syscall.Stat_t)
 		if !ok {
@@ -210,7 +233,8 @@ func walkLayer(b *builder, dir string, tw *tar.Writer) error {
 			hdr.Name += "/"
 		}
 		hdr.Uid, hdr.Gid, hdr.Uname, hdr.Gname = int(st.Uid), int(st.Gid), "", ""
-		hdr.AccessTime, hdr.ChangeTime = time.Time{}, time.Time{}
+		// Whole seconds: sub-second times would add a PAX record to every entry.
+		hdr.ModTime, hdr.AccessTime, hdr.ChangeTime = hdr.ModTime.Truncate(time.Second), time.Time{}, time.Time{}
 		hdr.Format = tar.FormatPAX
 		if info.Mode()&(fs.ModeDevice|fs.ModeCharDevice) != 0 {
 			hdr.Devmajor, hdr.Devminor = int64(unix.Major(st.Rdev)), int64(unix.Minor(st.Rdev))
@@ -232,13 +256,30 @@ func walkLayer(b *builder, dir string, tw *tar.Writer) error {
 		if hdr.Typeflag != tar.TypeReg {
 			return nil
 		}
+		if total += hdr.Size; total > limit {
+			return fmt.Errorf("the root file system exceeds image.size (%d bytes) at %s", limit, rel)
+		}
 		f, err := os.Open(p)
 		if err != nil {
 			return err
 		}
-		_, err = io.Copy(tw, f)
+		_, err = io.Copy(tw, ctxReader{b.ctx, f})
 		return errors.Join(err, f.Close())
 	})
+}
+
+// ctxReader stops reading once ctx is done, so cancelling a build does not
+// wait for a large file to be copied.
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c ctxReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
 }
 
 // addXattrs records the entry's extended attributes as PAX records.
@@ -258,6 +299,9 @@ func addXattrs(p string, hdr *tar.Header) error {
 		// security.selinux labels are the host's, not the guest's.
 		if name == "" || name == "security.selinux" {
 			continue
+		}
+		if strings.Contains(name, "=") {
+			return fmt.Errorf("extended attribute %q cannot be stored in an image layer", name)
 		}
 		vsize, err := unix.Lgetxattr(p, name, nil)
 		if err != nil {
@@ -282,6 +326,29 @@ type archiveEntry struct {
 	file string
 }
 
+// write adds the entry to tw.
+func (e archiveEntry) write(tw *tar.Writer, now time.Time) error {
+	var r io.Reader = bytes.NewReader(e.data)
+	size := int64(len(e.data))
+	if e.file != "" {
+		in, err := os.Open(e.file)
+		if err != nil {
+			return err
+		}
+		defer in.Close()
+		info, err := in.Stat()
+		if err != nil {
+			return err
+		}
+		r, size = in, info.Size()
+	}
+	if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: e.name, Mode: 0o644, Size: size, ModTime: now}); err != nil {
+		return err
+	}
+	_, err := io.Copy(tw, r)
+	return err
+}
+
 // writeArchive writes the image archive: the blobs directories, then entries.
 func writeArchive(out string, entries []archiveEntry) error {
 	f, err := os.OpenFile(out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
@@ -297,24 +364,7 @@ func writeArchive(out string, entries []archiveEntry) error {
 		}
 	}
 	for _, e := range entries {
-		var r io.Reader = bytes.NewReader(e.data)
-		size := int64(len(e.data))
-		if e.file != "" {
-			in, err := os.Open(e.file)
-			if err != nil {
-				return err
-			}
-			defer in.Close()
-			info, err := in.Stat()
-			if err != nil {
-				return err
-			}
-			r, size = in, info.Size()
-		}
-		if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: e.name, Mode: 0o644, Size: size, ModTime: now}); err != nil {
-			return err
-		}
-		if _, err := io.Copy(tw, r); err != nil {
+		if err := e.write(tw, now); err != nil {
 			return err
 		}
 	}

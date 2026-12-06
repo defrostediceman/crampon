@@ -156,7 +156,8 @@ runs:
           # An OCI image is loaded into Docker and run: it must start and be
           # Alpine. boot-expect is matched against what it prints.
           ref=$(docker load -i "$IMAGE" | sed -n 's/^Loaded image: //p' | tail -n1)
-          out=$(docker run --rm --entrypoint /bin/sh "$ref" -c 'cat /etc/alpine-release')
+          [[ -n "$ref" ]] || { echo "docker load named no image" >&2; exit 1; }
+          out=$(docker run --rm --pull=never --network none --entrypoint /bin/sh "$ref" -c 'cat /etc/alpine-release')
           echo "loaded $ref: Alpine $out"
           if [[ -n "$EXPECT" ]] && ! grep -Eq "$EXPECT" <<<"$out"; then
             echo "container output does not match $EXPECT" >&2

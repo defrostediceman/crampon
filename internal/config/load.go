@@ -12,7 +12,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -293,13 +292,15 @@ var (
 	ociTagRE  = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
 	ociNameRE = regexp.MustCompile(`^[a-z0-9]+([._-][a-z0-9]+)*$`)
 	envRE     = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+	ociUserRE = regexp.MustCompile(`^[a-z_][a-z0-9_-]*\$?(:[a-z_][a-z0-9_-]*)?$|^[0-9]+(:[0-9]+)?$`)
 )
 
 // validateContainer checks [container], which only an OCI image has, and
 // rejects what only a bootable disk has.
 func validateContainer(c *Config, add func(string, ...any)) {
 	if !c.IsContainer() {
-		if !reflect.DeepEqual(c.Container, Container{}) {
+		ct := c.Container
+		if ct.Tag != "" || ct.WorkingDir != "" || ct.User != "" || len(ct.Cmd)+len(ct.Entrypoint)+len(ct.Env) > 0 {
 			add("container: only for image.format = \"oci\"")
 		}
 		return
@@ -324,6 +325,9 @@ func validateContainer(c *Config, add func(string, ...any)) {
 		if !envRE.MatchString(e) {
 			add("container.env: %q is not KEY=value", e)
 		}
+	}
+	if u := c.Container.User; u != "" && !ociUserRE.MatchString(u) {
+		add("container.user: %q is not a user, uid or user:group", u)
 	}
 	if c.Container.WorkingDir != "" && !cleanAbsolute(c.Container.WorkingDir) {
 		add("container.working_dir: must be a clean absolute path")

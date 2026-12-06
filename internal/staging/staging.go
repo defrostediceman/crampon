@@ -206,8 +206,10 @@ func renderGuestScript(c *config.Config) string {
 	}
 	b.WriteString(renderResolvConf(c))
 	if c.IsContainer() {
-		// A container image has no root partition, kernel or boot loader.
-		b.WriteString("root_uuid=\n")
+		// A container image has no root partition, kernel or boot loader. As
+		// in Alpine's own images, root gets no empty password (a hook may
+		// still set one).
+		b.WriteString("root_uuid=\nsed -i 's/^root::/root:*:/' /etc/shadow\n")
 	} else {
 		// The backend installs GRUB with the same command line; grub-mkconfig
 		// in the running guest reads it from /etc/default/grub on kernel
