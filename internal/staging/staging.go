@@ -160,7 +160,9 @@ func renderGuestScript(c *config.Config) string {
 	b.WriteString("#!/bin/sh\nset -eu\n")
 	for _, u := range c.Users {
 		password := rand.Text()
-		fmt.Fprintf(&b, "addgroup -g %d %s\nadduser -D -u %d -G %s -h %s -s %s %s\nprintf '%%s:%%s\\n' %s %s | chpasswd\n", u.GID, sh(u.Name), u.UID, sh(u.Name), sh(u.Home), sh(u.Shell), sh(u.Name), sh(u.Name), sh(password))
+		// busybox adduser -G also lists the user as a member of its own
+		// primary group; delgroup removes only that redundant membership.
+		fmt.Fprintf(&b, "addgroup -g %d %s\nadduser -D -u %d -G %s -h %s -s %s %s\ndelgroup %s %s\nprintf '%%s:%%s\\n' %s %s | chpasswd\n", u.GID, sh(u.Name), u.UID, sh(u.Name), sh(u.Home), sh(u.Shell), sh(u.Name), sh(u.Name), sh(u.Name), sh(u.Name), sh(password))
 		for _, dir := range homeDirs(c, u) {
 			fmt.Fprintf(&b, "chown %d:%d %s\n", u.UID, u.GID, sh(dir))
 		}
