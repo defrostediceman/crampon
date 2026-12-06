@@ -63,8 +63,8 @@ A build runs either as root or rootless. Rootless builds need:
 Crampon checks all of this before downloading build inputs, and never
 installs host packages or invokes `sudo` itself.
 
-QEMU system emulation and UEFI firmware are required only for the integration
-boot test, not for ordinary image creation.
+`crampon test` boots an image with QEMU and UEFI firmware it installs from
+Alpine, so neither is needed on the host either; see [testing.md](testing.md).
 
 ## Other architectures
 
@@ -86,10 +86,10 @@ Crampon checks for the handler before building. Emulated builds are slower
 (an aarch64 build on x86_64 takes about three times as long) but produce the
 same image.
 
-On Debian or Ubuntu, rootless builds and the boot test need:
+On Debian or Ubuntu, rootless builds need:
 
 ```sh
-sudo apt-get install uidmap qemu-system-x86 ovmf
+sudo apt-get install uidmap
 ```
 
 ## First build

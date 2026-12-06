@@ -14,6 +14,7 @@ user namespaces, and cannot leave mounts or block devices behind.
 ```sh
 crampon validate examples/minimal.toml
 crampon build examples/minimal.toml       # rootless, or with sudo
+crampon test examples/minimal.toml        # boot it with QEMU from Alpine
 ```
 
 In GitHub Actions, the repository's action builds and boot-tests an image on
@@ -40,6 +41,7 @@ grow their root file system to fill the disk at boot.
 - [Build and first-boot hooks](docs/hooks.md)
 - [Security model](docs/security.md)
 - [Troubleshooting](docs/troubleshooting.md)
+- [Boot testing](docs/testing.md)
 - [GitHub Action](docs/github-action.md)
 - [Container image](docs/container.md)
 - [Architecture](docs/architecture.md)

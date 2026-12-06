@@ -79,29 +79,12 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 	if err != nil {
 		return fmt.Errorf("stage inputs: %w", err)
 	}
-	inputs := filepath.Join(work, "backend")
-	keysDir := filepath.Join(inputs, "keys")
-	if err := upstream.WriteKeys(keysDir); err != nil {
-		return err
-	}
-	apkTools, err := upstream.APKToolsFor(backend.HostArch())
+	// The image tools come from the same mirror and branch as the guest.
+	boot, err := bootstrap(ctx, opts.HTTPClient, filepath.Join(work, "backend"), cfg.Alpine.Mirror, resolution.Branch)
 	if err != nil {
 		return err
 	}
-	// The image tools come from the same mirror and branch as the guest.
-	toolsRepos := filepath.Join(inputs, "tools-repositories")
-	mirror := strings.TrimSuffix(cfg.Alpine.Mirror, "/")
-	repos := fmt.Sprintf("%s/%s/main\n%s/%s/community\n", mirror, resolution.Branch, mirror, resolution.Branch)
-	if err := os.WriteFile(toolsRepos, []byte(repos), 0o600); err != nil {
-		return err
-	}
-	apkPath := filepath.Join(inputs, "apk.static")
-	if err := downloadVerified(ctx, opts.HTTPClient, apkTools.URL, apkTools.SHA256, apkPath); err != nil {
-		return fmt.Errorf("APK bootstrap: %w", err)
-	}
-	if err := os.Chmod(apkPath, 0o755); err != nil {
-		return err
-	}
+	apkTools, keysDir, toolsRepos, apkPath := boot.tools, boot.keys, boot.repos, boot.apk
 	artefact := filepath.Join(work, "artefact")
 	if err := os.Mkdir(artefact, 0o700); err != nil {
 		return err
@@ -168,6 +151,36 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 	}
 	fmt.Fprintf(opts.Stderr, "published %s\n", cfg.Image.OutputDir)
 	return nil
+}
+
+// apkBootstrap is what installing an Alpine root on this host needs.
+type apkBootstrap struct {
+	tools upstream.APKTools
+	apk   string // verified apk.static for this host
+	keys  string // Alpine signing keys
+	repos string // repositories file: main and community of mirror/branch
+}
+
+// bootstrap writes the Alpine keys and a main + community repositories file
+// into dir and downloads the pinned apk.static for this host, checking it.
+func bootstrap(ctx context.Context, client *http.Client, dir, mirror, branch string) (*apkBootstrap, error) {
+	b := &apkBootstrap{keys: filepath.Join(dir, "keys"), repos: filepath.Join(dir, "repositories"), apk: filepath.Join(dir, "apk.static")}
+	if err := upstream.WriteKeys(b.keys); err != nil {
+		return nil, err
+	}
+	var err error
+	if b.tools, err = upstream.APKToolsFor(backend.HostArch()); err != nil {
+		return nil, err
+	}
+	mirror = strings.TrimSuffix(mirror, "/")
+	repos := fmt.Sprintf("%s/%s/main\n%s/%s/community\n", mirror, branch, mirror, branch)
+	if err := os.WriteFile(b.repos, []byte(repos), 0o600); err != nil {
+		return nil, err
+	}
+	if err := downloadVerified(ctx, client, b.tools.URL, b.tools.SHA256, b.apk); err != nil {
+		return nil, fmt.Errorf("APK bootstrap: %w", err)
+	}
+	return b, os.Chmod(b.apk, 0o755)
 }
 
 // espSize is the EFI system partition size; it holds the kernel and initramfs.

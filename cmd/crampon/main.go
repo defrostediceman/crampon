@@ -47,6 +47,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return validate(args[1:], stdout, stderr)
 	case "build":
 		return build(args[1:], stdout, stderr)
+	case "test":
+		return test(args[1:], stderr)
 	default:
 		fmt.Fprintf(stderr, "crampon: unknown command %q\n", args[0])
 		usage(stderr)
@@ -158,6 +160,45 @@ func build(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+func test(args []string, stderr io.Writer) int {
+	fs := flag.NewFlagSet("test", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	expect := fs.String("expect", "", "extended regular expression that must also appear on the serial console")
+	timeout := fs.Int("timeout", 300, "seconds to wait for the boot")
+	cidata := fs.String("cidata", "", "directory with user-data and meta-data to attach as a NoCloud seed")
+	grow := fs.String("grow", "1G", "enlarge the disk copy by this much before booting (empty for not)")
+	console := fs.String("console", "", "also save the serial console to this file")
+	fs.Usage = func() {
+		fmt.Fprintln(stderr, "usage: crampon test [--expect regex] [--timeout seconds] [--cidata dir] [--grow size] [--console file] [config | output-dir | image]")
+	}
+	if err := fs.Parse(args); err != nil || fs.NArg() > 1 || *timeout <= 0 {
+		if err == nil {
+			fs.Usage()
+		}
+		return 2
+	}
+	target := "./image.toml"
+	if fs.NArg() == 1 {
+		target = fs.Arg(0)
+	}
+	t, err := buildrun.ResolveTestTarget(target)
+	if err != nil {
+		fmt.Fprintf(stderr, "test: %v\n", err)
+		return 2
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	defer stop()
+	err = buildrun.Test(ctx, t, buildrun.TestOptions{Expect: *expect, Timeout: *timeout, CIDATA: *cidata, Grow: *grow, Console: *console, Stderr: stderr})
+	if err != nil {
+		if ctx.Err() != nil {
+			return 130
+		}
+		fmt.Fprintf(stderr, "test failed: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
 // splitErrors returns the individual errors of an errors.Join result.
 func splitErrors(err error) []error {
 	if joined, ok := err.(interface{ Unwrap() []error }); ok {
@@ -172,7 +213,8 @@ func usage(w io.Writer) {
 Usage:
   crampon validate [--json] [config]
   crampon build [config]
+  crampon test [--expect regex] [--cidata dir] [config | output-dir | image]
   crampon --version
 
-Both commands default to ./image.toml.`)
+Commands default to ./image.toml.`)
 }
