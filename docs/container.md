@@ -67,11 +67,8 @@ reverse) needs QEMU user-mode emulation registered on the **host**, as
 described in [installation](installation.md#other-architectures); the
 container uses the host kernel's handler.
 
-## macOS and Windows
-
-Docker Desktop and Podman Desktop run containers in a Linux VM, so the image
-should work there, building natively for the VM's architecture (aarch64 on
-Apple silicon). This has not been tested yet.
+On macOS and Windows, Docker Desktop and Podman Desktop run containers in a
+Linux VM, where the image should work; this is not yet tested.
 
 ## Building the image locally
 
