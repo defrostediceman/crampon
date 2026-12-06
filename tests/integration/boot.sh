@@ -20,7 +20,14 @@ case "$arch" in
         # Fedora, Debian and Ubuntu, then Alpine.
         ovmf_code=${OVMF_CODE:-$(first_file /usr/share/edk2/aarch64/QEMU_EFI-pflash.raw /usr/share/AAVMF/AAVMF_CODE.fd /usr/share/qemu/edk2-aarch64-code.fd)}
         ovmf_vars=${OVMF_VARS:-$(first_file /usr/share/edk2/aarch64/vars-template-pflash.raw /usr/share/AAVMF/AAVMF_VARS.fd /usr/share/qemu/edk2-arm-vars.fd)}
-        machine=(-machine virt,accel=kvm:tcg,gic-version=max -cpu max -chardev stdio,id=serial0,signal=off -serial chardev:serial0)
+        # KVM where the host is arm64; otherwise emulate a concrete CPU, as
+        # Ubuntu's firmware barely progresses under emulation with -cpu max.
+        if [[ "$(uname -m)" == aarch64 && -w /dev/kvm ]]; then
+            cpu=(-machine virt,accel=kvm,gic-version=host -cpu host)
+        else
+            cpu=(-machine virt,accel=tcg,gic-version=max -cpu neoverse-n1)
+        fi
+        machine=("${cpu[@]}" -chardev stdio,id=serial0,signal=off -serial chardev:serial0)
         ;;
     *) echo "boot test: unsupported architecture $arch" >&2; exit 2 ;;
 esac
