@@ -3,12 +3,10 @@
 package build
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/binary"
 	"encoding/hex"
-	"errors"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -30,7 +28,10 @@ import (
 )
 
 type Options struct {
-	Version        string
+	Version string
+	// CacheDir keeps downloaded packages between builds, one directory per
+	// architecture; "" disables the cache.
+	CacheDir       string
 	Stdout, Stderr io.Writer
 	HTTPClient     *http.Client
 }
@@ -81,27 +82,9 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 	if err != nil {
 		return fmt.Errorf("stage inputs: %w", err)
 	}
-	inputs := filepath.Join(work, "backend")
-	keysDir := filepath.Join(inputs, "keys")
-	if err := upstream.WriteKeys(keysDir); err != nil {
-		return err
-	}
-	apkTools, err := upstream.APKToolsFor(backend.HostArch())
-	if err != nil {
-		return err
-	}
 	// The image tools come from the same mirror and branch as the guest.
-	toolsRepos := filepath.Join(inputs, "tools-repositories")
-	mirror := strings.TrimSuffix(cfg.Alpine.Mirror, "/")
-	repos := fmt.Sprintf("%s/%s/main\n%s/%s/community\n", mirror, resolution.Branch, mirror, resolution.Branch)
-	if err := os.WriteFile(toolsRepos, []byte(repos), 0o600); err != nil {
-		return err
-	}
-	apkPath := filepath.Join(inputs, "apk.static")
-	if err := downloadVerified(ctx, opts.HTTPClient, apkTools.URL, apkTools.SHA256, apkPath); err != nil {
-		return fmt.Errorf("APK bootstrap: %w", err)
-	}
-	if err := os.Chmod(apkPath, 0o755); err != nil {
+	boot, err := bootstrap(ctx, opts.HTTPClient, filepath.Join(work, "backend"), cfg.Alpine.Mirror, resolution.Branch)
+	if err != nil {
 		return err
 	}
 	artefact := filepath.Join(work, "artefact")
@@ -118,10 +101,12 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 		Size:              size,
 		ESPSize:           espSize,
 		Arch:              cfg.Image.Arch,
-		APK:               apkPath,
-		KeysDir:           keysDir,
+		APK:               boot.apk,
+		KeysDir:           boot.keys,
 		Repositories:      stage.Repositories,
-		ToolsRepositories: toolsRepos,
+		ToolsRepositories: boot.repos,
+		ToolsCache:        cacheFor(opts, backend.HostArch(), opts.Stderr),
+		GuestCache:        cacheFor(opts, cfg.Image.Arch, opts.Stderr),
 		KernelFlavour:     cfg.Kernel.Flavour,
 		KernelPackage:     kernelPackage(cfg),
 		KernelArgs:        cfg.KernelArgs(),
@@ -134,7 +119,7 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 	if err != nil {
 		return err
 	}
-	if err := verifyImage(imagePath, cfg); err != nil {
+	if err := verifyImage(filepath.Join(work, backend.ImageInfoFile), cfg); err != nil {
 		return err
 	}
 	report, err := manifest.ReadGuestReport(filepath.Join(stage.HookDir, "guest-report.json"))
@@ -152,8 +137,8 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 		Name:            "crampon-native",
 		Isolation:       iso.String(),
 		Reference:       manifest.Reference{Repository: upstream.Repository, Tag: upstream.Tag, Commit: upstream.Commit, SHA256: upstream.SHA256},
-		APKToolsVersion: apkTools.Version,
-		APKToolsSHA256:  apkTools.SHA256,
+		APKToolsVersion: boot.tools.Version,
+		APKToolsSHA256:  boot.tools.SHA256,
 		TrustMaterialID: upstream.TrustMaterialID(),
 	})
 	if err != nil {
@@ -170,6 +155,50 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 	}
 	fmt.Fprintf(opts.Stderr, "published %s\n", cfg.Image.OutputDir)
 	return nil
+}
+
+// cacheFor returns the package cache directory for arch, creating it, or ""
+// when caching is off or the directory cannot be created.
+func cacheFor(opts Options, arch string, stderr io.Writer) string {
+	if opts.CacheDir == "" {
+		return ""
+	}
+	dir := filepath.Join(opts.CacheDir, arch)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		fmt.Fprintf(stderr, "warning: not caching packages: %v\n", err)
+		return ""
+	}
+	return dir
+}
+
+// apkBootstrap is what installing an Alpine root on this host needs.
+type apkBootstrap struct {
+	tools upstream.APKTools
+	apk   string // verified apk.static for this host
+	keys  string // Alpine signing keys
+	repos string // repositories file: main and community of mirror/branch
+}
+
+// bootstrap writes the Alpine keys and a main + community repositories file
+// into dir and downloads the pinned apk.static for this host, checking it.
+func bootstrap(ctx context.Context, client *http.Client, dir, mirror, branch string) (*apkBootstrap, error) {
+	b := &apkBootstrap{keys: filepath.Join(dir, "keys"), repos: filepath.Join(dir, "repositories"), apk: filepath.Join(dir, "apk.static")}
+	if err := upstream.WriteKeys(b.keys); err != nil {
+		return nil, err
+	}
+	var err error
+	if b.tools, err = upstream.APKToolsFor(backend.HostArch()); err != nil {
+		return nil, err
+	}
+	mirror = strings.TrimSuffix(mirror, "/")
+	repos := fmt.Sprintf("%s/%s/main\n%s/%s/community\n", mirror, branch, mirror, branch)
+	if err := os.WriteFile(b.repos, []byte(repos), 0o600); err != nil {
+		return nil, err
+	}
+	if err := downloadVerified(ctx, client, b.tools.URL, b.tools.SHA256, b.apk); err != nil {
+		return nil, fmt.Errorf("APK bootstrap: %w", err)
+	}
+	return b, os.Chmod(b.apk, 0o755)
 }
 
 // espSize is the EFI system partition size; it holds the kernel and initramfs.
@@ -252,43 +281,25 @@ func downloadVerified(ctx context.Context, client *http.Client, url, want, path 
 	return nil
 }
 
-// verifyImage checks the image's format and virtual size from its header.
-func verifyImage(path string, c *config.Config) error {
-	format, size, err := imageInfo(path)
+// verifyImage checks the image's format and virtual size as qemu-img in the
+// tools root reported them (backend.ImageInfoFile).
+func verifyImage(infoPath string, c *config.Config) error {
+	data, err := os.ReadFile(infoPath)
 	if err != nil {
-		return err
+		return fmt.Errorf("image info: %w", err)
+	}
+	var info struct {
+		Format      string `json:"format"`
+		VirtualSize uint64 `json:"virtual-size"`
+	}
+	if err := json.Unmarshal(data, &info); err != nil {
+		return fmt.Errorf("image info: %w", err)
 	}
 	want, _ := config.ParseSize(c.Image.Size)
-	if format != c.Image.Format || size != want {
-		return fmt.Errorf("image mismatch: format=%s size=%d, want %s %d", format, size, c.Image.Format, want)
+	if info.Format != backend.QemuFormat(c.Image.Format) || info.VirtualSize != want {
+		return fmt.Errorf("image mismatch: format=%s size=%d, want %s %d", info.Format, info.VirtualSize, backend.QemuFormat(c.Image.Format), want)
 	}
 	return nil
-}
-
-// qcow2Magic starts every qcow2 image; its header holds the virtual size, a
-// big-endian uint64, at byte 24.
-var qcow2Magic = []byte{'Q', 'F', 'I', 0xfb}
-
-// imageInfo reports an image's format (qcow2, or raw for anything else) and
-// virtual size.
-func imageInfo(path string) (string, uint64, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", 0, err
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return "", 0, err
-	}
-	if info.Size() == 0 {
-		return "", 0, errors.New("backend produced an empty image")
-	}
-	header := make([]byte, 32)
-	if _, err := io.ReadFull(f, header); err != nil || !bytes.Equal(header[:4], qcow2Magic) {
-		return "raw", uint64(info.Size()), nil
-	}
-	return "qcow2", binary.BigEndian.Uint64(header[24:32]), nil
 }
 
 func missingDirs(dir string) []string {

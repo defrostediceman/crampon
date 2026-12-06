@@ -137,10 +137,7 @@ func TestInvalidConfigurations(t *testing.T) {
 		"point release":                strings.Replace(minimal, `branch = "v3.25"`, `branch = "v3.25.1"`, 1),
 		"stable testing":               strings.Replace(minimal, `branch = "v3.25"`, "branch = \"v3.25\"\nrepositories = [\"main\", \"testing\"]", 1),
 		"bios":                         strings.Replace(minimal, "[boot]", "[boot]\nmode = \"bios\"", 1),
-		"unknown cloud init":           minimal + "\n[cloud]\ninit = \"ignition\"\n",
-		"cloud-init without community": minimal + "\n[cloud]\ninit = \"cloud-init\"\n",
-		"unknown tiny-cloud provider":  minimal + "\n[cloud]\ninit = \"tiny-cloud\"\nproviders = [\"ibm\"]\n",
-		"providers without tiny-cloud": strings.Replace(minimal, "branch = \"v3.25\"", "branch = \"v3.25\"\nrepositories = [\"main\", \"community\"]", 1) + "\n[cloud]\ninit = \"cloud-init\"\nproviders = [\"aws\"]\n",
+		"grow_root without community":  strings.Replace(minimal, "[system]", "[system]\ngrow_root = true", 1),
 		"unsupported arch":             strings.Replace(minimal, `name = "test"`, "name = \"test\"\narch = \"riscv64\"", 1),
 		"malformed package":            strings.Replace(minimal, `branch = "v3.25"`, "branch = \"v3.25\"\npackages = [\"--root\"]", 1),
 		"reserved destination":         minimal + "\n[[files]]\ncontent = \"x\"\ndestination = \"/boot/x\"\n",
@@ -159,6 +156,10 @@ func TestInvalidConfigurations(t *testing.T) {
 		"ancestor of managed":          minimal + "\n[[files]]\ncontent = \"x\"\ndestination = \"/usr/libexec\"\n",
 		"replaces a home":              minimal + "\n[[users]]\nname = \"svc\"\nuid = 1000\n[[files]]\ncontent = \"x\"\ndestination = \"/home/svc\"\n",
 		"nested destinations":          minimal + "\n[[files]]\ncontent = \"x\"\ndestination = \"/opt/a\"\n[[files]]\ncontent = \"x\"\ndestination = \"/opt/a/b\"\n",
+		"unknown cloud init":           minimal + "\n[cloud]\ninit = \"ignition\"\n",
+		"cloud-init without community": minimal + "\n[cloud]\ninit = \"cloud-init\"\n",
+		"unknown tiny-cloud provider":  minimal + "\n[cloud]\ninit = \"tiny-cloud\"\nproviders = [\"ibm\"]\n",
+		"providers without tiny-cloud": strings.Replace(minimal, "branch = \"v3.25\"", "branch = \"v3.25\"\nrepositories = [\"main\", \"community\"]", 1) + "\n[cloud]\ninit = \"cloud-init\"\nproviders = [\"aws\"]\n",
 	}
 	for name, body := range tests {
 		t.Run(name, func(t *testing.T) {

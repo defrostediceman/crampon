@@ -71,20 +71,73 @@ func assemble(b *builder, o *Options, dir, rootUUID string) error {
 			return err
 		}
 	}
+	format := qemuFormats[o.Format]
+	if format.name == "" {
+		return fmt.Errorf("unsupported image format %s", o.Format)
+	}
 	if o.Format == "raw" {
 		// Published with the same mode qemu-img gives a converted image.
 		if err := os.Chmod(raw, 0o644); err != nil {
 			return err
 		}
-		return os.Rename(raw, o.Output)
+		if err := os.Rename(raw, o.Output); err != nil {
+			return err
+		}
+	} else {
+		args := []string{"convert", "-f", "raw", "-O", format.name}
+		if format.options != "" {
+			args = append(args, "-o", format.options)
+		}
+		if err := b.tool(nil, "qemu-img", append(args, b.inTools(raw), b.inTools(o.Output))...); err != nil {
+			return err
+		}
+		if err := os.Remove(raw); err != nil {
+			return err
+		}
 	}
-	if err := b.tool(nil, "qemu-img", "convert", "-f", "raw", "-O", o.Format, b.inTools(raw), b.inTools(o.Output)); err != nil {
+	if format.check {
+		if err := b.tool(nil, "qemu-img", "check", "-q", "-f", format.name, b.inTools(o.Output)); err != nil {
+			return err
+		}
+	}
+	return b.imageInfo(o.Output, format.name)
+}
+
+// qemuFormat is how qemu-img writes and checks one of Crampon's formats.
+type qemuFormat struct {
+	name    string // qemu-img's format name
+	options string // -o creation options
+	check   bool   // qemu-img check supports the format
+}
+
+var qemuFormats = map[string]qemuFormat{
+	"qcow2": {name: "qcow2", check: true},
+	"raw":   {name: "raw"},
+	"vmdk":  {name: "vmdk", check: true},
+	"vhdx":  {name: "vhdx", check: true},
+	// Azure takes fixed-size VHDs whose size is exactly the virtual size.
+	"vhd": {name: "vpc", options: "subformat=fixed,force_size=on"},
+	"vdi": {name: "vdi", check: true},
+}
+
+// QemuFormat returns qemu-img's name for one of Crampon's image formats.
+func QemuFormat(format string) string { return qemuFormats[format].name }
+
+// ImageInfoFile is written next to the image: qemu-img's view of it, which
+// the frontend checks against the configuration.
+const ImageInfoFile = "image-info.json"
+
+// imageInfo records `qemu-img info` for the finished image.
+func (b *builder) imageInfo(image, format string) error {
+	cmd, err := b.toolCmd(nil, "qemu-img", "info", "--output=json", "-f", format, b.inTools(image))
+	if err != nil {
 		return err
 	}
-	if err := os.Remove(raw); err != nil {
-		return err
+	out, err := cmd.Output()
+	if err != nil {
+		return fmt.Errorf("qemu-img info: %w", err)
 	}
-	return b.tool(nil, "qemu-img", "check", "-q", "-f", o.Format, b.inTools(o.Output))
+	return os.WriteFile(filepath.Join(b.o.Work, ImageInfoFile), out, 0o600)
 }
 
 func createSparse(name string, size int64) error {

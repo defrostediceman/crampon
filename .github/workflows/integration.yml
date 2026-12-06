@@ -34,6 +34,10 @@ jobs:
             runner: ubuntu-latest
             config: tests/integration/raw.toml
             expect: ""
+          - name: vhdx
+            runner: ubuntu-latest
+            config: tests/integration/vhdx.toml
+            expect: "Growing the root file system"
           - name: tiny-cloud
             runner: ubuntu-latest
             config: tests/integration/tiny-cloud.toml

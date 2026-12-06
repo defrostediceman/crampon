@@ -18,8 +18,14 @@ type Config struct {
 	Cloud         Cloud     `toml:"cloud" json:"cloud"`
 	SourcePath    string    `toml:"-" json:"-"`
 	SourceDir     string    `toml:"-" json:"-"`
-	// SourceSHA256 is the digest of the configuration bytes that were parsed.
+	// SourceSHA256 is the digest of the configuration that was decoded: the
+	// file itself, or the composed document when it extends another file or
+	// overrides were given.
 	SourceSHA256 string `toml:"-" json:"-"`
+	// SourceFiles are the configuration files read, base first, relative to
+	// SourceDir; Overrides are the --set overrides applied.
+	SourceFiles []string `toml:"-" json:"-"`
+	Overrides   []string `toml:"-" json:"-"`
 }
 
 type Image struct {
@@ -48,6 +54,9 @@ type Boot struct {
 type System struct {
 	Hostname string `toml:"hostname" json:"hostname"`
 	Timezone string `toml:"timezone" json:"timezone"`
+	// GrowRoot grows the root partition and file system to fill the disk at
+	// every boot.
+	GrowRoot bool `toml:"grow_root" json:"grow_root"`
 }
 type Network struct {
 	Mode      string   `toml:"mode" json:"mode"`

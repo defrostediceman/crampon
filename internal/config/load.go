@@ -31,8 +31,13 @@ var (
 	// linux-pam, linux-headers) are ordinary packages.
 	kernelPackageRE = regexp.MustCompile(`^linux-(virt|lts|stable|edge|rpi[0-9]*)$`)
 	versionRE       = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9+_.~-]*-r[0-9]+$`)
-	reservedPaths   = []string{"/boot", "/dev", "/proc", "/run", "/sys", "/mnt", "/etc/apk", "/etc/passwd", "/etc/group", "/etc/shadow", "/etc/hostname", "/etc/network", "/etc/ssh", "/etc/localtime", "/etc/timezone", "/etc/alpine-release", "/etc/default/grub", "/etc/init.d/crampon-first-boot", "/usr/libexec/crampon", "/var/lib/crampon"}
+	reservedPaths   = []string{"/boot", "/dev", "/proc", "/run", "/sys", "/mnt", "/etc/apk", "/etc/passwd", "/etc/group", "/etc/shadow", "/etc/hostname", "/etc/network", "/etc/ssh", "/etc/localtime", "/etc/timezone", "/etc/alpine-release", "/etc/default/grub", "/etc/update-grub.conf", "/etc/init.d/crampon-first-boot", "/etc/init.d/crampon-growroot", "/usr/libexec/crampon", "/var/lib/crampon"}
 )
+
+// ImageFormats are the disk image formats Crampon writes: qcow2 and raw for
+// QEMU/KVM, vmdk for VMware, vhdx for Hyper-V, vhd (fixed size) for Azure and
+// vdi for VirtualBox.
+var ImageFormats = []string{"qcow2", "raw", "vmdk", "vhdx", "vhd", "vdi"}
 
 // TinyCloudProviders are the clouds Alpine's tiny-cloud supports.
 var TinyCloudProviders = []string{"aws", "azure", "digitalocean", "gcp", "hetzner", "incus", "nocloud", "oci", "scaleway"}
@@ -44,7 +49,12 @@ const (
 	maxFileID = 65535
 )
 
-func Load(path string) (*Config, error) {
+// Load loads and validates the configuration at path.
+func Load(path string) (*Config, error) { return LoadWith(path, nil) }
+
+// LoadWith loads the configuration at path with the files it extends and the
+// given "table.key=value" overrides applied (see compose).
+func LoadWith(path string, overrides []string) (*Config, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return nil, fmt.Errorf("resolve config path: %w", err)
@@ -52,6 +62,12 @@ func Load(path string) (*Config, error) {
 	b, err := os.ReadFile(abs)
 	if err != nil {
 		return nil, fmt.Errorf("read config: %w", err)
+	}
+	files := []string{filepath.Base(abs)}
+	if len(overrides) > 0 || extends(b) {
+		if b, files, err = compose(abs, b, overrides); err != nil {
+			return nil, err
+		}
 	}
 	var cfg Config
 	decoder := toml.NewDecoder(bytes.NewReader(b))
@@ -61,6 +77,7 @@ func Load(path string) (*Config, error) {
 	}
 	sum := sha256.Sum256(b)
 	cfg.SourcePath, cfg.SourceDir, cfg.SourceSHA256 = abs, filepath.Dir(abs), hex.EncodeToString(sum[:])
+	cfg.SourceFiles, cfg.Overrides = files, append([]string(nil), overrides...)
 	applyDefaults(&cfg)
 	if err := validate(&cfg); err != nil {
 		return nil, err
@@ -160,8 +177,8 @@ func validate(c *Config) error {
 	if !nameRE.MatchString(c.Image.Name) || c.Image.Name == "." || c.Image.Name == ".." {
 		add("image.name: must be filename-safe")
 	}
-	if c.Image.Format != "qcow2" && c.Image.Format != "raw" {
-		add("image.format: must be qcow2 or raw")
+	if !slices.Contains(ImageFormats, c.Image.Format) {
+		add("image.format: must be one of %s", strings.Join(ImageFormats, ", "))
 	}
 	if _, ok := serialPorts[c.Image.Arch]; !ok {
 		add("image.arch: must be x86_64 or aarch64")
@@ -172,6 +189,8 @@ func validate(c *Config) error {
 		add("image.size: must be at least 1GiB")
 	} else if n%512 != 0 {
 		add("image.size: must be a multiple of 512 bytes")
+	} else if c.Image.Format == "vhd" && n%(1<<20) != 0 {
+		add("image.size: a vhd image must be a multiple of 1MiB")
 	}
 	if c.Alpine.Branch != "latest-stable" && c.Alpine.Branch != "edge" && !branchRE.MatchString(c.Alpine.Branch) {
 		add("alpine.branch: expected v<major>.<minor>, latest-stable, or edge")
@@ -245,6 +264,9 @@ func validateRepositories(c *Config, add func(string, ...any)) {
 	}
 	if !seen["main"] {
 		add("alpine.repositories: main is required")
+	}
+	if c.System.GrowRoot && !seen["community"] {
+		add("system.grow_root: needs the community repository (cloud-utils-growpart)")
 	}
 }
 
@@ -558,6 +580,9 @@ func (c *Config) EffectivePackages() []string {
 		}
 	}
 	add("grub", "grub-efi")
+	if c.System.GrowRoot {
+		add("cloud-utils-growpart", "e2fsprogs-extra")
+	}
 	switch c.Cloud.Init {
 	case "tiny-cloud":
 		add("tiny-cloud-openrc")
