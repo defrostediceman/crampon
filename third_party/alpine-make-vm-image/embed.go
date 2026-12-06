@@ -33,8 +33,10 @@ var Script []byte
 var License []byte
 
 var (
-	keyLine    = regexp.MustCompile(`(?m)^([0-9a-f]{8}):([^\n]+)$`)
-	apkURI     = regexp.MustCompile(`(?m)^: \$\{APK_TOOLS_URI:="(https://[^"]+/v([0-9.]+)/\$HOST_ARCH/apk\.static)"\}$`)
+	keyLine = regexp.MustCompile(`(?m)^([0-9a-f]{8}):([^\n]+)$`)
+	// The bootstrap must come from Alpine's own GitLab; a pin pointing
+	// anywhere else fails here rather than being followed.
+	apkURI     = regexp.MustCompile(`(?m)^: \$\{APK_TOOLS_URI:="(https://gitlab\.alpinelinux\.org/[^"]+/v([0-9.]+)/\$HOST_ARCH/apk\.static)"\}$`)
 	apkSHA256  = regexp.MustCompile(`(?m)^\s*x86_64\) : \$\{APK_TOOLS_SHA256:="([0-9a-f]{64})"\};;$`)
 	keysPrefix = "readonly ALPINE_KEYS='"
 )

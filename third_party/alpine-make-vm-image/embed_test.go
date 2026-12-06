@@ -35,7 +35,7 @@ func TestAPKToolsPin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if apk.Version == "" || len(apk.SHA256) != 64 || !strings.HasPrefix(apk.URL, "https://") ||
+	if apk.Version == "" || len(apk.SHA256) != 64 || !strings.HasPrefix(apk.URL, "https://gitlab.alpinelinux.org/") ||
 		!strings.HasSuffix(apk.URL, "/v"+apk.Version+"/x86_64/apk.static") {
 		t.Fatalf("unexpected apk-tools pin: %+v", apk)
 	}

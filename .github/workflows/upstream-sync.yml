@@ -2,9 +2,11 @@ name: Upstream sync
 
 # Keeps the vendored alpine-make-vm-image reference current. When upstream
 # tags a release, this opens a pull request updating the reference (and with
-# it the Alpine signing keys and apk-tools pin), runs the checks on it, and
-# turns on auto-merge. TestFactsMatchUpstream fails, and the PR title says so,
-# when upstream changed behaviour the native backend must port.
+# it the Alpine signing keys and apk-tools pin) and runs the checks on it.
+# Auto-merge is turned on only when TestFactsMatchUpstream passes and the
+# signing keys and apk-tools pin are unchanged; otherwise the PR title says
+# what needs a human. The job summary shows the upstream script diff, since
+# the facts test cannot see behaviour upstream adds.
 
 on:
   schedule:
@@ -29,13 +31,33 @@ jobs:
       - name: Update the reference to upstream's latest release
         id: update
         run: |
+          script=third_party/alpine-make-vm-image/alpine-make-vm-image
+          # Signing keys and the apk-tools bootstrap are trust material.
+          trust() { sed -n "/^readonly ALPINE_KEYS='/,/^'\$/p; /APK_TOOLS_SHA256:=/p; /APK_TOOLS_URI:=/p" "$script" | sha256sum; }
+          before=$(trust)
+          cp "$script" "$RUNNER_TEMP/upstream-before"
           scripts/deps-update-backend.sh latest
           if git diff --quiet; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-            echo "tag=$(sed -n 's/^tag = "\(.*\)"/\1/p' third_party/alpine-make-vm-image/provenance.toml)" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+          tag=$(sed -n 's/^tag = "\(.*\)"/\1/p' third_party/alpine-make-vm-image/provenance.toml)
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if [[ "$(trust)" != "$before" ]]; then trust_changed=true; else trust_changed=false; fi
+          echo "trust_changed=$trust_changed" >> "$GITHUB_OUTPUT"
+          {
+            echo "## alpine-make-vm-image $tag"
+            echo
+            echo "Signing keys or apk-tools pin changed: $trust_changed"
+            echo
+            echo '<details><summary>Upstream script diff</summary>'
+            echo
+            echo '```diff'
+            diff -u "$RUNNER_TEMP/upstream-before" "$script" || true
+            echo '```'
+            echo '</details>'
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Check the backend against the new reference
         id: facts
         if: steps.update.outputs.changed == 'true'
@@ -47,28 +69,41 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.update.outputs.tag }}
           FACTS: ${{ steps.facts.outcome }}
+          TRUST_CHANGED: ${{ steps.update.outputs.trust_changed }}
         run: |
           branch="deps/alpine-make-vm-image-$TAG"
-          if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
-            echo "$branch already exists"; exit 0
+          if [[ "$(gh pr list --head "$branch" --state open --json number --jq length)" != 0 ]]; then
+            echo "a pull request for $TAG is already open"; exit 0
           fi
           title="chore(deps): update alpine-make-vm-image to $TAG"
           if [[ "$FACTS" != success ]]; then title="$title (backend needs porting)"; fi
+          if [[ "$TRUST_CHANGED" == true ]]; then title="$title (trust material changed)"; fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git switch -c "$branch"
+          git switch -C "$branch"
           git commit -qam "chore(deps): update alpine-make-vm-image to $TAG"
-          git push -q origin "$branch"
+          # A branch left by an earlier run whose PR was never opened is replaced.
+          git push -q --force origin "$branch"
           gh pr create -B main -H "$branch" -t "$title" -b ""
           # Pull requests opened with GITHUB_TOKEN do not trigger workflows;
           # dispatch the checks on the branch so they report on the PR.
           gh workflow run pr-validation.yml --ref "$branch"
           gh workflow run integration.yml --ref "$branch"
-          if [[ "$FACTS" == success ]]; then
+          # Changes to signing keys or the apk-tools bootstrap always wait for a human.
+          if [[ "$FACTS" == success && "$TRUST_CHANGED" != true ]]; then
             gh pr merge "$branch" --auto --squash || echo "::warning::auto-merge is not enabled for this repository"
           fi
-      - name: Report a required port
-        if: steps.facts.outcome == 'failure'
+      - name: Report what needs a human
+        if: steps.facts.outcome == 'failure' || steps.update.outputs.trust_changed == 'true'
+        env:
+          TAG: ${{ steps.update.outputs.tag }}
+          FACTS: ${{ steps.facts.outcome }}
+          TRUST_CHANGED: ${{ steps.update.outputs.trust_changed }}
         run: |
-          echo "::error::alpine-make-vm-image ${{ steps.update.outputs.tag }} changed behaviour the native backend copies; see TestFactsMatchUpstream"
-          exit 1
+          if [[ "$TRUST_CHANGED" == true ]]; then
+            echo "::warning::alpine-make-vm-image $TAG changes the Alpine signing keys or the apk-tools bootstrap; review before merging"
+          fi
+          if [[ "$FACTS" == failure ]]; then
+            echo "::error::alpine-make-vm-image $TAG changed behaviour the native backend copies; see TestFactsMatchUpstream"
+            exit 1
+          fi

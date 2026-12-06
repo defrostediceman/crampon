@@ -34,10 +34,16 @@ automatically once the required checks pass.
 The native backend follows the vendored `alpine-make-vm-image` script, which
 also supplies the Alpine signing keys and the apk-tools bootstrap pin. The
 Upstream sync workflow checks for a new upstream release every Monday and, if
-there is one, opens a pull request updating the reference, dispatches the
-checks on it and enables auto-merge. If upstream changed something the backend
-copies, `TestFactsMatchUpstream` fails, the pull request title says the backend
-needs porting, and nothing merges until it is ported.
+there is one, opens a pull request updating the reference and dispatches the
+checks on it. It enables auto-merge only when nothing needs a human:
+
+- if upstream changed something the backend copies, `TestFactsMatchUpstream`
+  fails and the title says the backend needs porting;
+- if the Alpine signing keys or the apk-tools bootstrap pin changed, the title
+  says the trust material changed, since apk.static runs on build hosts.
+
+`TestFactsMatchUpstream` cannot see behaviour upstream adds, so the workflow's
+job summary shows the full upstream script diff for review.
 
 Verify all external pins with:
 
