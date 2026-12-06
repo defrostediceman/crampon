@@ -17,8 +17,14 @@ type Config struct {
 	FirstBoot     FirstBoot `toml:"first_boot" json:"first_boot"`
 	SourcePath    string    `toml:"-" json:"-"`
 	SourceDir     string    `toml:"-" json:"-"`
-	// SourceSHA256 is the digest of the configuration bytes that were parsed.
+	// SourceSHA256 is the digest of the configuration that was decoded: the
+	// file itself, or the composed document when it extends another file or
+	// overrides were given.
 	SourceSHA256 string `toml:"-" json:"-"`
+	// SourceFiles are the configuration files read, base first, relative to
+	// SourceDir; Overrides are the --set overrides applied.
+	SourceFiles []string `toml:"-" json:"-"`
+	Overrides   []string `toml:"-" json:"-"`
 }
 
 type Image struct {

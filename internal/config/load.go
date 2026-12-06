@@ -40,7 +40,12 @@ const (
 	maxFileID = 65535
 )
 
-func Load(path string) (*Config, error) {
+// Load loads and validates the configuration at path.
+func Load(path string) (*Config, error) { return LoadWith(path, nil) }
+
+// LoadWith loads the configuration at path with the files it extends and the
+// given "table.key=value" overrides applied (see compose).
+func LoadWith(path string, overrides []string) (*Config, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return nil, fmt.Errorf("resolve config path: %w", err)
@@ -48,6 +53,12 @@ func Load(path string) (*Config, error) {
 	b, err := os.ReadFile(abs)
 	if err != nil {
 		return nil, fmt.Errorf("read config: %w", err)
+	}
+	files := []string{filepath.Base(abs)}
+	if len(overrides) > 0 || extends(b) {
+		if b, files, err = compose(abs, b, overrides); err != nil {
+			return nil, err
+		}
 	}
 	var cfg Config
 	decoder := toml.NewDecoder(bytes.NewReader(b))
@@ -57,6 +68,7 @@ func Load(path string) (*Config, error) {
 	}
 	sum := sha256.Sum256(b)
 	cfg.SourcePath, cfg.SourceDir, cfg.SourceSHA256 = abs, filepath.Dir(abs), hex.EncodeToString(sum[:])
+	cfg.SourceFiles, cfg.Overrides = files, append([]string(nil), overrides...)
 	applyDefaults(&cfg)
 	if err := validate(&cfg); err != nil {
 		return nil, err

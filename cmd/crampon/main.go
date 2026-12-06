@@ -59,7 +59,8 @@ func validate(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("validate", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	jsonOutput := fs.Bool("json", false, "write a machine-readable validation result")
-	fs.Usage = func() { fmt.Fprintln(stderr, "usage: crampon validate [--json] [config]") }
+	overrides := setFlag(fs)
+	fs.Usage = func() { fmt.Fprintln(stderr, "usage: crampon validate [--json] [--set table.key=value]... [config]") }
 	if err := fs.Parse(args); err != nil || fs.NArg() > 1 {
 		if err == nil {
 			fs.Usage()
@@ -70,7 +71,7 @@ func validate(args []string, stdout, stderr io.Writer) int {
 	if fs.NArg() == 1 {
 		path = fs.Arg(0)
 	}
-	cfg, err := config.Load(path)
+	cfg, err := config.LoadWith(path, *overrides)
 	if *jsonOutput {
 		result := config.JSONResult{Valid: err == nil, Diagnostics: []config.Diagnostic{}, DeferredChecks: []string{}}
 		if err != nil {
@@ -106,7 +107,8 @@ func build(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("build", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	noCache := fs.Bool("no-cache", false, "do not reuse or keep downloaded packages")
-	fs.Usage = func() { fmt.Fprintln(stderr, "usage: crampon build [--no-cache] [config]") }
+	overrides := setFlag(fs)
+	fs.Usage = func() { fmt.Fprintln(stderr, "usage: crampon build [--no-cache] [--set table.key=value]... [config]") }
 	if err := fs.Parse(args); err != nil || fs.NArg() > 1 {
 		if err == nil {
 			fs.Usage()
@@ -117,7 +119,7 @@ func build(args []string, stdout, stderr io.Writer) int {
 	if fs.NArg() == 1 {
 		path = fs.Arg(0)
 	}
-	cfg, err := config.Load(path)
+	cfg, err := config.LoadWith(path, *overrides)
 	if err != nil {
 		fmt.Fprintf(stderr, "configuration invalid: %v\n", err)
 		return 2
@@ -176,6 +178,16 @@ func packageCache(stderr io.Writer) string {
 	return filepath.Join(dir, "crampon", "apk")
 }
 
+// setFlag adds the repeatable --set table.key=value flag.
+func setFlag(fs *flag.FlagSet) *[]string {
+	var overrides []string
+	fs.Func("set", "override a configuration value, as table.key=value (repeatable)", func(v string) error {
+		overrides = append(overrides, v)
+		return nil
+	})
+	return &overrides
+}
+
 // splitErrors returns the individual errors of an errors.Join result.
 func splitErrors(err error) []error {
 	if joined, ok := err.(interface{ Unwrap() []error }); ok {
@@ -188,9 +200,10 @@ func usage(w io.Writer) {
 	fmt.Fprintln(w, `Crampon builds Alpine VM images from declarative TOML.
 
 Usage:
-  crampon validate [--json] [config]
-  crampon build [--no-cache] [config]
+  crampon validate [--json] [--set table.key=value]... [config]
+  crampon build [--no-cache] [--set table.key=value]... [config]
   crampon --version
 
-Both commands default to ./image.toml.`)
+Both commands default to ./image.toml. --set overrides a configuration value,
+for example --set image.arch=aarch64; it may be repeated.`)
 }
