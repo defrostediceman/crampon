@@ -51,7 +51,7 @@ runs:
       run: |
         version=$VERSION
         if [[ -z "$version" ]]; then
-          if [[ "$ACTION_REF" =~ ^v[0-9]+(\.[0-9]+){0,2}$ ]]; then version=$ACTION_REF; else version=source; fi
+          if [[ "$ACTION_REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then version=$ACTION_REF; else version=source; fi
         fi
         echo "version=$version" >> "$GITHUB_OUTPUT"
 

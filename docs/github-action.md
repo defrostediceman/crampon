@@ -22,7 +22,8 @@ jobs:
 ```
 
 Pin the action to a release tag or commit. When it is referenced at a release
-tag, it downloads that Crampon release and checks it against the release's
+tag (including a release candidate such as `v2.0.0-rc.1`), it downloads that
+Crampon release and checks it against the release's
 `checksums.txt`; at any other ref (a branch or commit) it builds Crampon from
 the action's own source.
 
