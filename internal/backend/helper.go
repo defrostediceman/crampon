@@ -35,7 +35,7 @@ func helper(args []string) error {
 	case "mapped":
 		// First stage of a rootless helper: wait until the parent has written
 		// the ID mappings, then re-execute as the mapped root.
-		ready := os.NewFile(3, "ready")
+		ready := os.NewFile(4, "ready")
 		var b [1]byte
 		if _, err := ready.Read(b[:]); err != nil {
 			return fmt.Errorf("waiting for ID mappings: %w", err)
@@ -77,6 +77,18 @@ func helperBuild(optionsPath string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	// fd 3 reaches end-of-file when the crampon process that started this
+	// helper exits, however it exits; stop the build then.
+	alive := os.NewFile(3, "alive")
+	syscall.CloseOnExec(3)
+	go func() {
+		var b [1]byte
+		_, _ = alive.Read(b[:])
+		fmt.Fprintln(os.Stderr, "backend: crampon exited; stopping the build")
+		cancel()
+	}()
 	return build(ctx, &o, os.Stderr)
 }
 

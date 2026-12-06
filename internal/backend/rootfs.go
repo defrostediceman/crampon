@@ -109,7 +109,7 @@ func (b *builder) run(name string, args ...string) error {
 
 func (b *builder) runEnv(env []string, name string, args ...string) error {
 	cmd := exec.CommandContext(b.ctx, name, args...)
-	cmd.Env = append([]string{"PATH=" + hostPath, "LANG=C", "LC_ALL=C"}, env...)
+	cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "LANG=C", "LC_ALL=C"}, env...)
 	cmd.Stdout, cmd.Stderr = b.log, b.log
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("%s: %w", name, err)
@@ -139,24 +139,84 @@ func (b *builder) chroot(dir, script string) error {
 	return nil
 }
 
+// writeFile writes name in the image. Its directory is resolved as the guest
+// would resolve it (see resolveDir). The file is written to a temporary name
+// and renamed into place, so it replaces an existing file, or a symlink, rather
+// than writing through it, and leaves other hard links to an old file alone.
 func (b *builder) writeFile(name string, data []byte, mode os.FileMode) error {
-	if err := b.root.MkdirAll(path.Dir(name), 0o755); err != nil {
-		return err
-	}
-	if info, err := b.root.Lstat(name); err == nil && info.Mode()&os.ModeSymlink != 0 {
-		if err := b.root.Remove(name); err != nil {
-			return err
-		}
-	}
-	f, err := b.root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
+	dir, err := b.resolveDir(path.Dir(name))
 	if err != nil {
 		return err
 	}
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
+	target := path.Join(dir, path.Base(name))
+	tmp := path.Join(dir, "."+path.Base(name)+".crampon-new")
+	f, err := b.root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	if err != nil {
 		return err
 	}
-	return f.Close()
+	_, writeErr := f.Write(data)
+	if err := errors.Join(writeErr, f.Close()); err != nil {
+		_ = b.root.Remove(tmp)
+		return err
+	}
+	if err := b.root.Rename(tmp, target); err != nil {
+		_ = b.root.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+// resolveDir resolves a directory path in the image as the guest would,
+// creating missing directories (mode 0755) on the way. Symlinks are followed:
+// relative ones from where they are, absolute ones from the image root, which
+// os.Root alone refuses. The result is a path relative to the image root.
+func (b *builder) resolveDir(dir string) (string, error) {
+	pending := strings.Split(dir, "/")
+	cur, hops := "", 0
+	for len(pending) > 0 {
+		c := pending[0]
+		pending = pending[1:]
+		switch c {
+		case "", ".":
+			continue
+		case "..":
+			if cur = path.Dir(cur); cur == "." {
+				cur = ""
+			}
+			continue
+		}
+		next := path.Join(cur, c)
+		info, err := b.root.Lstat(next)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			if err := b.root.Mkdir(next, 0o755); err != nil {
+				return "", err
+			}
+			cur = next
+		case err != nil:
+			return "", err
+		case info.Mode()&fs.ModeSymlink != 0:
+			if hops++; hops > 40 {
+				return "", fmt.Errorf("/%s: too many levels of symbolic links", dir)
+			}
+			target, err := b.root.Readlink(next)
+			if err != nil {
+				return "", err
+			}
+			if path.IsAbs(target) {
+				cur = ""
+			}
+			pending = append(strings.Split(target, "/"), pending...)
+		case info.IsDir():
+			cur = next
+		default:
+			return "", fmt.Errorf("/%s in the image is not a directory", next)
+		}
+	}
+	if cur == "" {
+		return ".", nil
+	}
+	return cur, nil
 }
 
 func (b *builder) appendFile(name, line string) error {
@@ -363,8 +423,9 @@ func (b *builder) installPackages() error {
 }
 
 // copySkeleton copies the staged files into the image. New directories get
-// mode 0755; existing directories keep their owner, group and mode, and a file
-// that replaces a symlink replaces the link rather than its target.
+// mode 0755; existing directories, including ones reached through symlinks,
+// keep their owner, group and mode, and a file replaces any existing file or
+// symlink at its path.
 func (b *builder) copySkeleton() error {
 	if b.o.SkeletonDir == "" {
 		return nil
@@ -380,10 +441,8 @@ func (b *builder) copySkeleton() error {
 		rel = filepath.ToSlash(rel)
 		switch {
 		case d.IsDir():
-			if info, err := b.root.Lstat(rel); err == nil && info.IsDir() {
-				return nil
-			}
-			return b.root.Mkdir(rel, 0o755)
+			_, err := b.resolveDir(rel)
+			return err
 		case d.Type().IsRegular():
 			data, err := os.ReadFile(p)
 			if err != nil {

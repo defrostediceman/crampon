@@ -2,15 +2,11 @@ package backend
 
 import (
 	"bytes"
-	"context"
-	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
-	"time"
 )
 
 func TestParseSubordinate(t *testing.T) {
@@ -18,7 +14,7 @@ func TestParseSubordinate(t *testing.T) {
 	if got, err := parseSubordinate(strings.NewReader(data), "/etc/subuid", "lewis", 1000); err != nil || got != 300000 {
 		t.Fatalf("by name: got %d, %v", got, err)
 	}
-	if got, err := parseSubordinate(strings.NewReader(data), "/etc/subuid", "nobody-here", 1001); err != nil || got != 400000 {
+	if got, err := parseSubordinate(strings.NewReader(data), "/etc/subgid", "nobody-here", 1001); err != nil || got != 400000 {
 		t.Fatalf("by uid: got %d, %v", got, err)
 	}
 	if _, err := parseSubordinate(strings.NewReader(data), "/etc/subuid", "missing", 5); err == nil {
@@ -91,25 +87,58 @@ func TestUnescapeMountPath(t *testing.T) {
 	}
 }
 
-func TestWaitAbortKillsAtOnce(t *testing.T) {
-	cmd := exec.Command("/bin/sh", "-c", "trap '' TERM; while :; do sleep 0.1; done")
-	if err := cmd.Start(); err != nil {
+func TestImageWritesFollowGuestSymlinks(t *testing.T) {
+	d := t.TempDir()
+	root, err := os.OpenRoot(d)
+	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	abort := make(chan struct{})
-	result := make(chan error, 1)
-	go func() { result <- wait(ctx, cmd, abort) }()
-	time.Sleep(100 * time.Millisecond)
-	cancel()
-	time.Sleep(100 * time.Millisecond)
-	close(abort)
-	select {
-	case err := <-result:
-		if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "killed") {
-			t.Fatalf("unexpected result: %v", err)
+	defer root.Close()
+	b := &builder{root: root, dir: d}
+	for _, dir := range []string{"run", "etc/crontabs", "var/spool/cron", "usr/bin"} {
+		if err := os.MkdirAll(filepath.Join(d, dir), 0o755); err != nil {
+			t.Fatal(err)
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("abort did not kill the helper")
+	}
+	// As in alpine-baselayout: a relative and an absolute directory symlink.
+	if err := os.Symlink("../run", filepath.Join(d, "var/run")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/etc/crontabs", filepath.Join(d, "var/spool/cron/crontabs")); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.writeFile("var/run/app.pid", []byte("1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.writeFile("var/spool/cron/crontabs/root", []byte("cron"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.writeFile("new/dir/file", []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for file, want := range map[string]string{"run/app.pid": "1", "etc/crontabs/root": "cron", "new/dir/file": "x"} {
+		if got, err := os.ReadFile(filepath.Join(d, file)); err != nil || string(got) != want {
+			t.Errorf("%s = %q, %v; want %q", file, got, err, want)
+		}
+	}
+	// Replacing a hard-linked file leaves the other link alone.
+	if err := os.WriteFile(filepath.Join(d, "usr/bin/a"), []byte("old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(filepath.Join(d, "usr/bin/a"), filepath.Join(d, "usr/bin/b")); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.writeFile("usr/bin/a", []byte("new"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(d, "usr/bin/b")); string(got) != "old" {
+		t.Fatalf("hard link was rewritten: %q", got)
+	}
+	// A symlink chain that loops is an error, not a hang.
+	if err := os.Symlink("loop", filepath.Join(d, "loop")); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.writeFile("loop/x", nil, 0o644); err == nil {
+		t.Fatal("symlink loop was accepted")
 	}
 }

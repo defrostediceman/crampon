@@ -32,9 +32,6 @@ type Options struct {
 	Version        string
 	Stdout, Stderr io.Writer
 	HTTPClient     *http.Client
-	// Abort, when closed after ctx is cancelled, kills the backend at once
-	// instead of giving it time to stop.
-	Abort <-chan struct{}
 }
 
 func Run(ctx context.Context, cfg *config.Config, opts Options) error {
@@ -67,13 +64,6 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 	if err != nil {
 		return err
 	}
-	// The backend compares mount points by resolved path.
-	resolved, err := filepath.EvalSymlinks(work)
-	if err != nil {
-		_ = os.Remove(work)
-		return err
-	}
-	work = resolved
 	defer func() {
 		if err := backend.RemoveAll(iso, work); err != nil {
 			fmt.Fprintf(opts.Stderr, "warning: could not remove work directory %s: %v\n", work, err)
@@ -127,7 +117,7 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 		Packages:       cfg.EffectivePackages(),
 		SkeletonDir:    stage.Skeleton,
 		Script:         stage.GuestScript,
-	}, backend.RunOptions{Stderr: opts.Stderr, Abort: opts.Abort})
+	}, backend.RunOptions{Stderr: opts.Stderr})
 	if err != nil {
 		return err
 	}

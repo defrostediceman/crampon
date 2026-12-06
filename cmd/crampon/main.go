@@ -128,11 +128,10 @@ func build(args []string, stdout, stderr io.Writer) int {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	signals := make(chan os.Signal, 1)
-	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
+	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	// Stop delivery before closing, so the signal package never sends on a closed channel.
 	defer func() { signal.Stop(signals); close(signals) }()
 	var signalCode atomic.Int32
-	abort := make(chan struct{})
 	go func() {
 		sig, ok := <-signals
 		if !ok {
@@ -141,13 +140,13 @@ func build(args []string, stdout, stderr io.Writer) int {
 		if value, ok := sig.(syscall.Signal); ok {
 			signalCode.Store(int32(128 + value))
 		}
+		// A second signal gets its default action and ends crampon at once;
+		// the backend notices crampon has gone and stops the build itself.
+		signal.Stop(signals)
 		cancel()
-		fmt.Fprintln(stderr, "interrupted: stopping the build (signal again to kill it now)")
-		if _, ok := <-signals; ok {
-			close(abort)
-		}
+		fmt.Fprintln(stderr, "interrupted: stopping the build (signal again to exit now)")
 	}()
-	if err := buildrun.Run(ctx, cfg, buildrun.Options{Version: version, Stdout: stderr, Stderr: stderr, Abort: abort}); err != nil {
+	if err := buildrun.Run(ctx, cfg, buildrun.Options{Version: version, Stdout: stderr, Stderr: stderr}); err != nil {
 		if errors.Is(err, context.Canceled) {
 			if code := signalCode.Load(); code != 0 {
 				return int(code)

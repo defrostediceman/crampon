@@ -13,6 +13,7 @@ package backend
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -58,12 +59,9 @@ type Options struct {
 	Script         string   `json:"script"`          // <script>, run in the chroot (--script-chroot)
 }
 
-// RunOptions controls how Run reports and stops a build.
+// RunOptions controls how Run reports a build.
 type RunOptions struct {
 	Stderr io.Writer
-	// Abort, when closed after ctx is cancelled, kills the build at once
-	// instead of giving it time to stop.
-	Abort <-chan struct{}
 }
 
 // Isolation describes how the build is isolated on this host.
@@ -107,7 +105,8 @@ func Detect() (Isolation, error) {
 	if iso.subUID, err = subordinate("/etc/subuid", u.Username, iso.uid); err != nil {
 		problems = append(problems, err.Error())
 	}
-	if iso.subGID, err = subordinate("/etc/subgid", u.Username, iso.gid); err != nil {
+	// /etc/subgid, like /etc/subuid, is keyed by the user's name or UID.
+	if iso.subGID, err = subordinate("/etc/subgid", u.Username, iso.uid); err != nil {
 		problems = append(problems, err.Error())
 	}
 	if len(problems) > 0 {
@@ -162,11 +161,12 @@ func Run(ctx context.Context, iso Isolation, o Options, ro RunOptions) error {
 	if err := os.WriteFile(optionsPath, b, 0o600); err != nil {
 		return err
 	}
-	cmd, err := startHelper(iso, []string{"build", optionsPath}, ro.Stderr)
+	cmd, alive, err := startHelper(iso, []string{"build", optionsPath}, ro.Stderr)
 	if err != nil {
 		return err
 	}
-	if err := wait(ctx, cmd, ro.Abort); err != nil {
+	defer alive.Close()
+	if err := wait(ctx, cmd); err != nil {
 		if ctx.Err() != nil {
 			return err
 		}
@@ -183,53 +183,70 @@ func RemoveAll(iso Isolation, dir string) error {
 	if err == nil || !iso.Rootless {
 		return err
 	}
-	cmd, startErr := startHelper(iso, []string{"remove", dir}, io.Discard)
+	var out bytes.Buffer
+	cmd, alive, startErr := startHelper(iso, []string{"remove", dir}, &out)
 	if startErr != nil {
 		return errors.Join(err, startErr)
 	}
-	return cmd.Wait()
+	defer alive.Close()
+	if waitErr := cmd.Wait(); waitErr != nil {
+		return fmt.Errorf("%w: %s", waitErr, strings.TrimSpace(out.String()))
+	}
+	return nil
 }
 
 // startHelper runs this executable as the backend helper in new mount and PID
-// namespaces (and a user namespace when rootless).
-func startHelper(iso Isolation, args []string, stderr io.Writer) (*exec.Cmd, error) {
-	attr := &syscall.SysProcAttr{
-		Cloneflags: syscall.CLONE_NEWNS | syscall.CLONE_NEWPID,
-		Setpgid:    true,
-		Pdeathsig:  syscall.SIGKILL,
+// namespaces (and a user namespace when rootless). The helper inherits the
+// read end of a pipe whose write end only this process holds; when this
+// process exits, however it exits, the helper reads end-of-file and stops the
+// build. (A parent-death signal would not survive the rootless helper's
+// re-exec.) The caller closes the returned write end once the helper is done.
+func startHelper(iso Isolation, args []string, stderr io.Writer) (*exec.Cmd, *os.File, error) {
+	aliveR, aliveW, err := os.Pipe()
+	if err != nil {
+		return nil, nil, err
 	}
+	defer aliveR.Close()
+	attr := &syscall.SysProcAttr{Cloneflags: syscall.CLONE_NEWNS | syscall.CLONE_NEWPID, Setpgid: true}
 	argv := append([]string{HelperCommand}, args...)
+	extra := []*os.File{aliveR} // fd 3
 	var ready *os.File
-	var extra []*os.File
 	if iso.Rootless {
 		attr.Cloneflags |= syscall.CLONE_NEWUSER
 		r, w, err := os.Pipe()
 		if err != nil {
-			return nil, err
+			_ = aliveW.Close()
+			return nil, nil, err
 		}
 		defer r.Close()
-		ready, extra = w, []*os.File{r}
+		ready, extra = w, append(extra, r) // fd 4
 		// The first stage waits until its ID mappings exist, then re-executes
 		// itself: only an exec as the mapped root gains capabilities.
 		argv = append([]string{HelperCommand, "mapped"}, args...)
 	}
-	cmd := exec.Command("/proc/self/exe", argv...)
-	cmd.Stdin = nil
-	cmd.Stdout = stderr
-	cmd.Stderr = stderr
-	cmd.Env = []string{"PATH=" + hostPath, "LANG=C", "LC_ALL=C", "HOME=/root", "TMPDIR=/tmp"}
-	cmd.SysProcAttr = attr
-	cmd.ExtraFiles = extra
-	if err := cmd.Start(); err != nil {
+	fail := func(cmd *exec.Cmd, err error) (*exec.Cmd, *os.File, error) {
+		if cmd != nil && cmd.Process != nil {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
 		if ready != nil {
 			_ = ready.Close()
 		}
-		return nil, fmt.Errorf("start backend helper: %w", err)
+		_ = aliveW.Close()
+		return nil, nil, err
+	}
+	cmd := exec.Command("/proc/self/exe", argv...)
+	cmd.Stdout = stderr
+	cmd.Stderr = stderr
+	cmd.Env = []string{"PATH=" + searchPath(), "LANG=C", "LC_ALL=C", "HOME=/root", "TMPDIR=/tmp"}
+	cmd.SysProcAttr = attr
+	cmd.ExtraFiles = extra
+	if err := cmd.Start(); err != nil {
+		return fail(nil, fmt.Errorf("start backend helper: %w", err))
 	}
 	if ready == nil {
-		return cmd, nil
+		return cmd, aliveW, nil
 	}
-	defer ready.Close()
 	pid := strconv.Itoa(cmd.Process.Pid)
 	maps := [][]string{
 		{"newuidmap", pid, "0", strconv.Itoa(iso.uid), "1", "1", strconv.Itoa(iso.subUID), strconv.Itoa(guestIDs - 1)},
@@ -237,24 +254,20 @@ func startHelper(iso Isolation, args []string, stderr io.Writer) (*exec.Cmd, err
 	}
 	for _, m := range maps {
 		if out, err := exec.Command(lookPath(m[0]), m[1:]...).CombinedOutput(); err != nil {
-			_ = cmd.Process.Kill()
-			_ = cmd.Wait()
-			return nil, fmt.Errorf("%s: %v: %s", m[0], err, strings.TrimSpace(string(out)))
+			return fail(cmd, fmt.Errorf("%s: %v: %s", m[0], err, strings.TrimSpace(string(out))))
 		}
 	}
 	if _, err := ready.Write([]byte{1}); err != nil {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
-		return nil, err
+		return fail(cmd, err)
 	}
-	return cmd, nil
+	_ = ready.Close()
+	return cmd, aliveW, nil
 }
 
 // wait waits for the helper. When ctx is cancelled it asks the helper to stop
-// (SIGTERM) and waits up to 30 seconds, or until abort is closed, before
-// killing it. Killing the helper, PID 1 of its namespace, kills every process
-// the build started.
-func wait(ctx context.Context, cmd *exec.Cmd, abort <-chan struct{}) error {
+// (SIGTERM) and kills it after 30 seconds. Killing the helper, PID 1 of its
+// namespace, kills every process the build started.
+func wait(ctx context.Context, cmd *exec.Cmd) error {
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	select {
@@ -265,10 +278,6 @@ func wait(ctx context.Context, cmd *exec.Cmd, abort <-chan struct{}) error {
 		select {
 		case <-done:
 			return ctx.Err()
-		case <-abort:
-			_ = cmd.Process.Kill()
-			<-done
-			return fmt.Errorf("backend killed: %w", ctx.Err())
 		case <-time.After(30 * time.Second):
 			_ = cmd.Process.Kill()
 			<-done
