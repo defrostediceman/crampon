@@ -229,15 +229,13 @@ func (b *builder) boot(o *TestOptions, args []string, console string) error {
 		case <-tick.C:
 			if passed() {
 				stop()
-				data, _ := os.ReadFile(console)
-				kernel := ""
-				if m := kernelVersion.FindSubmatch(data); m != nil {
-					kernel = fmt.Sprintf(" (kernel %s)", m[1])
-				}
-				fmt.Fprintf(b.log, "boot test passed: UEFI fallback loader reached Alpine%s\n", kernel)
-				return nil
+				return b.bootPassed(console)
 			}
 		case exited := <-done:
+			// The guest may have printed everything just before it stopped.
+			if passed() {
+				return b.bootPassed(console)
+			}
 			reason = fmt.Errorf("QEMU exited (%v)", exited)
 		case <-timeout.C:
 			stop()
@@ -254,6 +252,17 @@ func (b *builder) boot(o *TestOptions, args []string, console string) error {
 	data, _ := os.ReadFile(console)
 	fmt.Fprintf(b.log, "--- last console output ---\n%s\n---\n", tail(data, 120))
 	return fmt.Errorf("%s did not appear on the console: %w", want, reason)
+}
+
+// bootPassed reports a passed boot test with the guest's kernel version.
+func (b *builder) bootPassed(console string) error {
+	data, _ := os.ReadFile(console)
+	kernel := ""
+	if m := kernelVersion.FindSubmatch(data); m != nil {
+		kernel = fmt.Sprintf(" (kernel %s)", m[1])
+	}
+	fmt.Fprintf(b.log, "boot test passed: UEFI fallback loader reached Alpine%s\n", kernel)
+	return nil
 }
 
 // tail returns the last n lines of data.

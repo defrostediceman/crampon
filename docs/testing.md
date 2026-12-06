@@ -22,7 +22,7 @@ which is slower but needs nothing extra.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `--expect regex` | none | Extended regular expression that must also appear on the console, such as a first-boot script's output. |
+| `--expect regex` | none | Regular expression (Go RE2 syntax) that must also appear on the console, such as a first-boot script's output. |
 | `--timeout seconds` | `300` | How long to wait. |
 | `--cidata dir` | none | Attach a NoCloud seed: the `meta-data`, `user-data`, `network-config` and `vendor-data` files in the directory (regular files only; nothing else is copied) as a read-only FAT disk labelled `cidata`. |
 
