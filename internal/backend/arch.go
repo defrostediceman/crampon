@@ -6,9 +6,12 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"golang.org/x/sys/unix"
 )
 
 // elfMachines are the ELF e_machine values of the architectures Crampon builds.
@@ -45,7 +48,13 @@ func CheckArch(arch string) error {
 	if !ok {
 		return fmt.Errorf("unsupported image architecture %s", arch)
 	}
-	if emulated(binfmtDir, machine) {
+	// Inside a container binfmt_misc is usually not mounted, although the
+	// host's handlers still apply; then try running a program for arch.
+	if _, err := os.Stat(filepath.Join(binfmtDir, "status")); err == nil {
+		if emulated(binfmtDir, machine) {
+			return nil
+		}
+	} else if runs(machine) {
 		return nil
 	}
 	return fmt.Errorf("building %s images on this %s host needs an enabled binfmt_misc emulator for %s registered with the F flag (for example from qemu-user-binfmt or qemu-user-static)", arch, host, arch)
@@ -71,6 +80,55 @@ func emulated(dir string, machine uint16) bool {
 		}
 	}
 	return false
+}
+
+// exitZero is the machine code of a program that exits with status 0.
+var exitZero = map[uint16][]byte{
+	0x3e: {0xb8, 0x3c, 0, 0, 0, 0x31, 0xff, 0x0f, 0x05},                            // mov eax,60; xor edi,edi; syscall
+	0xb7: {0xa8, 0x0b, 0x80, 0xd2, 0x00, 0x00, 0x80, 0xd2, 0x01, 0x00, 0x00, 0xd4}, // mov x8,#93; mov x0,#0; svc #0
+}
+
+// runs reports whether this host can run a static ELF program for machine,
+// natively or through an emulator. The program is run from a memfd, so no
+// file system needs to allow execution.
+func runs(machine uint16) bool {
+	fd, err := unix.MemfdCreate("crampon-arch-probe", unix.MFD_CLOEXEC)
+	if err != nil {
+		return false
+	}
+	f := os.NewFile(uintptr(fd), "crampon-arch-probe")
+	defer f.Close()
+	if _, err := f.Write(minimalELF(machine, exitZero[machine])); err != nil {
+		return false
+	}
+	cmd := exec.Command("/proc/self/fd/3")
+	cmd.ExtraFiles = []*os.File{f} // fd 3, still open when an emulator opens the path
+	return cmd.Run() == nil
+}
+
+// minimalELF returns a static 64-bit little-endian ELF executable that runs
+// code: an ELF header and one loadable segment holding the whole file.
+func minimalELF(machine uint16, code []byte) []byte {
+	const base, headers = 0x400000, 64 + 56
+	b := make([]byte, headers, headers+len(code))
+	copy(b, []byte{0x7f, 'E', 'L', 'F', 2, 1, 1})
+	le := binary.LittleEndian
+	le.PutUint16(b[16:], 2) // ET_EXEC
+	le.PutUint16(b[18:], machine)
+	le.PutUint32(b[20:], 1)                          // EV_CURRENT
+	le.PutUint64(b[24:], base+headers)               // entry
+	le.PutUint64(b[32:], 64)                         // program headers
+	le.PutUint16(b[52:], 64)                         // ELF header size
+	le.PutUint16(b[54:], 56)                         // program header size
+	le.PutUint16(b[56:], 1)                          // one program header
+	le.PutUint32(b[64:], 1)                          // PT_LOAD
+	le.PutUint32(b[68:], 5)                          // R+X
+	le.PutUint64(b[80:], base)                       // vaddr
+	le.PutUint64(b[88:], base)                       // paddr
+	le.PutUint64(b[96:], uint64(headers+len(code)))  // file size
+	le.PutUint64(b[104:], uint64(headers+len(code))) // memory size
+	le.PutUint64(b[112:], 0x1000)                    // alignment
+	return append(b, code...)
 }
 
 func handles(entry string, machine uint16) bool {

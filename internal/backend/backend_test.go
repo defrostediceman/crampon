@@ -182,3 +182,9 @@ func TestEmulated(t *testing.T) {
 		t.Fatal("binfmt_misc is disabled")
 	}
 }
+
+func TestRunsNativeProgram(t *testing.T) {
+	if !runs(elfMachines[HostArch()]) {
+		t.Fatal("the probe program for this host's own architecture did not run")
+	}
+}
