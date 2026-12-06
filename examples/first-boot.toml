@@ -1,37 +1,20 @@
+# Runs assets/first-boot.sh once, the first time the image boots.
 schema_version = 1
 
 [image]
 name = "alpine-first-boot"
 output_dir = "../dist/alpine-first-boot"
-format = "qcow2"
-size = "2GiB"
-arch = "x86_64"
 
 [alpine]
 branch = "v3.25"
 repositories = ["main", "community"]
 packages = ["qemu-guest-agent"]
 
-[kernel]
-flavour = "virt"
-
 [boot]
 serial_console = true
-
-[system]
-hostname = "alpine-first-boot"
-
-[network]
-mode = "dhcp"
-interface = "eth0"
-
-[ssh]
-enabled = false
 
 [services]
 default = ["qemu-guest-agent"]
 
 [first_boot]
-scripts = ["./assets/first-boot.sh"]
-needs_network = false
-timeout_seconds = 120
+scripts = ["assets/first-boot.sh"]

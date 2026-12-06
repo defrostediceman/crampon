@@ -97,8 +97,10 @@ version, initramfs features) are described in
 - Root's password is locked. `console_autologin` gives a root shell to anyone
   who reaches the console, which includes `virsh console`, a QEMU serial port
   on the network and cloud providers' serial consoles. Otherwise, log in as a
-  user with an SSH key and `doas`/`sudo`, or set a root password in a build
-  hook.
+  user with an SSH key and become root with `doas` or `sudo` configured
+  without a password (users have none they know; see
+  [`examples/ssh.toml`](../examples/ssh.toml)), or set a root password in a
+  build hook.
 
 ## System
 
