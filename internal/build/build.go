@@ -247,7 +247,11 @@ func verifyImage(path string, c *config.Config) error {
 	if info.Size() == 0 {
 		return errors.New("backend produced an empty image")
 	}
-	out, err := exec.Command("qemu-img", "info", "--output=json", path).Output()
+	qemuImg := backend.LookPath("qemu-img")
+	if qemuImg == "" {
+		return errors.New("qemu-img not found")
+	}
+	out, err := exec.Command(qemuImg, "info", "--output=json", path).Output()
 	if err != nil {
 		return fmt.Errorf("qemu-img verify: %w", err)
 	}

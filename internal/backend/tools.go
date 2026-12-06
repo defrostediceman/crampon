@@ -38,6 +38,9 @@ func searchPath() string {
 	return systemPath
 }
 
+// LookPath finds a host command the way the backend does; "" if absent.
+func LookPath(name string) string { return lookPath(name) }
+
 func lookPath(name string) string {
 	for _, dir := range filepath.SplitList(searchPath()) {
 		if dir == "" {

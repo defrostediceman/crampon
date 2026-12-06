@@ -150,6 +150,7 @@ func (b *builder) writeFile(name string, data []byte, mode os.FileMode) error {
 	}
 	target := path.Join(dir, path.Base(name))
 	tmp := path.Join(dir, "."+path.Base(name)+".crampon-new")
+	_ = b.root.Remove(tmp) // a leftover from an interrupted earlier write
 	f, err := b.root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
 		return err
