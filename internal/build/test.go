@@ -77,6 +77,10 @@ func ResolveTestTarget(target string) (*TestTarget, error) {
 // Expect and Timeout, and CIDATA as the seed directory to read; Test fills in
 // the rest.
 func Test(ctx context.Context, t *TestTarget, o backend.TestOptions, client *http.Client, stderr io.Writer) error {
+	// Fail fast; the copy checks the file properly.
+	if _, err := os.Lstat(t.Image); err != nil {
+		return err
+	}
 	iso, err := backend.Detect()
 	if err != nil {
 		return err
