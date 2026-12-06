@@ -157,15 +157,24 @@ func Run(ctx context.Context, iso Isolation, o Options, ro RunOptions) error {
 	if !filepath.IsAbs(o.Work) || !filepath.IsAbs(o.Output) {
 		return errors.New("backend: work and output paths must be absolute")
 	}
-	b, err := json.Marshal(o)
+	return runHelper(ctx, iso, "build", o.Work, o, ro)
+}
+
+// runHelper writes options as JSON into work and runs the helper command
+// with it, waiting for it to finish.
+func runHelper(ctx context.Context, iso Isolation, command, work string, options any, ro RunOptions) error {
+	if ro.Stderr == nil {
+		ro.Stderr = io.Discard
+	}
+	b, err := json.Marshal(options)
 	if err != nil {
 		return err
 	}
-	optionsPath := filepath.Join(o.Work, "backend-options.json")
+	optionsPath := filepath.Join(work, "backend-options.json")
 	if err := os.WriteFile(optionsPath, b, 0o600); err != nil {
 		return err
 	}
-	cmd, alive, err := startHelper(iso, []string{"build", optionsPath}, ro.Stderr)
+	cmd, alive, err := startHelper(iso, []string{command, optionsPath}, ro.Stderr)
 	if err != nil {
 		return err
 	}
@@ -174,7 +183,7 @@ func Run(ctx context.Context, iso Isolation, o Options, ro RunOptions) error {
 		if ctx.Err() != nil {
 			return err
 		}
-		return fmt.Errorf("backend failed: %w", err)
+		return fmt.Errorf("backend %s failed: %w", command, err)
 	}
 	return nil
 }
