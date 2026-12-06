@@ -31,12 +31,17 @@ func TestEmbeddedAssets(t *testing.T) {
 }
 
 func TestAPKToolsPin(t *testing.T) {
-	apk, err := APKToolsX86_64()
-	if err != nil {
-		t.Fatal(err)
+	for _, arch := range []string{"x86_64", "aarch64"} {
+		apk, err := APKToolsFor(arch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if apk.Version == "" || len(apk.SHA256) != 64 || !strings.HasPrefix(apk.URL, "https://gitlab.alpinelinux.org/") ||
+			!strings.HasSuffix(apk.URL, "/v"+apk.Version+"/"+arch+"/apk.static") {
+			t.Fatalf("unexpected apk-tools pin: %+v", apk)
+		}
 	}
-	if apk.Version == "" || len(apk.SHA256) != 64 || !strings.HasPrefix(apk.URL, "https://gitlab.alpinelinux.org/") ||
-		!strings.HasSuffix(apk.URL, "/v"+apk.Version+"/x86_64/apk.static") {
-		t.Fatalf("unexpected apk-tools pin: %+v", apk)
+	if _, err := APKToolsFor("riscv64"); err == nil {
+		t.Fatal("riscv64 has no upstream pin")
 	}
 }

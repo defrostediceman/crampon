@@ -37,7 +37,7 @@ var (
 	// The bootstrap must come from Alpine's own GitLab; a pin pointing
 	// anywhere else fails here rather than being followed.
 	apkURI     = regexp.MustCompile(`(?m)^: \$\{APK_TOOLS_URI:="(https://gitlab\.alpinelinux\.org/[^"]+/v([0-9.]+)/\$HOST_ARCH/apk\.static)"\}$`)
-	apkSHA256  = regexp.MustCompile(`(?m)^\s*x86_64\) : \$\{APK_TOOLS_SHA256:="([0-9a-f]{64})"\};;$`)
+	apkSHA256  = regexp.MustCompile(`(?m)^\s*([a-z0-9_]+)\) : \$\{APK_TOOLS_SHA256:="([0-9a-f]{64})"\};;$`)
 	keysPrefix = "readonly ALPINE_KEYS='"
 )
 
@@ -55,18 +55,23 @@ type APKTools struct {
 	Version, URL, SHA256 string
 }
 
-// APKToolsX86_64 returns upstream's apk.static pin for x86_64 hosts.
-func APKToolsX86_64() (APKTools, error) {
+// APKToolsFor returns upstream's apk.static pin for hosts of the given Alpine
+// architecture (x86_64 or aarch64).
+func APKToolsFor(arch string) (APKTools, error) {
 	uri := apkURI.FindSubmatch(Script)
-	sum := apkSHA256.FindSubmatch(Script)
-	if uri == nil || sum == nil {
+	if uri == nil {
 		return APKTools{}, errors.New("alpine-make-vm-image: apk-tools pin not found")
 	}
-	return APKTools{
-		Version: string(uri[2]),
-		URL:     strings.Replace(string(uri[1]), "$HOST_ARCH", "x86_64", 1),
-		SHA256:  string(sum[1]),
-	}, nil
+	for _, m := range apkSHA256.FindAllSubmatch(Script, -1) {
+		if string(m[1]) == arch {
+			return APKTools{
+				Version: string(uri[2]),
+				URL:     strings.Replace(string(uri[1]), "$HOST_ARCH", arch, 1),
+				SHA256:  string(m[2]),
+			}, nil
+		}
+	}
+	return APKTools{}, fmt.Errorf("alpine-make-vm-image pins no apk-tools for %s hosts", arch)
 }
 
 // WriteKeys writes the Alpine signing keys embedded in upstream into dir.

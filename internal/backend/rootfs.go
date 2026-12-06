@@ -32,26 +32,32 @@ type builder struct {
 	root     *os.Root // every write into the image goes through this
 	log      io.Writer
 	rootUUID string
+	tools    string // the tools root, once installed
 }
 
 // build runs every step inside the helper. The root file system directory is
 // always removed afterwards, but only once nothing is mounted inside it.
 func build(ctx context.Context, o *Options, log io.Writer) (err error) {
-	// Mount checks compare resolved paths, so work from the resolved one.
+	// Mount checks compare resolved paths, so work from the resolved one. The
+	// output lies in the work directory (the tools write it from there).
 	work, err := filepath.EvalSymlinks(o.Work)
 	if err != nil {
 		return err
 	}
-	o.Work = work
+	rel, err := filepath.Rel(o.Work, o.Output)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
+		return fmt.Errorf("output %s is not in the work directory", o.Output)
+	}
+	o.Work, o.Output = work, filepath.Join(work, rel)
 	dir := filepath.Join(work, "rootfs")
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		return err
 	}
 	defer func() {
 		killStrays()
-		cleanup := unmountAll(dir)
+		cleanup := unmountAll(work)
 		if cleanup == nil {
-			cleanup = removeTree(dir)
+			cleanup = errors.Join(removeTree(dir), removeTree(filepath.Join(work, "tools")))
 		}
 		if err == nil {
 			err = cleanup
@@ -70,6 +76,7 @@ func build(ctx context.Context, o *Options, log io.Writer) (err error) {
 		name string
 		run  func() error
 	}{
+		{"Installing image tools", b.installTools},
 		{"Installing base system", b.installBase},
 		{"Preparing chroot", b.prepareChroot},
 		{"Installing kernel " + o.KernelPackage, b.installKernel},
@@ -99,17 +106,13 @@ func build(ctx context.Context, o *Options, log io.Writer) (err error) {
 		return err
 	}
 	fmt.Fprintf(log, "\n> Creating %s disk image\n", o.Format)
-	return assemble(ctx, b, o, dir, b.rootUUID)
+	return assemble(b, o, dir, b.rootUUID)
 }
 
-// run runs a host command, logging its output.
+// run runs a host command (the verified apk.static), logging its output.
 func (b *builder) run(name string, args ...string) error {
-	return b.runEnv(nil, name, args...)
-}
-
-func (b *builder) runEnv(env []string, name string, args ...string) error {
 	cmd := exec.CommandContext(b.ctx, name, args...)
-	cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "LANG=C", "LC_ALL=C"}, env...)
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "LANG=C", "LC_ALL=C"}
 	cmd.Stdout, cmd.Stderr = b.log, b.log
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("%s: %w", name, err)
@@ -309,6 +312,19 @@ func (b *builder) prepareChroot() error {
 	if err != nil {
 		return err
 	}
+	if err := mountDev(dev); err != nil {
+		return err
+	}
+	resolv, err := os.ReadFile("/etc/resolv.conf")
+	if err != nil {
+		return fmt.Errorf("host resolv.conf: %w", err)
+	}
+	return b.writeFile("etc/resolv.conf", append(resolv, []byte("\n"+resolvConfMark+"\n")...), 0o644)
+}
+
+// mountDev mounts a private /dev at dev: a tmpfs holding binds of a few host
+// device nodes and the usual links, instead of the host's whole /dev.
+func mountDev(dev string) error {
 	if err := unix.Mount("tmpfs", dev, "tmpfs", unix.MS_NOSUID|unix.MS_NOEXEC, "mode=0755,size=1m"); err != nil {
 		return fmt.Errorf("mount /dev: %w", err)
 	}
@@ -331,11 +347,7 @@ func (b *builder) prepareChroot() error {
 			return err
 		}
 	}
-	resolv, err := os.ReadFile("/etc/resolv.conf")
-	if err != nil {
-		return fmt.Errorf("host resolv.conf: %w", err)
-	}
-	return b.writeFile("etc/resolv.conf", append(resolv, []byte("\n"+resolvConfMark+"\n")...), 0o644)
+	return nil
 }
 
 func (b *builder) installKernel() error {

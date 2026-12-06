@@ -45,6 +45,11 @@ What differs is how the image is produced:
   `mkfs.fat` and filled with `mcopy`, the root file system is created from the
   directory with `mkfs.ext4 -d`, and both are written into a GPT disk file
   partitioned with `sfdisk`. `qemu-img` converts the result to qcow2.
+- None of those tools come from the host. The build first installs them from
+  Alpine into a separate tools root in the work directory (for the host's
+  architecture, signature-checked like every other package) and runs them
+  chrooted into it, with the work directory bound at `/work`. The host needs
+  only the Crampon binary.
 - The work runs in a helper process (the Crampon binary re-executed) that is
   PID 1 of a new PID namespace and has its own mount namespace. Without root,
   it also runs in a user namespace that maps root to the invoking user and

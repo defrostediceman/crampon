@@ -1,9 +1,9 @@
 # GitHub Action
 
-The repository is also a GitHub Action. On an Ubuntu runner it installs the
-host tools, gets Crampon, builds the image from your configuration, and by
-default boots it under QEMU with fresh OVMF firmware until the login prompt
-appears.
+The repository is also a GitHub Action. On an Ubuntu runner it gets Crampon,
+builds the image from your configuration (the build brings its own image
+tools), and by default boots it under QEMU with fresh OVMF firmware until the
+login prompt appears.
 
 ```yaml
 jobs:
@@ -54,8 +54,9 @@ the action's own source.
 - KVM is used for the boot test when the runner exposes `/dev/kvm`
   (GitHub-hosted Linux runners do); otherwise QEMU falls back to emulation,
   which is slower.
-- The action needs a runner with `apt-get`, such as `ubuntu-latest` or
-  `ubuntu-24.04`, and `sudo` without a password.
+- The action needs a runner with `sudo` without a password, such as
+  `ubuntu-latest` or `ubuntu-24.04`; `apt-get` is used only to install QEMU
+  and OVMF for the boot test.
 - While this repository is private, other repositories can use the action only
   if repository settings allow access from them, and the default `token` can
   download releases only in the same repository.

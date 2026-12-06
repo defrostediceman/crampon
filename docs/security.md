@@ -13,6 +13,8 @@ The frontend limits unexpected input from the host by:
 - verifying the APK bootstrap pinned by the vendored `alpine-make-vm-image`
   reference, itself pinned to an exact commit and checked against its hashes;
 - supplying explicit Alpine signing keys and repository files;
+- running no image tools from the host: they are installed from Alpine,
+  checked with the same signing keys, into a separate root for each build;
 - passing only a defined set of environment variables to the backend;
 - never attaching or mounting the image: the build runs in private mount and
   PID namespaces (and a user namespace when not root), so its mounts and

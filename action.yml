@@ -55,15 +55,12 @@ runs:
         fi
         echo "version=$version" >> "$GITHUB_OUTPUT"
 
-    - name: Install host tools
+    - name: Install QEMU for the boot test
+      if: inputs.boot-test == 'true'
       shell: bash
-      env:
-        BOOT_TEST: ${{ inputs.boot-test }}
       run: |
-        packages="qemu-utils e2fsprogs dosfstools mtools fdisk"
-        if [[ "$BOOT_TEST" == true ]]; then packages="$packages qemu-system-x86 ovmf"; fi
         sudo apt-get update -qq
-        sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends $packages
+        sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends qemu-system-x86 ovmf
 
     - name: Set up Go
       if: steps.select.outputs.version == 'source'

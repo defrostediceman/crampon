@@ -5,7 +5,8 @@
 // executable re-run with HelperCommand) inside new mount and PID namespaces,
 // plus a user namespace when the build is not run as root. The partitions are
 // then built from that directory with mkfs.ext4 -d and mtools and written into
-// a GPT disk file. Nothing is attached or mounted on the host, every process
+// a GPT disk file; those tools are installed from Alpine into their own root
+// for each build (tools.go), so the host needs none of them. Nothing is attached or mounted on the host, every process
 // the build starts dies with its PID namespace, and every mount with its mount
 // namespace, so a failed or killed build leaves only files in its work
 // directory.
@@ -40,23 +41,26 @@ const guestIDs = 65536
 // Options describes one image build. The fields follow alpine-make-vm-image's
 // options where one exists.
 type Options struct {
-	Work           string   `json:"work"`            // private work directory; must exist
-	Output         string   `json:"output"`          // image file to create
-	Format         string   `json:"format"`          // --image-format: qcow2 or raw
-	Size           uint64   `json:"size"`            // --image-size in bytes
-	ESPSize        uint64   `json:"esp_size"`        // EFI system partition size in bytes
-	Arch           string   `json:"arch"`            // --arch
-	APK            string   `json:"apk"`             // APK: path of a verified apk.static
-	KeysDir        string   `json:"keys_dir"`        // --keys-dir
-	Repositories   string   `json:"repositories"`    // --repositories-file
-	KernelFlavour  string   `json:"kernel_flavour"`  // --kernel-flavor
-	KernelPackage  string   `json:"kernel_package"`  // APK constraint for the kernel package
-	KernelArgs     string   `json:"kernel_args"`     // kernel arguments after root=UUID=...
-	InitfsFeatures []string `json:"initfs_features"` // --initfs-features
-	SerialConsole  bool     `json:"serial_console"`  // --serial-console
-	Packages       []string `json:"packages"`        // --packages
-	SkeletonDir    string   `json:"skeleton_dir"`    // --fs-skel-dir
-	Script         string   `json:"script"`          // <script>, run in the chroot (--script-chroot)
+	Work         string `json:"work"`         // private work directory; must exist
+	Output       string `json:"output"`       // image file to create, in Work
+	Format       string `json:"format"`       // --image-format: qcow2 or raw
+	Size         uint64 `json:"size"`         // --image-size in bytes
+	ESPSize      uint64 `json:"esp_size"`     // EFI system partition size in bytes
+	Arch         string `json:"arch"`         // --arch
+	APK          string `json:"apk"`          // APK: path of a verified apk.static
+	KeysDir      string `json:"keys_dir"`     // --keys-dir
+	Repositories string `json:"repositories"` // --repositories-file
+	// ToolsRepositories is the repositories file for the tools root; it must
+	// provide the image tools (main and community).
+	ToolsRepositories string   `json:"tools_repositories"`
+	KernelFlavour     string   `json:"kernel_flavour"`  // --kernel-flavor
+	KernelPackage     string   `json:"kernel_package"`  // APK constraint for the kernel package
+	KernelArgs        string   `json:"kernel_args"`     // kernel arguments after root=UUID=...
+	InitfsFeatures    []string `json:"initfs_features"` // --initfs-features
+	SerialConsole     bool     `json:"serial_console"`  // --serial-console
+	Packages          []string `json:"packages"`        // --packages
+	SkeletonDir       string   `json:"skeleton_dir"`    // --fs-skel-dir
+	Script            string   `json:"script"`          // <script>, run in the chroot (--script-chroot)
 }
 
 // RunOptions controls how Run reports a build.

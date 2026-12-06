@@ -3,16 +3,16 @@
 package build
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -81,8 +81,15 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 	if err := upstream.WriteKeys(keysDir); err != nil {
 		return err
 	}
-	apkTools, err := upstream.APKToolsX86_64()
+	apkTools, err := upstream.APKToolsFor(backend.HostArch())
 	if err != nil {
+		return err
+	}
+	// The image tools come from the same mirror and branch as the guest.
+	toolsRepos := filepath.Join(inputs, "tools-repositories")
+	mirror := strings.TrimSuffix(cfg.Alpine.Mirror, "/")
+	repos := fmt.Sprintf("%s/%s/main\n%s/%s/community\n", mirror, resolution.Branch, mirror, resolution.Branch)
+	if err := os.WriteFile(toolsRepos, []byte(repos), 0o600); err != nil {
 		return err
 	}
 	apkPath := filepath.Join(inputs, "apk.static")
@@ -100,23 +107,24 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 	size, _ := config.ParseSize(cfg.Image.Size)
 	fmt.Fprintf(opts.Stderr, "building image (%s)\n", iso)
 	err = backend.Run(ctx, iso, backend.Options{
-		Work:           work,
-		Output:         imagePath,
-		Format:         cfg.Image.Format,
-		Size:           size,
-		ESPSize:        espSize,
-		Arch:           cfg.Image.Arch,
-		APK:            apkPath,
-		KeysDir:        keysDir,
-		Repositories:   stage.Repositories,
-		KernelFlavour:  cfg.Kernel.Flavour,
-		KernelPackage:  kernelPackage(cfg),
-		KernelArgs:     cfg.KernelArgs(),
-		InitfsFeatures: cfg.Kernel.InitramfsFeatures,
-		SerialConsole:  cfg.Boot.SerialConsole,
-		Packages:       cfg.EffectivePackages(),
-		SkeletonDir:    stage.Skeleton,
-		Script:         stage.GuestScript,
+		Work:              work,
+		Output:            imagePath,
+		Format:            cfg.Image.Format,
+		Size:              size,
+		ESPSize:           espSize,
+		Arch:              cfg.Image.Arch,
+		APK:               apkPath,
+		KeysDir:           keysDir,
+		Repositories:      stage.Repositories,
+		ToolsRepositories: toolsRepos,
+		KernelFlavour:     cfg.Kernel.Flavour,
+		KernelPackage:     kernelPackage(cfg),
+		KernelArgs:        cfg.KernelArgs(),
+		InitfsFeatures:    cfg.Kernel.InitramfsFeatures,
+		SerialConsole:     cfg.Boot.SerialConsole,
+		Packages:          cfg.EffectivePackages(),
+		SkeletonDir:       stage.Skeleton,
+		Script:            stage.GuestScript,
 	}, backend.RunOptions{Stderr: opts.Stderr})
 	if err != nil {
 		return err
@@ -239,34 +247,43 @@ func downloadVerified(ctx context.Context, client *http.Client, url, want, path 
 	return nil
 }
 
+// verifyImage checks the image's format and virtual size from its header.
 func verifyImage(path string, c *config.Config) error {
-	info, err := os.Stat(path)
+	format, size, err := imageInfo(path)
 	if err != nil {
-		return err
-	}
-	if info.Size() == 0 {
-		return errors.New("backend produced an empty image")
-	}
-	qemuImg := backend.LookPath("qemu-img")
-	if qemuImg == "" {
-		return errors.New("qemu-img not found")
-	}
-	out, err := exec.Command(qemuImg, "info", "--output=json", path).Output()
-	if err != nil {
-		return fmt.Errorf("qemu-img verify: %w", err)
-	}
-	var v struct {
-		Format      string `json:"format"`
-		VirtualSize uint64 `json:"virtual-size"`
-	}
-	if err := json.Unmarshal(out, &v); err != nil {
 		return err
 	}
 	want, _ := config.ParseSize(c.Image.Size)
-	if v.Format != c.Image.Format || v.VirtualSize != want {
-		return fmt.Errorf("image mismatch: format=%s size=%d, want %s %d", v.Format, v.VirtualSize, c.Image.Format, want)
+	if format != c.Image.Format || size != want {
+		return fmt.Errorf("image mismatch: format=%s size=%d, want %s %d", format, size, c.Image.Format, want)
 	}
 	return nil
+}
+
+// qcow2Magic starts every qcow2 image; its header holds the virtual size, a
+// big-endian uint64, at byte 24.
+var qcow2Magic = []byte{'Q', 'F', 'I', 0xfb}
+
+// imageInfo reports an image's format (qcow2, or raw for anything else) and
+// virtual size.
+func imageInfo(path string) (string, uint64, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", 0, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return "", 0, err
+	}
+	if info.Size() == 0 {
+		return "", 0, errors.New("backend produced an empty image")
+	}
+	header := make([]byte, 32)
+	if _, err := io.ReadFull(f, header); err != nil || !bytes.Equal(header[:4], qcow2Magic) {
+		return "raw", uint64(info.Size()), nil
+	}
+	return "qcow2", binary.BigEndian.Uint64(header[24:32]), nil
 }
 
 func missingDirs(dir string) []string {

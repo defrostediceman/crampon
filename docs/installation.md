@@ -32,15 +32,15 @@ The resulting executable is `dist/crampon`.
 
 ## Image-build requirements
 
-Building an image needs these host utilities, found in `/usr/sbin`, `/usr/bin`,
-`/sbin` or `/bin` or, failing those, in `PATH`:
+Building an image needs no image tools on the host. Each build installs
+`qemu-img`, `sfdisk`, `mkfs.ext4`, `mkfs.fat` and `mcopy` from Alpine into a
+private tools root (about 27 MiB, verified with the same embedded Alpine
+signing keys as the guest's packages) and runs them from there, so every host
+builds with the same tool versions. A build needs network access to the
+Alpine mirror and to `gitlab.alpinelinux.org`, which serves the pinned
+`apk.static` bootstrap.
 
-- `qemu-img` (Debian and Ubuntu: `qemu-utils`)
-- `sfdisk` (`fdisk` on Debian and Ubuntu, `util-linux` elsewhere)
-- `mkfs.ext4` (e2fsprogs 1.43 or later, for building from a directory)
-- `mkfs.fat` (`dosfstools`) and `mcopy` (`mtools`)
-
-No kernel module, mount, or block device is involved.
+No kernel module, mount on the host, or block device is involved.
 
 A build runs either as root or rootless. Rootless builds need:
 
@@ -59,10 +59,10 @@ installs host packages or invokes `sudo` itself.
 QEMU system emulation and OVMF firmware are required only for the integration
 boot test, not for ordinary image creation.
 
-On Debian or Ubuntu, everything including the boot test comes from:
+On Debian or Ubuntu, rootless builds and the boot test need:
 
 ```sh
-sudo apt-get install qemu-utils fdisk e2fsprogs dosfstools mtools uidmap qemu-system-x86 ovmf
+sudo apt-get install uidmap qemu-system-x86 ovmf
 ```
 
 ## First build

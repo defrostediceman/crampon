@@ -15,11 +15,12 @@ sudo crampon build image.toml
 
 Crampon does not invoke `sudo` itself.
 
-## Missing host utilities
+## Installing image tools fails
 
-Before building, Crampon reports every required command it cannot find, looking
-in `/usr/sbin`, `/usr/bin`, `/sbin` and `/bin` first and then in `PATH`. See
-[installation.md](installation.md) for the package list.
+Each build installs its image tools from the configured Alpine mirror's `main`
+and `community` repositories for the build's branch. A failure in the
+"Installing image tools" step is a mirror or network problem: check that the
+mirror is reachable and serves both repositories.
 
 ## Output directory already exists
 

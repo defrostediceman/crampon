@@ -20,9 +20,6 @@ func Check(cfg *config.Config) error {
 	if _, err := backend.Detect(); err != nil {
 		errs = append(errs, err)
 	}
-	if err := backend.CheckTools(); err != nil {
-		errs = append(errs, err)
-	}
 	if _, err := os.Stat(cfg.Image.OutputDir); err == nil {
 		errs = append(errs, fmt.Errorf("output directory already exists: %s", cfg.Image.OutputDir))
 	} else if !os.IsNotExist(err) {

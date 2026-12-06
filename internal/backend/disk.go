@@ -2,7 +2,6 @@ package backend
 
 import (
 	"bytes"
-	"context"
 	"crypto/rand"
 	"encoding/binary"
 	"encoding/json"
@@ -11,7 +10,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -38,12 +36,12 @@ func gptScript(espSize uint64) string {
 
 // assemble turns the root file system directory into the disk image:
 // a GPT disk file, an ESP holding /boot, and an ext4 root file system.
-func assemble(ctx context.Context, b *builder, o *Options, dir, rootUUID string) error {
+func assemble(b *builder, o *Options, dir, rootUUID string) error {
 	raw := filepath.Join(o.Work, "disk.raw")
 	if err := createSparse(raw, int64(o.Size)); err != nil {
 		return err
 	}
-	layout, err := partitionDisk(ctx, raw, o.ESPSize)
+	layout, err := b.partitionDisk(raw, o.ESPSize)
 	if err != nil {
 		return err
 	}
@@ -58,8 +56,8 @@ func assemble(ctx context.Context, b *builder, o *Options, dir, rootUUID string)
 	if err := createSparse(rootImage, int64(system.Size*ss)); err != nil {
 		return err
 	}
-	if err := b.run("mkfs.ext4", "-q", "-F", "-L", ext4Label, "-U", rootUUID, "-O", ext4Features,
-		"-E", ext4Extended+",root_owner=0:0", "-d", dir, rootImage); err != nil {
+	if err := b.tool(nil, "mkfs.ext4", "-q", "-F", "-L", ext4Label, "-U", rootUUID, "-O", ext4Features,
+		"-E", ext4Extended+",root_owner=0:0", "-d", b.inTools(dir), b.inTools(rootImage)); err != nil {
 		return err
 	}
 	for _, part := range []struct {
@@ -80,10 +78,13 @@ func assemble(ctx context.Context, b *builder, o *Options, dir, rootUUID string)
 		}
 		return os.Rename(raw, o.Output)
 	}
-	if err := b.run("qemu-img", "convert", "-f", "raw", "-O", o.Format, raw, o.Output); err != nil {
+	if err := b.tool(nil, "qemu-img", "convert", "-f", "raw", "-O", o.Format, b.inTools(raw), b.inTools(o.Output)); err != nil {
 		return err
 	}
-	return os.Remove(raw)
+	if err := os.Remove(raw); err != nil {
+		return err
+	}
+	return b.tool(nil, "qemu-img", "check", "-q", "-f", o.Format, b.inTools(o.Output))
 }
 
 func createSparse(name string, size int64) error {
@@ -99,13 +100,19 @@ func createSparse(name string, size int64) error {
 }
 
 // partitionDisk writes the GPT and returns the resulting layout.
-func partitionDisk(ctx context.Context, raw string, espSize uint64) (*partitionTable, error) {
-	cmd := exec.CommandContext(ctx, "sfdisk", "--quiet", "--no-reread", "--no-tell-kernel", raw)
+func (b *builder) partitionDisk(raw string, espSize uint64) (*partitionTable, error) {
+	cmd, err := b.toolCmd(nil, "sfdisk", "--quiet", "--no-reread", "--no-tell-kernel", b.inTools(raw))
+	if err != nil {
+		return nil, err
+	}
 	cmd.Stdin = bytes.NewBufferString(gptScript(espSize))
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("sfdisk: %v: %s", err, out)
 	}
-	out, err := exec.CommandContext(ctx, "sfdisk", "--json", raw).Output()
+	if cmd, err = b.toolCmd(nil, "sfdisk", "--json", b.inTools(raw)); err != nil {
+		return nil, err
+	}
+	out, err := cmd.Output()
 	if err != nil {
 		return nil, fmt.Errorf("sfdisk --json: %w", err)
 	}
@@ -149,17 +156,20 @@ func buildESP(b *builder, image, boot string, size uint64) error {
 	if _, err := rand.Read(id[:]); err != nil {
 		return err
 	}
-	if err := b.run("mkfs.fat", "-F", "32", "-n", espLabel, "-i", fmt.Sprintf("%08X", binary.BigEndian.Uint32(id[:])), "-C", image, fmt.Sprint(size>>10)); err != nil {
+	if err := b.tool(nil, "mkfs.fat", "-F", "32", "-n", espLabel, "-i", fmt.Sprintf("%08X", binary.BigEndian.Uint32(id[:])), "-C", b.inTools(image), fmt.Sprint(size>>10)); err != nil {
 		return err
 	}
-	args := []string{"-s", "-p", "-m", "-Q", "-i", image}
+	args := []string{"-s", "-p", "-m", "-Q", "-i", b.inTools(image)}
 	var names []string
 	for _, e := range entries {
 		names = append(names, filepath.Join(boot, e.Name()))
 	}
 	sort.Strings(names)
-	args = append(append(args, names...), "::/")
-	if err := b.runEnv([]string{"MTOOLS_SKIP_CHECK=1"}, "mcopy", args...); err != nil {
+	for _, n := range names {
+		args = append(args, b.inTools(n))
+	}
+	args = append(args, "::/")
+	if err := b.tool([]string{"MTOOLS_SKIP_CHECK=1"}, "mcopy", args...); err != nil {
 		return err
 	}
 	for _, n := range names {
