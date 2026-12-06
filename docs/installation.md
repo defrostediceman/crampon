@@ -2,7 +2,7 @@
 
 ## Release binary
 
-Crampon v1 supports Linux x86_64 build hosts. Download the binary and checksum
+Crampon supports Linux x86_64 build hosts. Download the binary and checksum
 file from the [latest GitHub release](https://github.com/defrostediceman/crampon/releases/latest):
 
 ```sh

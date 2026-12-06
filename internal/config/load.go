@@ -151,7 +151,7 @@ func validate(c *Config) error {
 		add("image.format: must be qcow2 or raw")
 	}
 	if c.Image.Arch != "x86_64" {
-		add("image.arch: only x86_64 is supported in v1")
+		add("image.arch: only x86_64 is supported")
 	}
 	if n, err := ParseSize(c.Image.Size); err != nil {
 		add("image.size: %v", err)

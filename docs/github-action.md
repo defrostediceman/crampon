@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - id: crampon
-        uses: defrostediceman/crampon@v1.2.0
+        uses: defrostediceman/crampon@v0.2.0
         with:
           config: image.toml
       - uses: actions/upload-artifact@v7
@@ -22,7 +22,7 @@ jobs:
 ```
 
 Pin the action to a release tag or commit. When it is referenced at a release
-tag (including a release candidate such as `v2.0.0-rc.1`), it downloads that
+tag (including a release candidate such as `v0.2.0-rc.1`), it downloads that
 Crampon release and checks it against the release's
 `checksums.txt`; at any other ref (a branch or commit) it builds Crampon from
 the action's own source.

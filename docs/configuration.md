@@ -56,7 +56,7 @@ default = ["qemu-guest-agent"]
 | `output_dir` | `dist/<name>` | Fresh artefact directory; relative paths use the TOML directory. |
 | `format` | `qcow2` | `qcow2` or `raw`. |
 | `size` | `2GiB` | Positive bytes, `MiB`, or `GiB`; minimum 1 GiB. |
-| `arch` | `x86_64` | Only `x86_64` is supported in v1. |
+| `arch` | `x86_64` | Only `x86_64` is supported. |
 
 ## Alpine and kernel
 

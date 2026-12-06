@@ -28,7 +28,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           flags=(--verify-tag --generate-notes)
-          # Release candidates (v2.0.0-rc.1) are pre-releases and never "Latest".
+          # Release candidates (v0.2.0-rc.1) are pre-releases and never "Latest".
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease); fi
           gh release create "$GITHUB_REF_NAME" dist/crampon-linux-* dist/checksums.txt "${flags[@]}"
 

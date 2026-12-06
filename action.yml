@@ -11,8 +11,8 @@ inputs:
     default: image.toml
   version:
     description: >-
-      Crampon release to use, for example v1.2.0. Defaults to the release the
-      action is referenced at (uses: defrostediceman/crampon@v1.2.0). Use
+      Crampon release to use, for example v0.2.0. Defaults to the release the
+      action is referenced at (uses: defrostediceman/crampon@v0.2.0). Use
       "source" to build Crampon from the action's own checkout instead.
     default: ""
   boot-test:

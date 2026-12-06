@@ -19,7 +19,7 @@ In GitHub Actions, the repository's action builds and boot-tests an image on
 an Ubuntu runner; see [docs/github-action.md](docs/github-action.md).
 
 A successful build produces a fresh artefact directory containing the disk
-image, `manifest.json`, and `SHA256SUMS`. Version 1 targets Linux x86_64 hosts
+image, `manifest.json`, and `SHA256SUMS`. Crampon targets Linux x86_64 hosts
 and Alpine x86_64 guests using GPT, UEFI, GRUB, and an ext4 root filesystem.
 
 ## Documentation

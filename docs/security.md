@@ -34,6 +34,6 @@ first-boot completion markers, or retained random seed. SSH host identity is
 created by the running guest. Inline file contents, key files, and hook
 environments are not copied into ordinary Crampon logs.
 
-Version 1 does not support BIOS, Secure Boot, disk encryption, arbitrary
+Crampon does not support BIOS, Secure Boot, disk encryption, arbitrary
 partitions, physical-device targets, cross-architecture emulation, or
 third-party repository trust keys.

@@ -41,9 +41,9 @@ branches accept `main` and `community` only.
 
 ## Third-party repository is rejected
 
-Arbitrary repository URLs and signing keys are outside the v1 schema. See
-[repositories-and-kernels.md](repositories-and-kernels.md) for the supported
-repository model.
+Arbitrary repository URLs and signing keys are outside the configuration
+schema. See [repositories-and-kernels.md](repositories-and-kernels.md) for the
+supported repository model.
 
 ## A failed or interrupted build
 
@@ -68,4 +68,4 @@ just boot-test
 
 The boot test requires QEMU and OVMF, copies the image, creates fresh firmware
 variable storage, and waits for the Alpine serial login prompt. Secure Boot is
-disabled for the v1 profile.
+not supported.
