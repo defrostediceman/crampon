@@ -15,6 +15,8 @@ The frontend limits unexpected input from the host by:
 - supplying explicit Alpine signing keys and repository files;
 - running no image tools from the host: they are installed from Alpine,
   checked with the same signing keys, into a separate root for each build;
+- re-checking cached packages: the package cache only saves downloads, and
+  apk verifies each cached package against the freshly fetched, signed index;
 - passing only a defined set of environment variables to the backend;
 - never attaching or mounting the image: the build runs in private mount and
   PID namespaces (and a user namespace when not root), so its mounts and

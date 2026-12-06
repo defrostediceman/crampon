@@ -52,15 +52,19 @@ type Options struct {
 	Repositories string `json:"repositories"` // --repositories-file
 	// ToolsRepositories is the repositories file for the tools root; it must
 	// provide the image tools (main and community).
-	ToolsRepositories string   `json:"tools_repositories"`
-	KernelFlavour     string   `json:"kernel_flavour"`  // --kernel-flavor
-	KernelPackage     string   `json:"kernel_package"`  // APK constraint for the kernel package
-	KernelArgs        string   `json:"kernel_args"`     // kernel arguments after root=UUID=...
-	InitfsFeatures    []string `json:"initfs_features"` // --initfs-features
-	Consoles          []string `json:"consoles"`        // devices that get a getty, such as ttyS0 (--serial-console) or hvc0
-	Packages          []string `json:"packages"`        // --packages
-	SkeletonDir       string   `json:"skeleton_dir"`    // --fs-skel-dir
-	Script            string   `json:"script"`          // <script>, run in the chroot (--script-chroot)
+	ToolsRepositories string `json:"tools_repositories"`
+	// ToolsCache and GuestCache are apk cache directories for the tools root
+	// and the guest; "" for none.
+	ToolsCache     string   `json:"tools_cache"`
+	GuestCache     string   `json:"guest_cache"`
+	KernelFlavour  string   `json:"kernel_flavour"`  // --kernel-flavor
+	KernelPackage  string   `json:"kernel_package"`  // APK constraint for the kernel package
+	KernelArgs     string   `json:"kernel_args"`     // kernel arguments after root=UUID=...
+	InitfsFeatures []string `json:"initfs_features"` // --initfs-features
+	Consoles       []string `json:"consoles"`        // devices that get a getty, such as ttyS0 (--serial-console) or hvc0
+	Packages       []string `json:"packages"`        // --packages
+	SkeletonDir    string   `json:"skeleton_dir"`    // --fs-skel-dir
+	Script         string   `json:"script"`          // <script>, run in the chroot (--script-chroot)
 }
 
 // RunOptions controls how Run reports a build.
@@ -151,21 +155,27 @@ func parseSubordinate(r io.Reader, path, name string, id int) (int, error) {
 
 // Run builds the image described by o. It returns ctx.Err() when cancelled.
 func Run(ctx context.Context, iso Isolation, o Options, ro RunOptions) error {
-	if ro.Stderr == nil {
-		ro.Stderr = io.Discard
-	}
 	if !filepath.IsAbs(o.Work) || !filepath.IsAbs(o.Output) {
 		return errors.New("backend: work and output paths must be absolute")
 	}
-	b, err := json.Marshal(o)
+	return runHelper(ctx, iso, "build", o.Work, o, ro)
+}
+
+// runHelper writes options as JSON into work and runs the helper command
+// with it, waiting for it to finish.
+func runHelper(ctx context.Context, iso Isolation, command, work string, options any, ro RunOptions) error {
+	if ro.Stderr == nil {
+		ro.Stderr = io.Discard
+	}
+	b, err := json.Marshal(options)
 	if err != nil {
 		return err
 	}
-	optionsPath := filepath.Join(o.Work, "backend-options.json")
+	optionsPath := filepath.Join(work, "backend-options.json")
 	if err := os.WriteFile(optionsPath, b, 0o600); err != nil {
 		return err
 	}
-	cmd, alive, err := startHelper(iso, []string{"build", optionsPath}, ro.Stderr)
+	cmd, alive, err := startHelper(iso, []string{command, optionsPath}, ro.Stderr)
 	if err != nil {
 		return err
 	}
@@ -174,7 +184,7 @@ func Run(ctx context.Context, iso Isolation, o Options, ro RunOptions) error {
 		if ctx.Err() != nil {
 			return err
 		}
-		return fmt.Errorf("backend failed: %w", err)
+		return fmt.Errorf("backend %s failed: %w", command, err)
 	}
 	return nil
 }

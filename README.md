@@ -14,6 +14,7 @@ user namespaces, and cannot leave mounts or block devices behind.
 ```sh
 crampon validate examples/minimal.toml
 crampon build examples/minimal.toml       # rootless, or with sudo
+crampon test examples/minimal.toml        # boot it with QEMU from Alpine
 ```
 
 In GitHub Actions, the repository's action builds and boot-tests an image on
@@ -23,7 +24,8 @@ container image runs builds under Podman or Docker; see
 
 A successful build produces a fresh artefact directory containing the disk
 image, `manifest.json`, and `SHA256SUMS`. Images use GPT, UEFI, GRUB, and an
-ext4 root filesystem.
+ext4 root filesystem, in qcow2, raw, vmdk, vhdx, vhd or vdi format, and can
+grow their root file system to fill the disk at boot.
 
 | Build host | Images |
 | --- | --- |
@@ -39,6 +41,7 @@ ext4 root filesystem.
 - [Build and first-boot hooks](docs/hooks.md)
 - [Security model](docs/security.md)
 - [Troubleshooting](docs/troubleshooting.md)
+- [Boot testing](docs/testing.md)
 - [GitHub Action](docs/github-action.md)
 - [Container image](docs/container.md)
 - [Architecture](docs/architecture.md)

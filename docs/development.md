@@ -14,7 +14,7 @@ just ci            # CI contract
 just security      # pinned govulncheck
 just image-build   # image build (rootless where the host allows it)
 just image-build-root # image build with sudo
-just boot-test     # fresh-OVMF UEFI boot test
+just boot-test     # crampon test: UEFI boot test of the built image
 just release       # release binary and checksums
 ```
 

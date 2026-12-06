@@ -49,6 +49,13 @@ Alpine mirror and to `gitlab.alpinelinux.org`, which serves the pinned
 
 No kernel module, mount on the host, or block device is involved.
 
+Downloaded packages are kept between builds in `$XDG_CACHE_HOME/crampon/apk`
+(normally `~/.cache/crampon/apk`, or `/root/.cache/crampon/apk` under `sudo`),
+one directory per architecture, so rebuilds fetch only the package indexes.
+apk still checks every cached package against the signed index. Use
+`crampon build --no-cache` to neither use nor fill the cache, and delete the
+directory to empty it.
+
 A build runs either as root or rootless. Rootless builds need:
 
 - `newuidmap` and `newgidmap` (`uidmap` on Debian and Ubuntu, `shadow-utils`
@@ -63,8 +70,8 @@ A build runs either as root or rootless. Rootless builds need:
 Crampon checks all of this before downloading build inputs, and never
 installs host packages or invokes `sudo` itself.
 
-QEMU system emulation and UEFI firmware are required only for the integration
-boot test, not for ordinary image creation.
+`crampon test` boots an image with QEMU and UEFI firmware it installs from
+Alpine, so neither is needed on the host either; see [testing.md](testing.md).
 
 ## Other architectures
 
@@ -86,10 +93,10 @@ Crampon checks for the handler before building. Emulated builds are slower
 (an aarch64 build on x86_64 takes about three times as long) but produce the
 same image.
 
-On Debian or Ubuntu, rootless builds and the boot test need:
+On Debian or Ubuntu, rootless builds need:
 
 ```sh
-sudo apt-get install uidmap qemu-system-x86 ovmf
+sudo apt-get install uidmap
 ```
 
 ## First build

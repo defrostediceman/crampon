@@ -186,3 +186,15 @@ func TestRunsNativeProgram(t *testing.T) {
 		t.Fatalf("the probe program for this host's own architecture did not run: %v", err)
 	}
 }
+
+func TestMachineArgsAndTail(t *testing.T) {
+	if got := strings.Join(machineArgs("aarch64", false), " "); !strings.Contains(got, "accel=tcg") || !strings.Contains(got, "neoverse-n1") {
+		t.Fatalf("emulated aarch64: %s", got)
+	}
+	if got := strings.Join(machineArgs("x86_64", true), " "); !strings.Contains(got, "accel=kvm") || !strings.Contains(got, "-cpu host") {
+		t.Fatalf("x86_64 with KVM: %s", got)
+	}
+	if got := string(tail([]byte("a\nb\nc\n"), 2)); got != "b\nc" {
+		t.Fatalf("tail: %q", got)
+	}
+}

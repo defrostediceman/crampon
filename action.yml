@@ -21,6 +21,11 @@ inputs:
   boot-expect:
     description: Extended regular expression that must also appear on the serial console during the boot test.
     default: ""
+  boot-cidata:
+    description: >-
+      Directory, relative to the workspace, holding user-data and meta-data to
+      attach as a NoCloud seed during the boot test, for images with cloud.init.
+    default: ""
   boot-timeout:
     description: Seconds to wait for the boot test.
     default: "300"
@@ -99,38 +104,25 @@ runs:
           echo "arch=$(jq -r .effective.architecture <<<"$summary")"
           echo "output-dir=$(jq -r .effective.output_dir <<<"$summary")"
           echo "format=$(jq -r .effective.format <<<"$summary")"
+          if [[ "$(jq -r .effective.architecture <<<"$summary")" == "$(uname -m)" ]]; then echo cross=false; else echo cross=true; fi
         } >> "$GITHUB_OUTPUT"
 
-    - name: Install QEMU
+    - name: Install QEMU user-mode emulation for a cross-architecture build
+      if: steps.config.outputs.cross == 'true'
       shell: bash
-      env:
-        ARCH: ${{ steps.config.outputs.arch }}
-        BOOT_TEST: ${{ inputs.boot-test }}
       run: |
-        packages=()
-        if [[ "$BOOT_TEST" == true ]]; then
-          case "$ARCH" in
-            x86_64) packages+=(qemu-system-x86 ovmf) ;;
-            aarch64) packages+=(qemu-system-arm qemu-efi-aarch64) ;;
-          esac
-        fi
-        cross=false
-        if [[ "$ARCH" != "$(uname -m)" ]]; then cross=true; fi
-        if [[ "$cross" == false && ${#packages[@]} -eq 0 ]]; then exit 0; fi
+        # The build runs the guest's programs through static QEMU user-mode
+        # emulators registered with binfmt_misc: qemu-user-static where it
+        # exists (qemu-user-binfmt registers dynamically linked emulators
+        # there), else qemu-user-binfmt, which registers the now static
+        # qemu-user.
         sudo apt-get update -qq
-        if [[ "$cross" == true ]]; then
-          # A cross-architecture build runs the guest's programs through
-          # static QEMU user-mode emulators registered with binfmt_misc:
-          # qemu-user-static where it exists (qemu-user-binfmt registers
-          # dynamically linked emulators there), else qemu-user-binfmt, which
-          # registers the now static qemu-user.
-          if [[ -n "$(LC_ALL=C apt-cache policy qemu-user-static | sed -n 's/^ *Candidate: //p' | grep -v '(none)')" ]]; then
-            packages+=(qemu-user-static)
-          else
-            packages+=(qemu-user-binfmt)
-          fi
+        if [[ -n "$(LC_ALL=C apt-cache policy qemu-user-static | sed -n 's/^ *Candidate: //p' | grep -v '(none)')" ]]; then
+          package=qemu-user-static
+        else
+          package=qemu-user-binfmt
         fi
-        sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "${packages[@]}"
+        sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "$package"
 
     - name: Build image
       id: build
@@ -149,22 +141,14 @@ runs:
           echo "manifest=$OUTPUT_DIR/manifest.json"
         } >> "$GITHUB_OUTPUT"
 
-    - name: Enable KVM
-      if: inputs.boot-test == 'true'
-      shell: bash
-      run: |
-        if [[ -e /dev/kvm ]]; then
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-crampon-kvm.rules >/dev/null
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-        fi
-
     - name: Boot test
       if: inputs.boot-test == 'true'
       shell: bash
       env:
-        IMAGE: ${{ steps.build.outputs.image }}
-        CRAMPON_BOOT_ARCH: ${{ steps.config.outputs.arch }}
-        CRAMPON_BOOT_EXPECT: ${{ inputs.boot-expect }}
-        CRAMPON_BOOT_TIMEOUT: ${{ inputs.boot-timeout }}
-      run: '"$GITHUB_ACTION_PATH/tests/integration/boot.sh" "$IMAGE"'
+        OUTPUT_DIR: ${{ steps.build.outputs.output-dir }}
+        EXPECT: ${{ inputs.boot-expect }}
+        TIMEOUT: ${{ inputs.boot-timeout }}
+        CIDATA: ${{ inputs.boot-cidata }}
+      # Crampon installs QEMU and UEFI firmware from Alpine; as root it can
+      # use KVM where the runner has it.
+      run: sudo "$(command -v crampon)" test --expect "$EXPECT" --timeout "$TIMEOUT" --cidata "$CIDATA" "$OUTPUT_DIR"

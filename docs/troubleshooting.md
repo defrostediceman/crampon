@@ -69,6 +69,7 @@ just image-build
 just boot-test
 ```
 
-The boot test requires QEMU and OVMF, copies the image, creates fresh firmware
-variable storage, and waits for the Alpine serial login prompt. Secure Boot is
+`just boot-test` runs `crampon test`, which installs QEMU and UEFI firmware
+from Alpine, boots a copy of the image with fresh firmware variables and waits
+for the Alpine serial login prompt; see [testing.md](testing.md). Secure Boot is
 not supported.

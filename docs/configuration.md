@@ -54,8 +54,8 @@ default = ["qemu-guest-agent"]
 | --- | --- | --- |
 | `name` | required | Filename-safe artefact name. |
 | `output_dir` | `dist/<name>` | Fresh artefact directory; relative paths use the TOML directory. |
-| `format` | `qcow2` | `qcow2` or `raw`. |
-| `size` | `2GiB` | Positive bytes, `MiB`, or `GiB`; minimum 1 GiB. |
+| `format` | `qcow2` | `qcow2` or `raw` (QEMU/KVM, Proxmox), `vmdk` (VMware), `vhdx` (Hyper-V), `vhd` (fixed size, for Azure) or `vdi` (VirtualBox). The image file is `disk.<format>`. |
+| `size` | `2GiB` | Positive bytes, `MiB`, or `GiB`; minimum 1 GiB, a multiple of 512 bytes, and of 1 MiB for `vhd`. |
 | `arch` | `x86_64` | `x86_64` or `aarch64`. Building for the other architecture than the host's needs binfmt_misc emulation; see [installation](installation.md#other-architectures). |
 
 ## Alpine and kernel
@@ -74,6 +74,7 @@ kernel pins are documented in
 | `boot.virtio_console` | `false` | A getty and the kernel console on the first virtio console, `hvc0`: the console `systemd-vmspawn` (and so spawnah) and libvirt's virtio console show. Needs the `virt` kernel, which builds the virtio console in. With `serial_console` too, both get a getty and `hvc0` is `/dev/console`, so boot messages and anything written to `/dev/console` (such as a first-boot script's output) appear only there. A VM without a virtio console device then has no console output, and setting either option stops output to the screen (`tty0`). |
 | `system.hostname` | image name when valid | Short guest hostname. |
 | `system.timezone` | `UTC` | IANA timezone, for example `Europe/London`; non-UTC adds `tzdata`. |
+| `system.grow_root` | `false` | Grow the root partition and file system to fill the disk at every boot (adds `cloud-utils-growpart`, from the `community` repository, and `e2fsprogs-extra`), so one small image suits any disk size. |
 
 The boot profile creates GPT with a 512 MiB FAT32 EFI System Partition and one
 ext4 root partition. GRUB is installed at the removable-media fallback path
@@ -180,8 +181,68 @@ default = ["qemu-guest-agent"]
 Networking, SSH, and first-boot configuration automatically enable their own
 required services.
 
+## Cloud initialisation
+
+`[cloud]` makes an image take its settings from cloud metadata at boot:
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `cloud.init` | `none` | `tiny-cloud`, Alpine's small shell implementation, or `cloud-init` (needs the `community` repository). |
+| `cloud.providers` | every provider | tiny-cloud only: which of `aws`, `azure`, `digitalocean`, `gcp`, `hetzner`, `incus`, `nocloud`, `oci` and `scaleway` to install. With more than one, tiny-cloud detects the cloud at boot. |
+
+```toml
+[cloud]
+init = "tiny-cloud"
+providers = ["aws", "nocloud"]
+```
+
+Both read the instance's hostname, SSH keys and user-data (tiny-cloud runs a
+user-data script or a subset of `#cloud-config`; cloud-init runs all of it).
+tiny-cloud adds keys for its `alpine` user. What the metadata sets can replace
+what the configuration set, such as the hostname or, with cloud-init,
+networking. With `cloud.init`, `ssh.enabled` no longer needs a user with an
+authorised key, since keys can come from the metadata.
+
 ## Hooks
 
 Build and first-boot scripts are configured through `[hooks]` and
 `[first_boot]`. See [hooks.md](hooks.md) for execution, timeout, failure, and
 retry behaviour.
+
+## Composing configurations
+
+A configuration can build on another with a top-level `extends`, naming a file
+relative to it and inside the configuration's directory tree:
+
+```toml
+# aarch64.toml
+extends = "full.toml"
+
+[image]
+name = "crampon-aarch64"
+arch = "aarch64"
+```
+
+The base is merged beneath the file that extends it, and a base may itself
+extend another (cycles are errors). Tables merge key by key, so
+`[image] arch` above keeps the base's other `[image]` settings. Every other
+value replaces the base's, including arrays and arrays of tables such as
+`[[files]]` and `[[users]]`: to add a file, repeat the base's list. Relative
+paths in every file are relative to the configuration being built.
+
+`crampon validate` and `crampon build` also take `--set table.key=value`,
+repeatable, applied after `extends`:
+
+```sh
+crampon build --set image.arch=aarch64 --set image.name=web-arm image.toml
+```
+
+The value is read as TOML (`true`, `1000`, `["curl", "jq"]`, `"quoted"`) and
+otherwise taken as a string, so `image.arch=aarch64` needs no quotes; quote a
+string that would otherwise read as another type (`'system.hostname="1"'`).
+Overrides go through the same strict validation as the file.
+
+`manifest.json` records the files read (`config_files`), the overrides
+(`config_overrides`) and `config_sha256`: the SHA-256 of the configuration
+file itself, or of the composed configuration when `extends` or `--set` was
+used.

@@ -29,6 +29,9 @@ With Docker:
 docker run --rm --privileged -v "$PWD:/work" ghcr.io/defrostediceman/crampon:v0.2.0 build image.toml
 ```
 
+To keep downloaded packages between container builds, mount a volume at the
+cache directory, for example `-v crampon-cache:/root/.cache/crampon`.
+
 `validate` needs no extra privileges:
 
 ```sh
