@@ -38,4 +38,7 @@ jobs:
           config: ${{ matrix.config }}
           boot-expect: ${{ matrix.expect }}
       - name: Show the manifest
-        run: jq '{backend, alpine: .alpine.branch, guest, image}' "${{ steps.crampon.outputs.manifest }}"
+        env:
+          MANIFEST: ${{ steps.crampon.outputs.manifest }}
+        run: |
+          jq '{backend, alpine: .alpine.branch, guest, image}' "$MANIFEST"
