@@ -119,10 +119,16 @@ runs:
         if [[ "$cross" == false && ${#packages[@]} -eq 0 ]]; then exit 0; fi
         sudo apt-get update -qq
         if [[ "$cross" == true ]]; then
-          # A cross-architecture build runs the guest's programs through QEMU
-          # user-mode emulation registered with binfmt_misc: qemu-user-binfmt
-          # on current releases, qemu-user-static on older ones.
-          if apt-cache show qemu-user-binfmt >/dev/null 2>&1; then packages+=(qemu-user-binfmt); else packages+=(qemu-user-static); fi
+          # A cross-architecture build runs the guest's programs through
+          # static QEMU user-mode emulators registered with binfmt_misc:
+          # qemu-user-static where it exists (qemu-user-binfmt registers
+          # dynamically linked emulators there), else qemu-user-binfmt, which
+          # registers the now static qemu-user.
+          if [[ -n "$(apt-cache policy qemu-user-static | sed -n 's/^ *Candidate: //p' | grep -v '(none)')" ]]; then
+            packages+=(qemu-user-static)
+          else
+            packages+=(qemu-user-binfmt)
+          fi
         fi
         sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "${packages[@]}"
 
