@@ -1,0 +1,58 @@
+# Integration test configuration: exercises users, SSH, files, a build hook,
+# a first-boot script, a non-UTC timezone and static networking. CI builds it
+# with the repository's GitHub Action and boots it.
+schema_version = 1
+
+[image]
+name = "crampon-full"
+output_dir = "../../dist/crampon-full"
+
+[alpine]
+branch = "v3.25"
+repositories = ["main", "community"]
+packages = ["qemu-guest-agent"]
+
+[kernel]
+flavour = "virt"
+
+[boot]
+serial_console = true
+
+[system]
+hostname = "crampon-full"
+timezone = "Europe/London"
+
+[network]
+mode = "static"
+address = "10.0.2.15/24"
+gateway = "10.0.2.2"
+dns = ["10.0.2.3"]
+
+[ssh]
+enabled = true
+
+[[users]]
+name = "operator"
+uid = 1000
+groups = ["wheel"]
+authorized_keys_files = ["assets/operator.pub"]
+
+[[files]]
+destination = "/home/operator/.config/app/settings"
+content = "x=1\n"
+uid = 1000
+gid = 1000
+mode = "0600"
+
+[[files]]
+destination = "/etc/motd"
+content = "Built with Crampon.\n"
+
+[services]
+default = ["qemu-guest-agent"]
+
+[hooks]
+build = ["assets/check-build.sh"]
+
+[first_boot]
+scripts = ["assets/first-boot.sh"]
