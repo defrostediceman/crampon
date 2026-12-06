@@ -28,6 +28,9 @@ jobs:
           - name: full
             config: tests/integration/full.toml
             expect: CRAMPON-FIRST-BOOT-OK
+          - name: raw
+            config: tests/integration/raw.toml
+            expect: ""
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Build and boot with the repository's action

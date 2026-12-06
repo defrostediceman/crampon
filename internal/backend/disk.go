@@ -74,6 +74,10 @@ func assemble(ctx context.Context, b *builder, o *Options, dir, rootUUID string)
 		}
 	}
 	if o.Format == "raw" {
+		// Published with the same mode qemu-img gives a converted image.
+		if err := os.Chmod(raw, 0o644); err != nil {
+			return err
+		}
 		return os.Rename(raw, o.Output)
 	}
 	if err := b.run("qemu-img", "convert", "-f", "raw", "-O", o.Format, raw, o.Output); err != nil {
