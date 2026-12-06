@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"sync/atomic"
 	"syscall"
 
@@ -105,8 +106,9 @@ func validate(args []string, stdout, stderr io.Writer) int {
 func build(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("build", flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	noCache := fs.Bool("no-cache", false, "do not reuse or keep downloaded packages")
 	overrides := setFlag(fs)
-	fs.Usage = func() { fmt.Fprintln(stderr, "usage: crampon build [--set table.key=value]... [config]") }
+	fs.Usage = func() { fmt.Fprintln(stderr, "usage: crampon build [--no-cache] [--set table.key=value]... [config]") }
 	if err := fs.Parse(args); err != nil || fs.NArg() > 1 {
 		if err == nil {
 			fs.Usage()
@@ -148,7 +150,11 @@ func build(args []string, stdout, stderr io.Writer) int {
 		cancel()
 		fmt.Fprintln(stderr, "interrupted: stopping the build (signal again to exit now)")
 	}()
-	if err := buildrun.Run(ctx, cfg, buildrun.Options{Version: version, Stdout: stderr, Stderr: stderr}); err != nil {
+	opts := buildrun.Options{Version: version, Stdout: stderr, Stderr: stderr}
+	if !*noCache {
+		opts.CacheDir = packageCache(stderr)
+	}
+	if err := buildrun.Run(ctx, cfg, opts); err != nil {
 		if errors.Is(err, context.Canceled) {
 			if code := signalCode.Load(); code != 0 {
 				return int(code)
@@ -158,6 +164,18 @@ func build(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// packageCache returns where downloaded packages are kept between builds
+// ($XDG_CACHE_HOME/crampon/apk, normally ~/.cache/crampon/apk), or "" when
+// there is no cache directory.
+func packageCache(stderr io.Writer) string {
+	dir, err := os.UserCacheDir()
+	if err != nil {
+		fmt.Fprintf(stderr, "warning: not caching packages: %v\n", err)
+		return ""
+	}
+	return filepath.Join(dir, "crampon", "apk")
 }
 
 // setFlag adds the repeatable --set table.key=value flag.
@@ -183,7 +201,7 @@ func usage(w io.Writer) {
 
 Usage:
   crampon validate [--json] [--set table.key=value]... [config]
-  crampon build [--set table.key=value]... [config]
+  crampon build [--no-cache] [--set table.key=value]... [config]
   crampon --version
 
 Both commands default to ./image.toml. --set overrides a configuration value,

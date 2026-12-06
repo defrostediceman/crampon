@@ -23,6 +23,13 @@ A hook that exceeds its timeout gets SIGTERM, then SIGKILL five seconds later.
 Anything a hook leaves running is killed when the guest script finishes,
 before the image is assembled.
 
+Hooks have the build host's network and name resolution, so they can install
+packages with `apk add` (from the configured repositories) or download files.
+Static `network.dns` servers are written to `/etc/resolv.conf` only after the
+hooks have run, replacing any a hook wrote. GRUB's package trigger is disabled
+through `/etc/update-grub.conf` while the image is built; Crampon removes that
+file afterwards, so the guest runs `update-grub` on kernel upgrades.
+
 Build hooks may undo Crampon settings, so use them only when a built-in setting
 does not cover the requirement. They should not start background daemons.
 
