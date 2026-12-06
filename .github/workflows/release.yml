@@ -55,9 +55,95 @@ jobs:
           version: ${{ github.ref_name }}
           config: ${{ matrix.config }}
 
+  container:
+    name: test & push the container image (${{ matrix.arch }})
+    needs: release
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+            config: tests/integration/full.toml
+            boot-arch: x86_64
+            qemu: qemu-system-x86 ovmf
+            firmware: /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_VARS_4M.fd
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            config: tests/integration/aarch64.toml
+            boot-arch: aarch64
+            qemu: qemu-system-arm qemu-efi-aarch64
+            firmware: /usr/share/AAVMF/AAVMF_CODE.fd /usr/share/AAVMF/AAVMF_VARS.fd
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}:${{ github.ref_name }}-${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Build the image from the released binary
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          gh release download "$GITHUB_REF_NAME" --dir dist --pattern "crampon-linux-$ARCH" --pattern checksums.txt
+          (cd dist && sha256sum --check --ignore-missing checksums.txt)
+          chmod 0755 "dist/crampon-linux-$ARCH"
+          docker build --build-arg "TARGETARCH=$ARCH" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.version=$GITHUB_REF_NAME" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            -t "$IMAGE" .
+      - name: Build an image in the container
+        id: build
+        env:
+          CONFIG: ${{ matrix.config }}
+        run: echo "output-dir=$(tests/integration/container.sh "$IMAGE" "$CONFIG")" >> "$GITHUB_OUTPUT"
+      - name: Boot test
+        env:
+          QEMU: ${{ matrix.qemu }}
+          FIRMWARE: ${{ matrix.firmware }}
+          DISK: ${{ steps.build.outputs.output-dir }}/disk.qcow2
+          CRAMPON_BOOT_ARCH: ${{ matrix.boot-arch }}
+          CRAMPON_BOOT_EXPECT: CRAMPON-FIRST-BOOT-OK
+          CRAMPON_BOOT_TIMEOUT: "900"
+        run: |
+          sudo apt-get update -qq
+          # shellcheck disable=SC2086
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends $QEMU
+          read -r OVMF_CODE OVMF_VARS <<<"$FIRMWARE"
+          export OVMF_CODE OVMF_VARS
+          tests/integration/boot.sh "$DISK"
+      - name: Push only after the image built & booted an image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE"
+
+  container-manifest:
+    name: publish the multi-architecture container image
+    needs: container
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      packages: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: ghcr.io/${{ github.repository }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          tags=(-t "$IMAGE:$GITHUB_REF_NAME")
+          # Release candidates never become latest.
+          if [[ "$GITHUB_REF_NAME" != *-* ]]; then tags+=(-t "$IMAGE:latest"); fi
+          docker buildx imagetools create "${tags[@]}" "$IMAGE:$GITHUB_REF_NAME-amd64" "$IMAGE:$GITHUB_REF_NAME-arm64"
+
   promote:
     name: promote a final release to latest
-    needs: smoke
+    needs: [smoke, container-manifest]
     if: ${{ !contains(github.ref_name, '-') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

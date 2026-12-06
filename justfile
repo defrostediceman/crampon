@@ -29,6 +29,11 @@ build-all:
     ARCH=amd64 just build
     ARCH=arm64 just build
 
+# Container image from the binary that `just build` made for target_arch.
+[group('dev')]
+container tag="crampon:dev":
+    podman build --build-arg TARGETARCH={{ target_arch }} --platform linux/{{ target_arch }} -t {{ tag }} .
+
 [group('dev')]
 build-local:
     mkdir -p {{ dist }}

@@ -17,7 +17,9 @@ crampon build examples/minimal.toml       # rootless, or with sudo
 ```
 
 In GitHub Actions, the repository's action builds and boot-tests an image on
-an Ubuntu runner; see [docs/github-action.md](docs/github-action.md).
+an Ubuntu runner; see [docs/github-action.md](docs/github-action.md). A
+container image runs builds under Podman or Docker; see
+[docs/container.md](docs/container.md).
 
 A successful build produces a fresh artefact directory containing the disk
 image, `manifest.json`, and `SHA256SUMS`. Images use GPT, UEFI, GRUB, and an
@@ -27,7 +29,7 @@ ext4 root filesystem.
 | --- | --- |
 | Linux x86_64 | x86_64; aarch64 through QEMU user-mode emulation (binfmt_misc) |
 | Linux aarch64 | aarch64; x86_64 through QEMU user-mode emulation (binfmt_misc) |
-| macOS, Windows | not directly; use a Linux VM or the GitHub Action |
+| macOS, Windows | through the [container image](docs/container.md) in a Linux VM (untested) or the GitHub Action |
 
 ## Documentation
 
@@ -38,6 +40,7 @@ ext4 root filesystem.
 - [Security model](docs/security.md)
 - [Troubleshooting](docs/troubleshooting.md)
 - [GitHub Action](docs/github-action.md)
+- [Container image](docs/container.md)
 - [Architecture](docs/architecture.md)
 - [Development and dependency updates](docs/development.md)
 
