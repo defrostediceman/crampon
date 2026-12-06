@@ -1,0 +1,74 @@
+name: Upstream sync
+
+# Keeps the vendored alpine-make-vm-image reference current. When upstream
+# tags a release, this opens a pull request updating the reference (and with
+# it the Alpine signing keys and apk-tools pin), runs the checks on it, and
+# turns on auto-merge. TestFactsMatchUpstream fails, and the PR title says so,
+# when upstream changed behaviour the native backend must port.
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Update the reference to upstream's latest release
+        id: update
+        run: |
+          scripts/deps-update-backend.sh latest
+          if git diff --quiet; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "tag=$(sed -n 's/^tag = "\(.*\)"/\1/p' third_party/alpine-make-vm-image/provenance.toml)" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Check the backend against the new reference
+        id: facts
+        if: steps.update.outputs.changed == 'true'
+        continue-on-error: true
+        run: go test ./third_party/... ./internal/backend/...
+      - name: Open the pull request
+        if: steps.update.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.update.outputs.tag }}
+          FACTS: ${{ steps.facts.outcome }}
+        run: |
+          branch="deps/alpine-make-vm-image-$TAG"
+          if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
+            echo "$branch already exists"; exit 0
+          fi
+          title="chore(deps): update alpine-make-vm-image to $TAG"
+          if [[ "$FACTS" != success ]]; then title="$title (backend needs porting)"; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git commit -qam "chore(deps): update alpine-make-vm-image to $TAG"
+          git push -q origin "$branch"
+          gh pr create -B main -H "$branch" -t "$title" -b ""
+          # Pull requests opened with GITHUB_TOKEN do not trigger workflows;
+          # dispatch the checks on the branch so they report on the PR.
+          gh workflow run pr-validation.yml --ref "$branch"
+          gh workflow run integration.yml --ref "$branch"
+          if [[ "$FACTS" == success ]]; then
+            gh pr merge "$branch" --auto --squash || echo "::warning::auto-merge is not enabled for this repository"
+          fi
+      - name: Report a required port
+        if: steps.facts.outcome == 'failure'
+        run: |
+          echo "::error::alpine-make-vm-image ${{ steps.update.outputs.tag }} changed behaviour the native backend copies; see TestFactsMatchUpstream"
+          exit 1
