@@ -18,6 +18,11 @@ sudo install -m 0755 crampon-linux-$arch /usr/local/bin/crampon
 The release executable is built with CGO disabled and has no dynamic runtime
 dependency.
 
+## Container image
+
+Builds can also run in the release's container image under Podman or Docker;
+see [container.md](container.md).
+
 ## Build from source
 
 The repository pins its Go toolchain in `go.mod` and uses `just` as the task
@@ -97,7 +102,8 @@ crampon build examples/minimal.toml
 ```
 
 Validation is offline, unprivileged, and does not change anything. A build
-repeats the same validation and then checks the host. Run as root (for
-example with `sudo`), a build hands the published output back to the invoking
-user. Crampon refuses an
-existing output directory and has no overwrite option.
+repeats the same validation and then checks the host. Run with `sudo`, a
+build hands the published output back to the invoking user; run as root
+without `sudo` (for example in a container), to the owner of the directory it
+is published into. Crampon refuses an existing output directory and has no
+overwrite option.

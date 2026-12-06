@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -54,12 +55,16 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 	}
 	fmt.Fprintf(opts.Stderr, "resolved Alpine branch: %s\n", resolution.Branch)
 	parent := filepath.Dir(cfg.Image.OutputDir)
+	owner, err := outputOwner(parent)
+	if err != nil {
+		return err
+	}
 	created := missingDirs(parent)
 	if err := os.MkdirAll(parent, 0o755); err != nil {
 		return fmt.Errorf("create output parent: %w", err)
 	}
 	for _, dir := range created {
-		if err := chownForInvoker(dir); err != nil {
+		if err := owner.chown(dir); err != nil {
 			return err
 		}
 	}
@@ -160,7 +165,7 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 	if err := manifest.Write(artefact, doc); err != nil {
 		return err
 	}
-	if err := chownForInvoker(artefact); err != nil {
+	if err := owner.chown(artefact); err != nil {
 		return err
 	}
 	if err := publishNoReplace(work, artefact, cfg.Image.OutputDir); err != nil {
@@ -321,23 +326,59 @@ func publishNoReplace(work, artefact, final string) error {
 	}
 	return nil
 }
-func chownForInvoker(root string) error {
-	uidText, gidText := os.Getenv("SUDO_UID"), os.Getenv("SUDO_GID")
-	if uidText == "" || gidText == "" {
+
+// outputOwner decides who owns the output of a build run as root: the user
+// who ran Crampon through sudo or, without sudo (for example as root in a
+// container with the output directory bind-mounted), the owner of the nearest
+// existing directory the output is published into. Other builds keep the
+// owner they create files with.
+func outputOwner(dir string) (*invoker, error) {
+	if os.Geteuid() != 0 {
+		return nil, nil
+	}
+	if uidText, gidText := os.Getenv("SUDO_UID"), os.Getenv("SUDO_GID"); uidText != "" && gidText != "" {
+		uid, err := strconv.Atoi(uidText)
+		if err != nil {
+			return nil, err
+		}
+		gid, err := strconv.Atoi(gidText)
+		if err != nil {
+			return nil, err
+		}
+		return &invoker{uid, gid}, nil
+	}
+	for {
+		info, err := os.Stat(dir)
+		if err == nil {
+			st, ok := info.Sys().(*syscall.Stat_t)
+			if !ok || st.Uid == 0 {
+				return nil, nil
+			}
+			return &invoker{int(st.Uid), int(st.Gid)}, nil
+		}
+		if !os.IsNotExist(err) {
+			return nil, err
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return nil, nil
+		}
+		dir = parent
+	}
+}
+
+// invoker is the user that receives the published output.
+type invoker struct{ uid, gid int }
+
+// chown hands root and everything beneath it to the invoker; nil does nothing.
+func (i *invoker) chown(root string) error {
+	if i == nil {
 		return nil
-	}
-	uid, err := strconv.Atoi(uidText)
-	if err != nil {
-		return err
-	}
-	gid, err := strconv.Atoi(gidText)
-	if err != nil {
-		return err
 	}
 	return filepath.Walk(root, func(path string, info os.FileInfo, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
-		return os.Chown(path, uid, gid)
+		return os.Lchown(path, i.uid, i.gid)
 	})
 }
