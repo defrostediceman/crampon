@@ -174,6 +174,11 @@ func validate(c *Config) error {
 	if c.Kernel.Flavour != "virt" && c.Kernel.Flavour != "lts" && c.Kernel.Flavour != "stable" {
 		add("kernel.flavour: must be virt, lts, or stable")
 	}
+	// The kernel opens its console before any module loads, and only the virt
+	// kernel builds the virtio console in (lts and stable have it as a module).
+	if c.Boot.VirtioConsole && c.Kernel.Flavour != "virt" {
+		add("boot.virtio_console: needs kernel.flavour = \"virt\"")
+	}
 	if c.Kernel.Version != "latest" && !versionRE.MatchString(c.Kernel.Version) {
 		add("kernel.version: must be latest or an exact APK version ending in -rN")
 	}

@@ -407,23 +407,24 @@ func (b *builder) configureSystem() error {
 			return err
 		}
 	}
+	if len(b.o.Consoles) == 0 {
+		return nil
+	}
+	inittab, err := b.root.ReadFile("etc/inittab")
+	if err != nil {
+		return err
+	}
+	info, err := b.root.Stat("etc/inittab")
+	if err != nil {
+		return err
+	}
 	for _, port := range b.o.Consoles {
 		if err := b.appendFile("etc/securetty", port+"\n"); err != nil {
 			return err
 		}
-		data, err := b.root.ReadFile("etc/inittab")
-		if err != nil {
-			return err
-		}
-		info, err := b.root.Stat("etc/inittab")
-		if err != nil {
-			return err
-		}
-		if err := b.writeFile("etc/inittab", serialGetty(data, port), info.Mode().Perm()); err != nil {
-			return err
-		}
+		inittab = serialGetty(inittab, port)
 	}
-	return nil
+	return b.writeFile("etc/inittab", inittab, info.Mode().Perm())
 }
 
 // serialGetty enables a getty on port in inittab: it uncomments the port's
