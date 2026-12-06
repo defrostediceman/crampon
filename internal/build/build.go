@@ -30,7 +30,10 @@ import (
 )
 
 type Options struct {
-	Version        string
+	Version string
+	// CacheDir keeps downloaded packages between builds, one directory per
+	// architecture; "" disables the cache.
+	CacheDir       string
 	Stdout, Stderr io.Writer
 	HTTPClient     *http.Client
 }
@@ -122,6 +125,8 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 		KeysDir:           keysDir,
 		Repositories:      stage.Repositories,
 		ToolsRepositories: toolsRepos,
+		ToolsCache:        cacheFor(opts, backend.HostArch(), opts.Stderr),
+		GuestCache:        cacheFor(opts, cfg.Image.Arch, opts.Stderr),
 		KernelFlavour:     cfg.Kernel.Flavour,
 		KernelPackage:     kernelPackage(cfg),
 		KernelArgs:        cfg.KernelArgs(),
@@ -170,6 +175,20 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 	}
 	fmt.Fprintf(opts.Stderr, "published %s\n", cfg.Image.OutputDir)
 	return nil
+}
+
+// cacheFor returns the package cache directory for arch, creating it, or ""
+// when caching is off or the directory cannot be created.
+func cacheFor(opts Options, arch string, stderr io.Writer) string {
+	if opts.CacheDir == "" {
+		return ""
+	}
+	dir := filepath.Join(opts.CacheDir, arch)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		fmt.Fprintf(stderr, "warning: not caching packages: %v\n", err)
+		return ""
+	}
+	return dir
 }
 
 // espSize is the EFI system partition size; it holds the kernel and initramfs.

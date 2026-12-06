@@ -127,6 +127,9 @@ func (b *builder) apk(args ...string) error {
 	if b.o.Arch != "" {
 		full = append(full, "--arch", b.o.Arch)
 	}
+	if b.o.GuestCache != "" {
+		full = append(full, "--cache-dir", b.o.GuestCache)
+	}
 	return b.run(b.o.APK, append(full, args...)...)
 }
 
