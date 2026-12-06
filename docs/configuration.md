@@ -56,7 +56,7 @@ default = ["qemu-guest-agent"]
 | `output_dir` | `dist/<name>` | Fresh artefact directory; relative paths use the TOML directory. |
 | `format` | `qcow2` | `qcow2` or `raw`. |
 | `size` | `2GiB` | Positive bytes, `MiB`, or `GiB`; minimum 1 GiB. |
-| `arch` | `x86_64` | Only `x86_64` is supported. |
+| `arch` | `x86_64` | `x86_64` or `aarch64`. Building for the other architecture than the host's needs binfmt_misc emulation; see [installation](installation.md#other-architectures). |
 
 ## Alpine and kernel
 
@@ -70,7 +70,7 @@ kernel pins are documented in
 | --- | --- | --- |
 | `boot.mode` | `uefi` | Only `uefi` is supported. |
 | `boot.loader` | `grub` | Only `grub` is supported. |
-| `boot.serial_console` | `false` | Configure GRUB, the kernel, and a getty for `ttyS0`. |
+| `boot.serial_console` | `false` | Configure GRUB, the kernel, and a getty for the serial port: `ttyS0` on x86_64, `ttyAMA0` (QEMU `virt`'s PL011) on aarch64. |
 | `system.hostname` | image name when valid | Short guest hostname. |
 | `system.timezone` | `UTC` | IANA timezone, for example `Europe/London`; non-UTC adds `tzdata`. |
 

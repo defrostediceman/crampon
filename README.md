@@ -7,8 +7,9 @@ safe output handling, and a record of how each image was built.
 Its image backend follows [`alpine-make-vm-image`](https://github.com/alpinelinux/alpine-make-vm-image)
 step by step, but never attaches or mounts the image: the root file system is
 built in a directory inside private namespaces and the disk is assembled from
-it. Builds need no NBD module, run without root where the host allows user
-namespaces, and cannot leave mounts or block devices behind.
+it. Builds need no NBD module and no image tools on the host (they are
+installed from Alpine for each build), run without root where the host allows
+user namespaces, and cannot leave mounts or block devices behind.
 
 ```sh
 crampon validate examples/minimal.toml
@@ -16,11 +17,19 @@ crampon build examples/minimal.toml       # rootless, or with sudo
 ```
 
 In GitHub Actions, the repository's action builds and boot-tests an image on
-an Ubuntu runner; see [docs/github-action.md](docs/github-action.md).
+an Ubuntu runner; see [docs/github-action.md](docs/github-action.md). A
+container image runs builds under Podman or Docker; see
+[docs/container.md](docs/container.md).
 
 A successful build produces a fresh artefact directory containing the disk
-image, `manifest.json`, and `SHA256SUMS`. Crampon targets Linux x86_64 hosts
-and Alpine x86_64 guests using GPT, UEFI, GRUB, and an ext4 root filesystem.
+image, `manifest.json`, and `SHA256SUMS`. Images use GPT, UEFI, GRUB, and an
+ext4 root filesystem.
+
+| Build host | Images |
+| --- | --- |
+| Linux x86_64 | x86_64; aarch64 through QEMU user-mode emulation (binfmt_misc) |
+| Linux aarch64 | aarch64; x86_64 through QEMU user-mode emulation (binfmt_misc) |
+| macOS, Windows | through the [container image](docs/container.md) in a Linux VM (untested) or the GitHub Action |
 
 ## Documentation
 
@@ -31,6 +40,7 @@ and Alpine x86_64 guests using GPT, UEFI, GRUB, and an ext4 root filesystem.
 - [Security model](docs/security.md)
 - [Troubleshooting](docs/troubleshooting.md)
 - [GitHub Action](docs/github-action.md)
+- [Container image](docs/container.md)
 - [Architecture](docs/architecture.md)
 - [Development and dependency updates](docs/development.md)
 

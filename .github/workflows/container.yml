@@ -1,0 +1,87 @@
+name: Container
+
+# Builds Crampon's container image, builds and boots a test image with it on
+# each architecture and, for a release, pushes it only after that passed.
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: A release tag to package, or "source" to build Crampon from this checkout.
+        type: string
+        default: source
+      push:
+        description: Push the tested image to ghcr.io as <version>-<arch> (needs packages write).
+        type: boolean
+        default: false
+
+jobs:
+  container:
+    name: container build & boot (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+            config: tests/integration/full.toml
+            boot-arch: x86_64
+            qemu: qemu-system-x86 ovmf
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            config: tests/integration/aarch64.toml
+            boot-arch: aarch64
+            qemu: qemu-system-arm qemu-efi-aarch64
+    env:
+      IMAGE: ${{ inputs.push && format('ghcr.io/{0}:{1}-{2}', github.repository, inputs.version, matrix.arch) || 'crampon:ci' }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        if: inputs.version == 'source'
+        with:
+          go-version-file: go.mod
+      - name: Build the container image
+        env:
+          ARCH: ${{ matrix.arch }}
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$VERSION" == source ]]; then
+            CGO_ENABLED=0 go build -trimpath -buildvcs=false -o "dist/crampon-linux-$ARCH" ./cmd/crampon
+          else
+            gh release download "$VERSION" --dir dist --pattern "crampon-linux-$ARCH" --pattern checksums.txt
+            (cd dist && sha256sum --check --ignore-missing checksums.txt)
+            chmod 0755 "dist/crampon-linux-$ARCH"
+          fi
+          docker build --build-arg "TARGETARCH=$ARCH" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.version=$VERSION" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            -t "$IMAGE" .
+      - name: Build an image in the container
+        id: build
+        env:
+          CONFIG: ${{ matrix.config }}
+        run: |
+          dir=$(tests/integration/container.sh "$IMAGE" "$CONFIG")
+          echo "output-dir=$dir" >> "$GITHUB_OUTPUT"
+      - name: Boot test
+        env:
+          QEMU: ${{ matrix.qemu }}
+          DISK: ${{ steps.build.outputs.output-dir }}/disk.qcow2
+          CRAMPON_BOOT_ARCH: ${{ matrix.boot-arch }}
+          CRAMPON_BOOT_EXPECT: CRAMPON-FIRST-BOOT-OK
+          CRAMPON_BOOT_TIMEOUT: "900"
+        run: |
+          sudo apt-get update -qq
+          # shellcheck disable=SC2086
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends $QEMU
+          tests/integration/boot.sh "$DISK"
+      - name: Push only after the image built & booted an image
+        if: inputs.push
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE"

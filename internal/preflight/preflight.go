@@ -14,8 +14,10 @@ import (
 // Check reports every unmet host requirement for building cfg.
 func Check(cfg *config.Config) error {
 	var errs []error
-	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
-		errs = append(errs, fmt.Errorf("requires native Linux x86_64; host is %s/%s", runtime.GOOS, runtime.GOARCH))
+	if runtime.GOOS != "linux" {
+		errs = append(errs, fmt.Errorf("requires Linux; host is %s", runtime.GOOS))
+	} else if err := backend.CheckArch(cfg.Image.Arch); err != nil {
+		errs = append(errs, err)
 	}
 	if _, err := backend.Detect(); err != nil {
 		errs = append(errs, err)

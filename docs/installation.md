@@ -2,19 +2,26 @@
 
 ## Release binary
 
-Crampon supports Linux x86_64 build hosts. Download the binary and checksum
-file from the [latest GitHub release](https://github.com/defrostediceman/crampon/releases/latest):
+Crampon supports Linux x86_64 (`amd64`) and aarch64 (`arm64`) build hosts.
+Download the binary for yours and the checksum file from the
+[latest GitHub release](https://github.com/defrostediceman/crampon/releases/latest):
 
 ```sh
-curl -LO https://github.com/defrostediceman/crampon/releases/latest/download/crampon-linux-amd64
+arch=amd64   # or arm64
+curl -LO https://github.com/defrostediceman/crampon/releases/latest/download/crampon-linux-$arch
 curl -LO https://github.com/defrostediceman/crampon/releases/latest/download/checksums.txt
 sha256sum --check --ignore-missing checksums.txt
-chmod +x crampon-linux-amd64
-sudo install -m 0755 crampon-linux-amd64 /usr/local/bin/crampon
+chmod +x crampon-linux-$arch
+sudo install -m 0755 crampon-linux-$arch /usr/local/bin/crampon
 ```
 
 The release executable is built with CGO disabled and has no dynamic runtime
 dependency.
+
+## Container image
+
+Builds can also run in the release's container image under Podman or Docker;
+see [container.md](container.md).
 
 ## Build from source
 
@@ -56,8 +63,28 @@ A build runs either as root or rootless. Rootless builds need:
 Crampon checks all of this before downloading build inputs, and never
 installs host packages or invokes `sudo` itself.
 
-QEMU system emulation and OVMF firmware are required only for the integration
+QEMU system emulation and UEFI firmware are required only for the integration
 boot test, not for ordinary image creation.
+
+## Other architectures
+
+A host builds images for its own architecture natively. Building for the
+other one (`image.arch = "aarch64"` on an x86_64 host, or the reverse) runs
+the guest's programs, such as package scripts, `mkinitfs` and hooks, through
+QEMU user-mode emulation. That needs a binfmt_misc handler for the image's
+architecture registered with the `F` (fix binary) flag, so it works inside
+the build's chroot, and a statically linked emulator, which the chroot can
+run without the host's libraries. Distribution packages register one:
+
+```sh
+sudo apt-get install qemu-user-static   # Debian and Ubuntu that still have it
+sudo apt-get install qemu-user-binfmt   # newer Debian and Ubuntu, where qemu-user is static
+sudo dnf install qemu-user-static       # Fedora
+```
+
+Crampon checks for the handler before building. Emulated builds are slower
+(an aarch64 build on x86_64 takes about three times as long) but produce the
+same image.
 
 On Debian or Ubuntu, rootless builds and the boot test need:
 
@@ -76,7 +103,8 @@ crampon build examples/minimal.toml
 ```
 
 Validation is offline, unprivileged, and does not change anything. A build
-repeats the same validation and then checks the host. Run as root (for
-example with `sudo`), a build hands the published output back to the invoking
-user. Crampon refuses an
-existing output directory and has no overwrite option.
+repeats the same validation and then checks the host. Run with `sudo`, a
+build hands the published output back to the invoking user; run as root
+without `sudo` (for example in a container), to the owner of the directory it
+is published into. Crampon refuses an existing output directory and has no
+overwrite option.

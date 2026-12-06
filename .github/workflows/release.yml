@@ -33,23 +33,60 @@ jobs:
             --verify-tag --generate-notes --prerelease
 
   smoke:
-    name: smoke test the published release
+    name: smoke test the published release (${{ matrix.runner }})
     needs: release
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            config: examples/minimal.toml
+          - runner: ubuntu-24.04-arm
+            config: tests/integration/aarch64.toml
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Build and boot with the release through the repository's action
         uses: ./
         with:
           version: ${{ github.ref_name }}
-          config: examples/minimal.toml
+          config: ${{ matrix.config }}
+
+  container:
+    needs: release
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/container.yml
+    with:
+      version: ${{ github.ref_name }}
+      push: true
+
+  container-manifest:
+    name: publish the multi-architecture container image
+    # The image is tagged only once the release itself passed its smoke test.
+    needs: [container, smoke]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      packages: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: ghcr.io/${{ github.repository }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          tags=(-t "$IMAGE:$GITHUB_REF_NAME")
+          # Release candidates never become latest.
+          if [[ "$GITHUB_REF_NAME" != *-* ]]; then tags+=(-t "$IMAGE:latest"); fi
+          docker buildx imagetools create "${tags[@]}" "$IMAGE:$GITHUB_REF_NAME-amd64" "$IMAGE:$GITHUB_REF_NAME-arm64"
 
   promote:
     name: promote a final release to latest
-    needs: smoke
+    needs: [smoke, container-manifest]
     if: ${{ !contains(github.ref_name, '-') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

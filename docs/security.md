@@ -37,5 +37,6 @@ created by the running guest. Inline file contents, key files, and hook
 environments are not copied into ordinary Crampon logs.
 
 Crampon does not support BIOS, Secure Boot, disk encryption, arbitrary
-partitions, physical-device targets, cross-architecture emulation, or
-third-party repository trust keys.
+partitions, physical-device targets, or third-party repository trust keys.
+A cross-architecture build runs the guest's programs through the host's
+registered binfmt_misc emulator, which is then part of the trusted build host.

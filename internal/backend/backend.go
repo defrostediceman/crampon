@@ -57,7 +57,7 @@ type Options struct {
 	KernelPackage     string   `json:"kernel_package"`  // APK constraint for the kernel package
 	KernelArgs        string   `json:"kernel_args"`     // kernel arguments after root=UUID=...
 	InitfsFeatures    []string `json:"initfs_features"` // --initfs-features
-	SerialConsole     bool     `json:"serial_console"`  // --serial-console
+	SerialPort        string   `json:"serial_port"`     // --serial-console port, such as ttyS0; "" for none
 	Packages          []string `json:"packages"`        // --packages
 	SkeletonDir       string   `json:"skeleton_dir"`    // --fs-skel-dir
 	Script            string   `json:"script"`          // <script>, run in the chroot (--script-chroot)

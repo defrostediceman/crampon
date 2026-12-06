@@ -153,8 +153,8 @@ func validate(c *Config) error {
 	if c.Image.Format != "qcow2" && c.Image.Format != "raw" {
 		add("image.format: must be qcow2 or raw")
 	}
-	if c.Image.Arch != "x86_64" {
-		add("image.arch: only x86_64 is supported")
+	if _, ok := serialPorts[c.Image.Arch]; !ok {
+		add("image.arch: must be x86_64 or aarch64")
 	}
 	if n, err := ParseSize(c.Image.Size); err != nil {
 		add("image.size: %v", err)
@@ -485,12 +485,24 @@ func WriteSummary(w io.Writer, c *Config) {
 	fmt.Fprintf(w, "image: %s (%s, %s, %s)\noutput: %s\nalpine: %s\nkernel: %s\nboot: %s\npackages: %d requested\nfiles: %d; build hooks: %d; first-boot scripts: %d\n", s.Name, s.Architecture, s.Format, s.Size, s.OutputDir, s.AlpineBranch, s.Kernel, s.Boot, len(s.Packages), s.FileCount, s.BuildHookCount, s.FirstBootScriptCount)
 }
 
+// serialPorts maps each supported architecture to the serial port of QEMU's
+// standard machine for it (q35's 16550, virt's PL011).
+var serialPorts = map[string]string{"x86_64": "ttyS0", "aarch64": "ttyAMA0"}
+
+// SerialPort returns the serial console device, or "" when it is disabled.
+func (c *Config) SerialPort() string {
+	if !c.Boot.SerialConsole {
+		return ""
+	}
+	return serialPorts[c.Image.Arch]
+}
+
 // KernelArgs returns the kernel command line after root=UUID=...: the
 // initramfs modules to load and, if enabled, the serial console.
 func (c *Config) KernelArgs() string {
 	args := "modules=" + strings.Join(c.Kernel.InitramfsFeatures, ",")
-	if c.Boot.SerialConsole {
-		args += " console=ttyS0,115200"
+	if port := c.SerialPort(); port != "" {
+		args += " console=" + port + ",115200"
 	}
 	return args
 }

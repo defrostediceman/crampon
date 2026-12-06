@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -406,13 +407,33 @@ func (b *builder) configureSystem() error {
 			return err
 		}
 	}
-	if !b.o.SerialConsole {
+	port := b.o.SerialPort
+	if port == "" {
 		return nil
 	}
-	if err := b.appendFile("etc/securetty", serialPort+"\n"); err != nil {
+	if err := b.appendFile("etc/securetty", port+"\n"); err != nil {
 		return err
 	}
-	return b.editFile("etc/inittab", regexp.MustCompile(`(?m)^[# ]*(`+serialPort+`:.*)$`), "${1}")
+	data, err := b.root.ReadFile("etc/inittab")
+	if err != nil {
+		return err
+	}
+	info, err := b.root.Stat("etc/inittab")
+	if err != nil {
+		return err
+	}
+	return b.writeFile("etc/inittab", serialGetty(data, port), info.Mode().Perm())
+}
+
+// serialGetty enables a getty on port in inittab: it uncomments the port's
+// line, as upstream does for ttyS0, or adds one when Alpine ships none
+// (ttyAMA0).
+func serialGetty(inittab []byte, port string) []byte {
+	line := regexp.MustCompile(`(?m)^[# ]*(` + regexp.QuoteMeta(port) + `:.*)$`)
+	if line.Match(inittab) {
+		return line.ReplaceAll(inittab, []byte("${1}"))
+	}
+	return append(bytes.TrimRight(inittab, "\n"), []byte("\n"+port+"::respawn:/sbin/getty -L 0 "+port+" vt100\n")...)
 }
 
 func (b *builder) enableServices() error {
@@ -523,20 +544,24 @@ func (b *builder) generateInitramfs() error {
 // the guest), where grub-mkconfig in the running guest rewrites grub.cfg on
 // kernel upgrades.
 func (b *builder) installGRUB() error {
-	for _, d := range []string{"boot/EFI/BOOT", "boot/grub/x86_64-efi", "boot/grub/fonts"} {
+	efi, ok := efiTargets[b.o.Arch]
+	if !ok {
+		return fmt.Errorf("no UEFI GRUB target for %s", b.o.Arch)
+	}
+	for _, d := range []string{"boot/EFI/BOOT", "boot/grub/" + efi.Platform, "boot/grub/fonts"} {
 		if err := b.root.MkdirAll(d, 0o755); err != nil {
 			return err
 		}
 	}
 	modules := "part_gpt fat ext2 normal linux echo search search_fs_uuid search_label configfile gzio all_video test"
-	script := "cp /usr/lib/grub/x86_64-efi/*.mod /usr/lib/grub/x86_64-efi/*.lst /boot/grub/x86_64-efi/\n" +
+	script := "cp /usr/lib/grub/" + efi.Platform + "/*.mod /usr/lib/grub/" + efi.Platform + "/*.lst /boot/grub/" + efi.Platform + "/\n" +
 		"if [ -f /usr/share/grub/unicode.pf2 ]; then cp /usr/share/grub/unicode.pf2 /boot/grub/fonts/; fi\n" +
 		"grub-editenv /boot/grub/grubenv create\n" +
-		"grub-mkimage -O x86_64-efi -o /boot/EFI/BOOT/BOOTX64.EFI -p /grub " + modules
+		"grub-mkimage -O " + efi.Platform + " -o /boot/EFI/BOOT/" + efi.Loader + " -p /grub " + modules
 	if err := b.chroot("/", script); err != nil {
 		return err
 	}
-	if info, err := b.root.Stat("boot/EFI/BOOT/BOOTX64.EFI"); err != nil || info.Size() == 0 {
+	if info, err := b.root.Stat("boot/EFI/BOOT/" + efi.Loader); err != nil || info.Size() == 0 {
 		return errors.New("GRUB EFI image was not created")
 	}
 	return b.writeFile("boot/grub/grub.cfg", []byte(grubConfig(b.o.KernelFlavour, b.rootUUID, b.o.KernelArgs)), 0o644)

@@ -45,6 +45,11 @@ What differs is how the image is produced:
   `mkfs.fat` and filled with `mcopy`, the root file system is created from the
   directory with `mkfs.ext4 -d`, and both are written into a GPT disk file
   partitioned with `sfdisk`. `qemu-img` converts the result to qcow2.
+- Images are built for x86_64 or aarch64. The guest's packages are installed
+  for `image.arch`; GRUB's UEFI target (`x86_64-efi` or `arm64-efi`), the
+  fallback loader name (`BOOTX64.EFI` or `BOOTAA64.EFI`) and the serial port
+  follow it. When it differs from the host's architecture, the chroot runs
+  the guest's programs through the host's binfmt_misc emulator.
 - None of those tools come from the host. The build first installs them from
   Alpine into a separate tools root in the work directory (for the host's
   architecture, signature-checked like every other package) and runs them

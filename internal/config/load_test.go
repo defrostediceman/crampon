@@ -137,7 +137,7 @@ func TestInvalidConfigurations(t *testing.T) {
 		"point release":        strings.Replace(minimal, `branch = "v3.25"`, `branch = "v3.25.1"`, 1),
 		"stable testing":       strings.Replace(minimal, `branch = "v3.25"`, "branch = \"v3.25\"\nrepositories = [\"main\", \"testing\"]", 1),
 		"bios":                 strings.Replace(minimal, "[boot]", "[boot]\nmode = \"bios\"", 1),
-		"unsupported arch":     strings.Replace(minimal, `name = "test"`, "name = \"test\"\narch = \"aarch64\"", 1),
+		"unsupported arch":     strings.Replace(minimal, `name = "test"`, "name = \"test\"\narch = \"riscv64\"", 1),
 		"malformed package":    strings.Replace(minimal, `branch = "v3.25"`, "branch = \"v3.25\"\npackages = [\"--root\"]", 1),
 		"reserved destination": minimal + "\n[[files]]\ncontent = \"x\"\ndestination = \"/boot/x\"\n",
 		"missing content":      minimal + "\n[[files]]\ndestination = \"/opt/x\"\n",
@@ -200,3 +200,20 @@ branch = "v3.25"
 [ssh]
 [services]
 `
+
+func TestSerialConsolePerArch(t *testing.T) {
+	for arch, port := range map[string]string{"x86_64": "ttyS0", "aarch64": "ttyAMA0"} {
+		data := strings.Replace(minimal, `name = "test"`, "name = \"test\"\narch = \""+arch+"\"", 1)
+		cfg, err := Load(writeConfig(t, strings.Replace(data, "[boot]", "[boot]\nserial_console = true", 1)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.SerialPort() != port || !strings.HasSuffix(cfg.KernelArgs(), " console="+port+",115200") {
+			t.Fatalf("%s: port %q, args %q", arch, cfg.SerialPort(), cfg.KernelArgs())
+		}
+		cfg.Boot.SerialConsole = false
+		if cfg.SerialPort() != "" || strings.Contains(cfg.KernelArgs(), "console=") {
+			t.Fatalf("%s: serial console disabled but port %q, args %q", arch, cfg.SerialPort(), cfg.KernelArgs())
+		}
+	}
+}
