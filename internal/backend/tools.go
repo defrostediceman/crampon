@@ -29,25 +29,12 @@ func (b *builder) installTools() error {
 	if err := os.MkdirAll(filepath.Join(dir, "etc/apk/keys"), 0o755); err != nil {
 		return err
 	}
-	repos, err := os.ReadFile(b.o.ToolsRepositories)
+	// The tools root is Crampon's own, so plain writes are safe here.
+	err := b.seedAPK(b.o.ToolsRepositories, func(name string, data []byte) error {
+		return os.WriteFile(filepath.Join(dir, name), data, 0o644)
+	})
 	if err != nil {
 		return err
-	}
-	if err := os.WriteFile(filepath.Join(dir, "etc/apk/repositories"), repos, 0o644); err != nil {
-		return err
-	}
-	keys, err := os.ReadDir(b.o.KeysDir)
-	if err != nil {
-		return err
-	}
-	for _, k := range keys {
-		data, err := os.ReadFile(filepath.Join(b.o.KeysDir, k.Name()))
-		if err != nil {
-			return err
-		}
-		if err := os.WriteFile(filepath.Join(dir, "etc/apk/keys", k.Name()), data, 0o644); err != nil {
-			return err
-		}
 	}
 	args := append([]string{"--no-progress", "--root", dir, "--arch", HostArch(), "add", "--update-cache", "--initdb"}, toolPackages...)
 	if err := b.run(b.o.APK, args...); err != nil {

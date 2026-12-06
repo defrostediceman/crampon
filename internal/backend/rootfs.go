@@ -265,12 +265,14 @@ func (b *builder) mountpoint(name string) (string, error) {
 	return filepath.Join(b.dir, name), nil
 }
 
-func (b *builder) installBase() error {
-	repos, err := os.ReadFile(b.o.Repositories)
+// seedAPK gives a new root its repositories file and the Alpine signing
+// keys, writing each with write (path relative to the root).
+func (b *builder) seedAPK(repositories string, write func(name string, data []byte) error) error {
+	repos, err := os.ReadFile(repositories)
 	if err != nil {
 		return err
 	}
-	if err := b.writeFile("etc/apk/repositories", repos, 0o644); err != nil {
+	if err := write("etc/apk/repositories", repos); err != nil {
 		return err
 	}
 	keys, err := os.ReadDir(b.o.KeysDir)
@@ -282,9 +284,17 @@ func (b *builder) installBase() error {
 		if err != nil {
 			return err
 		}
-		if err := b.writeFile("etc/apk/keys/"+k.Name(), data, 0o644); err != nil {
+		if err := write("etc/apk/keys/"+k.Name(), data); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func (b *builder) installBase() error {
+	err := b.seedAPK(b.o.Repositories, func(name string, data []byte) error { return b.writeFile(name, data, 0o644) })
+	if err != nil {
+		return err
 	}
 	if err := b.apk("add", "--update-cache", "--initdb", basePackage); err != nil {
 		return err
