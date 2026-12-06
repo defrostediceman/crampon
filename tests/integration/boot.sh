@@ -35,11 +35,19 @@ login_prompt='[A-Za-z0-9-]+ login:'
 # Optional extended regex that must also appear on the console, e.g. a
 # first-boot script's output.
 expect=${CRAMPON_BOOT_EXPECT:-}
+# Optional directory (user-data, meta-data) attached as a NoCloud seed: QEMU
+# presents it as a FAT disk labelled cidata.
+cidata=${CRAMPON_BOOT_CIDATA:-}
 case "$image" in
     *.raw) format=raw ;;
     *) format=qcow2 ;;
 esac
 
+seed=()
+if [[ -n "$cidata" ]]; then
+    [[ -d "$cidata" ]] || { echo "boot test: cannot read $cidata" >&2; exit 2; }
+    seed=(-blockdev "driver=vvfat,node-name=cidata,dir=$cidata,label=cidata,read-only=on" -device virtio-blk-pci,drive=cidata)
+fi
 for required in "$image" "$ovmf_code" "$ovmf_vars"; do
     if [[ ! -r "$required" ]]; then
         echo "boot test: cannot read $required" >&2
@@ -73,6 +81,7 @@ timeout --signal=TERM --kill-after=10 "$timeout_seconds" \
     -drive "if=pflash,format=raw,unit=1,file=$work/OVMF_VARS.fd" \
     -drive "if=virtio,format=$format,file=$work/disk.img" \
     -device virtio-rng-pci \
+    "${seed[@]}" \
     -display none \
     -monitor none \
     -no-reboot </dev/null >"$work/console.log" 2>&1 &

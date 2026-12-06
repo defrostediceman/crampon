@@ -34,6 +34,16 @@ jobs:
             runner: ubuntu-latest
             config: tests/integration/raw.toml
             expect: ""
+          - name: tiny-cloud
+            runner: ubuntu-latest
+            config: tests/integration/tiny-cloud.toml
+            expect: CRAMPON-CLOUD-OK cloudy
+            cidata: tests/integration/cloud
+          - name: cloud-init
+            runner: ubuntu-latest
+            config: tests/integration/cloud-init.toml
+            expect: CRAMPON-CLOUD-OK cloudy
+            cidata: tests/integration/cloud
           - name: aarch64
             runner: ubuntu-24.04-arm
             config: tests/integration/aarch64.toml
@@ -50,6 +60,7 @@ jobs:
           version: source
           config: ${{ matrix.config }}
           boot-expect: ${{ matrix.expect }}
+          boot-cidata: ${{ matrix.cidata }}
           boot-timeout: "900"
 
   container:

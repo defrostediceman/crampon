@@ -177,6 +177,18 @@ func renderGuestScript(c *config.Config) string {
 	if c.SSH.Enabled {
 		b.WriteString("rc-update add sshd default\n")
 	}
+	switch c.Cloud.Init {
+	case "tiny-cloud":
+		// Each provider package names itself in tiny-cloud.conf; with several,
+		// tiny-cloud detects the cloud at boot.
+		cloud := "auto"
+		if len(c.Cloud.Providers) == 1 {
+			cloud = c.Cloud.Providers[0]
+		}
+		fmt.Fprintf(&b, "sed -i '/^CLOUD=/d' /etc/tiny-cloud.conf\necho CLOUD=%s >> /etc/tiny-cloud.conf\ntiny-cloud --enable\n", cloud)
+	case "cloud-init":
+		b.WriteString("setup-cloud-init\n")
+	}
 	for i := range c.Hooks.Build {
 		// The backend kills anything a hook leaves running before it unmounts.
 		fmt.Fprintf(&b, "timeout -k 5 %d /bin/sh /mnt/build-%03d.sh || { echo 'Crampon: build hook %d failed or timed out' >&2; exit 1; }\n", c.Hooks.TimeoutSeconds, i, i)

@@ -15,6 +15,7 @@ type Config struct {
 	Services      Services  `toml:"services" json:"services"`
 	Hooks         Hooks     `toml:"hooks" json:"hooks"`
 	FirstBoot     FirstBoot `toml:"first_boot" json:"first_boot"`
+	Cloud         Cloud     `toml:"cloud" json:"cloud"`
 	SourcePath    string    `toml:"-" json:"-"`
 	SourceDir     string    `toml:"-" json:"-"`
 	// SourceSHA256 is the digest of the configuration bytes that were parsed.
@@ -116,3 +117,13 @@ type JSONResult struct {
 }
 
 var DeferredChecks = []string{"Alpine selector resolution", "repository and package availability", "kernel version availability", "host build requirements"}
+
+// Cloud configures instance initialisation from cloud metadata.
+type Cloud struct {
+	// Init is "none", "tiny-cloud" (Alpine's small shell implementation) or
+	// "cloud-init".
+	Init string `toml:"init" json:"init"`
+	// Providers are the tiny-cloud providers installed; with more than one,
+	// tiny-cloud detects the cloud at boot.
+	Providers []string `toml:"providers" json:"providers"`
+}

@@ -21,6 +21,11 @@ inputs:
   boot-expect:
     description: Extended regular expression that must also appear on the serial console during the boot test.
     default: ""
+  boot-cidata:
+    description: >-
+      Directory, relative to the workspace, holding user-data and meta-data to
+      attach as a NoCloud seed during the boot test, for images with cloud.init.
+    default: ""
   boot-timeout:
     description: Seconds to wait for the boot test.
     default: "300"
@@ -166,5 +171,6 @@ runs:
         IMAGE: ${{ steps.build.outputs.image }}
         CRAMPON_BOOT_ARCH: ${{ steps.config.outputs.arch }}
         CRAMPON_BOOT_EXPECT: ${{ inputs.boot-expect }}
+        CRAMPON_BOOT_CIDATA: ${{ inputs.boot-cidata }}
         CRAMPON_BOOT_TIMEOUT: ${{ inputs.boot-timeout }}
       run: '"$GITHUB_ACTION_PATH/tests/integration/boot.sh" "$IMAGE"'
