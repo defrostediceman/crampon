@@ -192,11 +192,12 @@ func renderGuestScript(c *config.Config) string {
 		// The backend kills anything a hook leaves running before it unmounts.
 		fmt.Fprintf(&b, "timeout -k 5 %d /bin/sh /mnt/build-%03d.sh || { echo 'Crampon: build hook %d failed or timed out' >&2; exit 1; }\n", c.Hooks.TimeoutSeconds, i, i)
 	}
+	b.WriteString(renderResolvConf(c))
 	// The backend installs GRUB with the same command line; grub-mkconfig in
 	// the running guest reads it from /etc/default/grub on kernel upgrades.
 	b.WriteString("root_uuid=$(awk '$2 == \"/\" { sub(/^UUID=/, \"\", $1); print $1; exit }' /etc/fstab)\n[ -n \"$root_uuid\" ] || { echo 'Crampon: root UUID missing from /etc/fstab' >&2; exit 1; }\n")
 	fmt.Fprintf(&b, "printf 'GRUB_TIMEOUT=1\\nGRUB_DISABLE_OS_PROBER=true\\nGRUB_CMDLINE_LINUX_DEFAULT=\"root=UUID=%%s %s\"\\n' \"$root_uuid\" > /etc/default/grub\n", c.KernelArgs())
-	b.WriteString("echo 'Crampon: recording guest metadata'\napk info -v > /mnt/packages.txt\nuname_kernel=$(ls /lib/modules | head -n1)\nprintf '{\"kernel_release\":\"%s\",\"root_uuid\":\"%s\"}\\n' \"$uname_kernel\" \"$root_uuid\" > /mnt/guest-report.json\nrm -f /etc/ssh/ssh_host_* /var/lib/dhcpcd/*.lease /var/lib/misc/random-seed\n")
+	b.WriteString("echo 'Crampon: recording guest metadata'\napk --no-network --repositories-file /dev/null info -v > /mnt/packages.txt\nuname_kernel=$(ls /lib/modules | head -n1)\nprintf '{\"kernel_release\":\"%s\",\"root_uuid\":\"%s\"}\\n' \"$uname_kernel\" \"$root_uuid\" > /mnt/guest-report.json\nrm -f /etc/ssh/ssh_host_* /var/lib/dhcpcd/*.lease /var/lib/misc/random-seed\n")
 	return b.String()
 }
 
@@ -230,13 +231,22 @@ func renderNetwork(c *config.Config) string {
 		}
 	}
 	b.WriteString("EOF\n")
-	if c.Network.Mode == "static" && len(c.Network.DNS) > 0 {
-		b.WriteString("cat > /etc/resolv.conf <<'EOF'\n")
-		for _, d := range c.Network.DNS {
-			fmt.Fprintf(&b, "nameserver %s\n", d)
-		}
-		b.WriteString("EOF\n")
+	return b.String()
+}
+
+// renderResolvConf writes the configured name servers. It runs after the
+// build hooks, which keep the build host's resolver until then: the image's
+// servers (such as 10.0.2.3 under QEMU) are rarely reachable during a build.
+func renderResolvConf(c *config.Config) string {
+	if c.Network.Mode != "static" || len(c.Network.DNS) == 0 {
+		return ""
 	}
+	var b strings.Builder
+	b.WriteString("cat > /etc/resolv.conf <<'EOF'\n")
+	for _, d := range c.Network.DNS {
+		fmt.Fprintf(&b, "nameserver %s\n", d)
+	}
+	b.WriteString("EOF\n")
 	return b.String()
 }
 

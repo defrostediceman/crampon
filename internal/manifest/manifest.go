@@ -29,6 +29,8 @@ type Document struct {
 	Alpine          alpine.Resolution `json:"alpine"`
 	Effective       config.Summary    `json:"effective"`
 	ConfigSHA256    string            `json:"config_sha256"`
+	ConfigFiles     []string          `json:"config_files"`
+	ConfigOverrides []string          `json:"config_overrides,omitempty"`
 	Inputs          []staging.Input   `json:"inputs"`
 	Packages        []string          `json:"packages"`
 	Guest           Guest             `json:"guest"`
@@ -90,7 +92,7 @@ func New(frontend string, cfg *config.Config, res alpine.Resolution, inputs []st
 	if err != nil {
 		return nil, err
 	}
-	return &Document{ManifestVersion: 2, FrontendVersion: frontend, SchemaVersion: cfg.SchemaVersion, BuiltAt: time.Now().UTC(), Backend: backend, Alpine: res, Effective: cfg.Summary(), ConfigSHA256: cfg.SourceSHA256, Inputs: inputs, Packages: packages, Guest: guest, Image: Image{File: filepath.Base(imagePath), Format: cfg.Image.Format, VirtualSize: virtual, AllocatedSize: allocated, SHA256: imageHash}, Checks: []string{"backend completed", "guest report parsed", "requested packages present", "image exists and is non-empty", "checksums generated"}, BootTested: false}, nil
+	return &Document{ManifestVersion: 2, FrontendVersion: frontend, SchemaVersion: cfg.SchemaVersion, BuiltAt: time.Now().UTC(), Backend: backend, Alpine: res, Effective: cfg.Summary(), ConfigSHA256: cfg.SourceSHA256, ConfigFiles: cfg.SourceFiles, ConfigOverrides: cfg.Overrides, Inputs: inputs, Packages: packages, Guest: guest, Image: Image{File: filepath.Base(imagePath), Format: cfg.Image.Format, VirtualSize: virtual, AllocatedSize: allocated, SHA256: imageHash}, Checks: []string{"backend completed", "guest report parsed", "requested packages present", "image exists and is non-empty", "checksums generated"}, BootTested: false}, nil
 }
 
 func ReadGuestReport(path string) (Guest, error) {

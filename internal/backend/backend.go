@@ -52,15 +52,19 @@ type Options struct {
 	Repositories string `json:"repositories"` // --repositories-file
 	// ToolsRepositories is the repositories file for the tools root; it must
 	// provide the image tools (main and community).
-	ToolsRepositories string   `json:"tools_repositories"`
-	KernelFlavour     string   `json:"kernel_flavour"`  // --kernel-flavor
-	KernelPackage     string   `json:"kernel_package"`  // APK constraint for the kernel package
-	KernelArgs        string   `json:"kernel_args"`     // kernel arguments after root=UUID=...
-	InitfsFeatures    []string `json:"initfs_features"` // --initfs-features
-	SerialPort        string   `json:"serial_port"`     // --serial-console port, such as ttyS0; "" for none
-	Packages          []string `json:"packages"`        // --packages
-	SkeletonDir       string   `json:"skeleton_dir"`    // --fs-skel-dir
-	Script            string   `json:"script"`          // <script>, run in the chroot (--script-chroot)
+	ToolsRepositories string `json:"tools_repositories"`
+	// ToolsCache and GuestCache are apk cache directories for the tools root
+	// and the guest; "" for none.
+	ToolsCache     string   `json:"tools_cache"`
+	GuestCache     string   `json:"guest_cache"`
+	KernelFlavour  string   `json:"kernel_flavour"`  // --kernel-flavor
+	KernelPackage  string   `json:"kernel_package"`  // APK constraint for the kernel package
+	KernelArgs     string   `json:"kernel_args"`     // kernel arguments after root=UUID=...
+	InitfsFeatures []string `json:"initfs_features"` // --initfs-features
+	SerialPort     string   `json:"serial_port"`     // --serial-console port, such as ttyS0; "" for none
+	Packages       []string `json:"packages"`        // --packages
+	SkeletonDir    string   `json:"skeleton_dir"`    // --fs-skel-dir
+	Script         string   `json:"script"`          // <script>, run in the chroot (--script-chroot)
 }
 
 // RunOptions controls how Run reports a build.

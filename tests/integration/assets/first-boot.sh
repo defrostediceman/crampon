@@ -3,6 +3,10 @@ fail() { echo "CRAMPON-FIRST-BOOT-FAILED: $*" > /dev/console; exit 0; }
 # grub-mkconfig runs in the guest on kernel upgrades; it must be able to probe
 # the root file system the build created.
 grub-mkconfig -o /tmp/grub.cfg >/dev/null 2>&1 && grep -q vmlinuz /tmp/grub.cfg || fail grub-mkconfig
+# GRUB's package trigger is only disabled during the build.
+[ ! -e /etc/update-grub.conf ] || fail "update-grub trigger left disabled"
+# The configured name server, written after the build hooks.
+grep -q 'nameserver 10.0.2.3' /etc/resolv.conf || fail "resolv.conf"
 # With grow_root, the boot test's enlarged disk (2GiB + 1GiB) leaves a root
 # file system well over the 1.5GiB the image was built with.
 if command -v growpart >/dev/null; then
