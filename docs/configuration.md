@@ -54,7 +54,7 @@ default = ["qemu-guest-agent"]
 | --- | --- | --- |
 | `name` | required | Filename-safe artefact name. |
 | `output_dir` | `dist/<name>` | Fresh artefact directory; relative paths use the TOML directory. |
-| `format` | `qcow2` | `qcow2` or `raw` (QEMU/KVM, Proxmox), `vmdk` (VMware), `vhdx` (Hyper-V), `vhd` (fixed size, for Azure) or `vdi` (VirtualBox). The image file is `disk.<format>`. |
+| `format` | `qcow2` | `qcow2` or `raw` (QEMU/KVM, Proxmox), `vmdk` (VMware), `vhdx` (Hyper-V), `vhd` (fixed size, for Azure) or `vdi` (VirtualBox), or `oci`, a container image (see [container images](#container-images)). The image file is `disk.<format>`, or `image.tar` for `oci`. |
 | `size` | `2GiB` | Positive bytes, `MiB`, or `GiB`; minimum 1 GiB, a multiple of 512 bytes, and of 1 MiB for `vhd`. |
 | `arch` | `x86_64` | `x86_64` or `aarch64`. Building for the other architecture than the host's needs binfmt_misc emulation; see [installation](installation.md#other-architectures). |
 
@@ -202,6 +202,40 @@ tiny-cloud adds keys for its `alpine` user. What the metadata sets can replace
 what the configuration set, such as the hostname or, with cloud-init,
 networking. With `cloud.init`, `ssh.enabled` no longer needs a user with an
 authorised key, since keys can come from the metadata.
+
+## Container images
+
+With `image.format = "oci"` Crampon builds the root file system alone, with the
+same packages, users, files, timezone and build hooks, and writes it as an OCI
+image archive, `image.tar`, instead of a disk. There is no kernel, initramfs,
+boot loader, `fstab` or OpenRC base services, and `image.size` and the kernel
+settings are not used. `boot.serial_console`, `boot.virtio_console`,
+`system.grow_root` and `cloud.init` are rejected.
+
+`image.name` is the image's name (lowercase letters, digits and `.` `_` `-`);
+`[container]` sets the rest:
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `container.tag` | `latest` | The image's tag. |
+| `container.cmd` | `["/bin/sh"]` (when no entrypoint) | The default command. |
+| `container.entrypoint` | none | The entrypoint. |
+| `container.env` | none | `KEY=value` entries, after a default `PATH`. |
+| `container.working_dir` | none | Absolute working directory. |
+| `container.user` | root | User, UID or `user:group` the container runs as. |
+
+The archive is an OCI image layout with one layer and also carries Docker's
+`manifest.json`, so every common runtime loads it:
+
+```sh
+podman load -i dist/app/image.tar                 # localhost/app:latest
+docker load -i dist/app/image.tar                 # app:latest
+skopeo copy oci-archive:dist/app/image.tar docker://registry.example/app:1
+```
+
+Owners, modes, hard links, device nodes and file capabilities are kept, also
+from a rootless build. `crampon test` does not run container images; the
+GitHub Action loads and runs one with Docker instead.
 
 ## Hooks
 

@@ -3,10 +3,13 @@
 package build
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -91,8 +94,15 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 	if err := os.Mkdir(artefact, 0o700); err != nil {
 		return err
 	}
-	imagePath := filepath.Join(artefact, "disk."+cfg.Image.Format)
+	imagePath := filepath.Join(artefact, ImageFile(cfg))
 	size, _ := config.ParseSize(cfg.Image.Size)
+	var container *backend.ContainerOptions
+	kernel := kernelPackage(cfg)
+	if cfg.IsContainer() {
+		c := cfg.Container
+		container = &backend.ContainerOptions{Name: cfg.Image.Name, Tag: c.Tag, Cmd: c.Cmd, Entrypoint: c.Entrypoint, Env: c.Env, WorkingDir: c.WorkingDir, User: c.User}
+		kernel = ""
+	}
 	fmt.Fprintf(opts.Stderr, "building image (%s)\n", iso)
 	err = backend.Run(ctx, iso, backend.Options{
 		Work:              work,
@@ -108,21 +118,27 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 		ToolsCache:        cacheFor(opts, backend.HostArch(), opts.Stderr),
 		GuestCache:        cacheFor(opts, cfg.Image.Arch, opts.Stderr),
 		KernelFlavour:     cfg.Kernel.Flavour,
-		KernelPackage:     kernelPackage(cfg),
+		KernelPackage:     kernel,
 		KernelArgs:        cfg.KernelArgs(),
 		InitfsFeatures:    cfg.Kernel.InitramfsFeatures,
 		Consoles:          cfg.Consoles(),
 		Packages:          cfg.EffectivePackages(),
 		SkeletonDir:       stage.Skeleton,
 		Script:            stage.GuestScript,
+		Container:         container,
 	}, backend.RunOptions{Stderr: opts.Stderr})
 	if err != nil {
 		return err
 	}
-	if err := verifyImage(filepath.Join(work, backend.ImageInfoFile), cfg); err != nil {
+	if cfg.IsContainer() {
+		err = verifyOCI(imagePath)
+	} else {
+		err = verifyImage(filepath.Join(work, backend.ImageInfoFile), cfg)
+	}
+	if err != nil {
 		return err
 	}
-	report, err := manifest.ReadGuestReport(filepath.Join(stage.HookDir, "guest-report.json"))
+	report, err := manifest.ReadGuestReport(filepath.Join(stage.HookDir, "guest-report.json"), !cfg.IsContainer())
 	if err != nil {
 		return fmt.Errorf("guest report: %w", err)
 	}
@@ -204,12 +220,107 @@ func bootstrap(ctx context.Context, client *http.Client, dir, mirror, branch str
 // espSize is the EFI system partition size; it holds the kernel and initramfs.
 const espSize = 512 << 20
 
+// ImageFile is the name of the image in the output directory.
+func ImageFile(cfg *config.Config) string {
+	if cfg.IsContainer() {
+		return "image.tar"
+	}
+	return "disk." + cfg.Image.Format
+}
+
+// verifyOCI checks an OCI image archive: the layout marker, an index naming
+// one manifest, and every blob matching its digest, with the manifest's
+// config and layers present.
+func verifyOCI(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	files, blobs := map[string][]byte{}, map[string]bool{}
+	tr := tar.NewReader(f)
+	for {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("OCI image: %w", err)
+		}
+		if hdr.Typeflag != tar.TypeReg {
+			continue
+		}
+		if digest, ok := strings.CutPrefix(hdr.Name, "blobs/sha256/"); ok {
+			h := sha256.New()
+			var small bytes.Buffer
+			if _, err := io.Copy(io.MultiWriter(h, &limitedBuffer{&small, 1 << 20}), tr); err != nil {
+				return err
+			}
+			if hex.EncodeToString(h.Sum(nil)) != digest {
+				return fmt.Errorf("OCI image: blob %s does not match its digest", digest)
+			}
+			blobs[digest] = true
+			files[hdr.Name] = small.Bytes()
+			continue
+		}
+		data, err := io.ReadAll(io.LimitReader(tr, 1<<20))
+		if err != nil {
+			return err
+		}
+		files[hdr.Name] = data
+	}
+	if _, ok := files["oci-layout"]; !ok {
+		return errors.New("OCI image: oci-layout missing")
+	}
+	var index struct {
+		Manifests []struct{ Digest string } `json:"manifests"`
+	}
+	if err := json.Unmarshal(files["index.json"], &index); err != nil || len(index.Manifests) != 1 {
+		return errors.New("OCI image: index.json must name one manifest")
+	}
+	var m struct {
+		Config struct{ Digest string }   `json:"config"`
+		Layers []struct{ Digest string } `json:"layers"`
+	}
+	manifestDigest := strings.TrimPrefix(index.Manifests[0].Digest, "sha256:")
+	if err := json.Unmarshal(files["blobs/sha256/"+manifestDigest], &m); err != nil || !blobs[manifestDigest] {
+		return errors.New("OCI image: the index's manifest is missing")
+	}
+	for _, d := range append([]string{m.Config.Digest}, func() (l []string) {
+		for _, x := range m.Layers {
+			l = append(l, x.Digest)
+		}
+		return
+	}()...) {
+		if !blobs[strings.TrimPrefix(d, "sha256:")] {
+			return fmt.Errorf("OCI image: blob %s is missing", d)
+		}
+	}
+	return nil
+}
+
+// limitedBuffer keeps at most max bytes and discards the rest.
+type limitedBuffer struct {
+	buf *bytes.Buffer
+	max int
+}
+
+func (l *limitedBuffer) Write(p []byte) (int, error) {
+	if room := l.max - l.buf.Len(); room > 0 {
+		l.buf.Write(p[:min(room, len(p))])
+	}
+	return len(p), nil
+}
+
 func verifyInventory(cfg *config.Config, installed []string) error {
 	names, exact := make(map[string]bool, len(installed)), make(map[string]bool, len(installed))
 	for _, pkg := range installed {
 		exact[pkg], names[packageName(pkg)] = true, true
 	}
-	requests := append(cfg.EffectivePackages(), kernelPackage(cfg))
+	requests := cfg.EffectivePackages()
+	if !cfg.IsContainer() {
+		requests = append(requests, kernelPackage(cfg))
+	}
 	for _, request := range requests {
 		name, version, pinned := strings.Cut(request, "=")
 		found := names[name]

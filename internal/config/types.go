@@ -16,6 +16,7 @@ type Config struct {
 	Hooks         Hooks     `toml:"hooks" json:"hooks"`
 	FirstBoot     FirstBoot `toml:"first_boot" json:"first_boot"`
 	Cloud         Cloud     `toml:"cloud" json:"cloud"`
+	Container     Container `toml:"container" json:"container"`
 	SourcePath    string    `toml:"-" json:"-"`
 	SourceDir     string    `toml:"-" json:"-"`
 	// SourceSHA256 is the digest of the configuration that was decoded: the
@@ -138,4 +139,14 @@ type Cloud struct {
 	// Providers are the tiny-cloud providers installed; with more than one,
 	// tiny-cloud detects the cloud at boot.
 	Providers []string `toml:"providers" json:"providers"`
+}
+
+// Container configures an OCI image (image.format = "oci").
+type Container struct {
+	Tag        string   `toml:"tag" json:"tag"`                 // image tag; the name is image.name
+	Cmd        []string `toml:"cmd" json:"cmd"`                 // default command
+	Entrypoint []string `toml:"entrypoint" json:"entrypoint"`   // entrypoint
+	Env        []string `toml:"env" json:"env"`                 // KEY=value
+	WorkingDir string   `toml:"working_dir" json:"working_dir"` // absolute path
+	User       string   `toml:"user" json:"user"`               // user, uid or user:group
 }

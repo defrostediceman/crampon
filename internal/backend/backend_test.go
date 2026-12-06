@@ -1,7 +1,11 @@
 package backend
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
+	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -196,5 +200,60 @@ func TestMachineArgsAndTail(t *testing.T) {
 	}
 	if got := string(tail([]byte("a\nb\nc\n"), 2)); got != "b\nc" {
 		t.Fatalf("tail: %q", got)
+	}
+}
+
+func TestWriteOCIKeepsLinksAndOwners(t *testing.T) {
+	work := t.TempDir()
+	dir := filepath.Join(work, "rootfs")
+	if err := os.MkdirAll(filepath.Join(dir, "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "bin", "busybox"), []byte("bb"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(filepath.Join(dir, "bin", "busybox"), filepath.Join(dir, "bin", "sh")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/bin/busybox", filepath.Join(dir, "bin", "ls")); err != nil {
+		t.Fatal(err)
+	}
+	b := &builder{ctx: context.Background(), o: &Options{Work: work, Arch: "aarch64", Container: &ContainerOptions{Name: "t", Tag: "1", Cmd: []string{"/bin/sh"}}}, log: io.Discard}
+	out := filepath.Join(work, "image.tar")
+	if err := b.writeOCI(dir, out); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(filepath.Join(work, "layer.tar.gz"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]*tar.Header{}
+	tr := tar.NewReader(gz)
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		got[hdr.Name] = hdr
+	}
+	if h := got["bin/"]; h == nil || h.Typeflag != tar.TypeDir {
+		t.Fatalf("bin/ missing: %v", got)
+	}
+	if h := got["bin/sh"]; h == nil || h.Typeflag != tar.TypeLink || h.Linkname != "bin/busybox" {
+		t.Fatalf("bin/sh should be a hard link to bin/busybox: %+v", h)
+	}
+	if h := got["bin/ls"]; h == nil || h.Typeflag != tar.TypeSymlink || h.Linkname != "/bin/busybox" {
+		t.Fatalf("bin/ls should be a symlink: %+v", h)
+	}
+	if h := got["bin/busybox"]; h == nil || h.Uid != os.Getuid() || h.Uname != "" {
+		t.Fatalf("owner should be the numeric owner only: %+v", h)
 	}
 }

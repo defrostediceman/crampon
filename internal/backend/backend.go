@@ -65,6 +65,9 @@ type Options struct {
 	Packages       []string `json:"packages"`        // --packages
 	SkeletonDir    string   `json:"skeleton_dir"`    // --fs-skel-dir
 	Script         string   `json:"script"`          // <script>, run in the chroot (--script-chroot)
+	// Container, when set, makes the build an OCI image at Output instead of
+	// a disk: no kernel, boot loader or disk is built.
+	Container *ContainerOptions `json:"container,omitempty"`
 }
 
 // RunOptions controls how Run reports a build.

@@ -91,6 +91,22 @@ func build(ctx context.Context, o *Options, log io.Writer) (err error) {
 		{"Installing GRUB", b.installGRUB},
 		{"Finishing root file system", b.finish},
 	}
+	if o.Container != nil {
+		// A container image is the root file system alone: no image tools,
+		// kernel, boot loader, VM configuration (fstab, OpenRC base services)
+		// or disk.
+		steps = []struct {
+			name string
+			run  func() error
+		}{
+			{"Installing base system", b.installBase},
+			{"Preparing chroot", b.prepareChroot},
+			{"Installing additional packages", b.installPackages},
+			{"Copying content of the skeleton into image", b.copySkeleton},
+			{"Executing script in chroot", b.runScript},
+			{"Finishing root file system", b.finish},
+		}
+	}
 	for _, s := range steps {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -105,6 +121,10 @@ func build(ctx context.Context, o *Options, log io.Writer) (err error) {
 	killStrays()
 	if err := unmountAll(dir); err != nil {
 		return err
+	}
+	if o.Container != nil {
+		fmt.Fprintf(log, "\n> Creating OCI image %s:%s\n", o.Container.Name, o.Container.Tag)
+		return b.writeOCI(dir, o.Output)
 	}
 	fmt.Fprintf(log, "\n> Creating %s disk image\n", o.Format)
 	return assemble(b, o, dir, b.rootUUID)
