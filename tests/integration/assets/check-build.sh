@@ -11,6 +11,9 @@ test -L /etc/runlevels/default/sshd
 test -L /etc/runlevels/default/crampon-first-boot
 test "$(cat /etc/timezone)" = Europe/London
 grep -q 'nameserver 10.0.2.3' /etc/resolv.conf
+# A file written through a symlinked directory lands at the link's target.
+test -L /var/spool/cron/crontabs
+test "$(cat /etc/crontabs/operator)" = "0 3 * * * true"
 # Modes do not depend on the umask of whoever ran the build.
 test "$(stat -c %a /etc/resolv.conf)" = 644
 test "$(stat -c %a /home/operator/.config/app)" = 755

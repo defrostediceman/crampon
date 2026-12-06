@@ -44,6 +44,12 @@ uid = 1000
 gid = 1000
 mode = "0600"
 
+# /var/spool/cron/crontabs is a symlink to /etc/crontabs in Alpine.
+[[files]]
+destination = "/var/spool/cron/crontabs/operator"
+content = "0 3 * * * true\n"
+mode = "0600"
+
 [[files]]
 destination = "/etc/motd"
 content = "Built with Crampon.\n"
