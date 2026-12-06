@@ -59,9 +59,8 @@ type Image struct {
 }
 
 func New(frontend string, cfg *config.Config, res alpine.Resolution, inputs []staging.Input, packages []string, guest Guest, imagePath string, backend Backend) (*Document, error) {
-	configHash, err := hashFile(cfg.SourcePath)
-	if err != nil {
-		return nil, err
+	if cfg.SourceSHA256 == "" {
+		return nil, errors.New("configuration digest is missing")
 	}
 	if inputs == nil {
 		inputs = []staging.Input{}
@@ -82,7 +81,7 @@ func New(frontend string, cfg *config.Config, res alpine.Resolution, inputs []st
 	if err != nil {
 		return nil, err
 	}
-	return &Document{ManifestVersion: 1, FrontendVersion: frontend, SchemaVersion: cfg.SchemaVersion, BuiltAt: time.Now().UTC(), Backend: backend, Alpine: res, Effective: cfg.Summary(), ConfigSHA256: configHash, Inputs: inputs, Packages: packages, Guest: guest, Image: Image{File: filepath.Base(imagePath), Format: cfg.Image.Format, VirtualSize: virtual, AllocatedSize: allocated, SHA256: imageHash}, Checks: []string{"backend completed cleanup", "guest report parsed", "requested packages present", "image exists and is non-empty", "checksums generated"}, BootTested: false}, nil
+	return &Document{ManifestVersion: 1, FrontendVersion: frontend, SchemaVersion: cfg.SchemaVersion, BuiltAt: time.Now().UTC(), Backend: backend, Alpine: res, Effective: cfg.Summary(), ConfigSHA256: cfg.SourceSHA256, Inputs: inputs, Packages: packages, Guest: guest, Image: Image{File: filepath.Base(imagePath), Format: cfg.Image.Format, VirtualSize: virtual, AllocatedSize: allocated, SHA256: imageHash}, Checks: []string{"backend completed cleanup", "guest report parsed", "requested packages present", "image exists and is non-empty", "checksums generated"}, BootTested: false}, nil
 }
 
 func ReadGuestReport(path string) (Guest, error) {

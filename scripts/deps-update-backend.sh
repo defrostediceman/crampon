@@ -57,6 +57,7 @@ sed -i \
     -e "s/^license_sha256 = .*/license_sha256 = \"$license_sha\"/" \
     "$provenance"
 sed -i \
+    -e "s/^\([[:space:]]*Tag[[:space:]]*= \).*/\1\"$tag\"/" \
     -e "s/^\([[:space:]]*Commit[[:space:]]*= \).*/\1\"$commit\"/" \
     -e "s/^\([[:space:]]*OriginalSHA256[[:space:]]*= \).*/\1\"$upstream_sha\"/" \
     -e "s/^\([[:space:]]*EffectiveSHA256[[:space:]]*= \).*/\1\"$effective_sha\"/" \

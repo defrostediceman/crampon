@@ -17,6 +17,8 @@ type Config struct {
 	FirstBoot     FirstBoot `toml:"first_boot" json:"first_boot"`
 	SourcePath    string    `toml:"-" json:"-"`
 	SourceDir     string    `toml:"-" json:"-"`
+	// SourceSHA256 is the digest of the configuration bytes that were parsed.
+	SourceSHA256 string `toml:"-" json:"-"`
 }
 
 type Image struct {
@@ -109,7 +111,7 @@ type Diagnostic struct {
 type JSONResult struct {
 	Valid          bool         `json:"valid"`
 	Diagnostics    []Diagnostic `json:"diagnostics"`
-	Effective      Summary      `json:"effective"`
+	Effective      *Summary     `json:"effective,omitempty"`
 	DeferredChecks []string     `json:"deferred_checks"`
 }
 

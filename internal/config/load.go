@@ -3,6 +3,8 @@ package config
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +15,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/pelletier/go-toml/v2"
@@ -24,7 +27,7 @@ var (
 	packageRE     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9+_.-]*(?:=[A-Za-z0-9][A-Za-z0-9+_.~-]*-r[0-9]+)?$`)
 	branchRE      = regexp.MustCompile(`^v[0-9]+\.[0-9]+$`)
 	versionRE     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9+_.~-]*-r[0-9]+$`)
-	reservedPaths = []string{"/boot", "/dev", "/proc", "/run", "/sys", "/mnt", "/etc/apk", "/etc/passwd", "/etc/group", "/etc/shadow", "/etc/hostname", "/etc/network", "/etc/ssh", "/etc/localtime", "/etc/timezone", "/etc/alpine-release", "/var/lib/crampon"}
+	reservedPaths = []string{"/boot", "/dev", "/proc", "/run", "/sys", "/mnt", "/etc/apk", "/etc/passwd", "/etc/group", "/etc/shadow", "/etc/hostname", "/etc/network", "/etc/ssh", "/etc/localtime", "/etc/timezone", "/etc/alpine-release", "/etc/default/grub", "/etc/init.d/crampon-first-boot", "/usr/libexec/crampon", "/var/lib/crampon"}
 )
 
 func Load(path string) (*Config, error) {
@@ -42,7 +45,8 @@ func Load(path string) (*Config, error) {
 	if err := decoder.Decode(&cfg); err != nil {
 		return nil, fmt.Errorf("decode TOML: %w", err)
 	}
-	cfg.SourcePath, cfg.SourceDir = abs, filepath.Dir(abs)
+	sum := sha256.Sum256(b)
+	cfg.SourcePath, cfg.SourceDir, cfg.SourceSHA256 = abs, filepath.Dir(abs), hex.EncodeToString(sum[:])
 	applyDefaults(&cfg)
 	if err := validate(&cfg); err != nil {
 		return nil, err
@@ -175,7 +179,7 @@ func validate(c *Config) error {
 	if !hostRE.MatchString(c.System.Hostname) {
 		add("system.hostname: invalid short hostname")
 	}
-	if strings.HasPrefix(c.System.Timezone, "/") || strings.Contains(c.System.Timezone, "..") {
+	if c.System.Timezone == "Local" || strings.HasPrefix(c.System.Timezone, "/") || strings.Contains(c.System.Timezone, "..") {
 		add("system.timezone: invalid timezone name")
 	} else if _, err := time.LoadLocation(c.System.Timezone); err != nil {
 		add("system.timezone: unknown timezone %q", c.System.Timezone)
@@ -233,7 +237,7 @@ func validatePackages(c *Config, add func(string, ...any)) {
 			add("alpine.packages: conflicting request for %q", n)
 		}
 		seen[n] = true
-		if strings.HasPrefix(n, "linux-") {
+		if n == "linux-virt" || n == "linux-lts" || n == "linux-stable" {
 			add("alpine.packages: select kernel packages through [kernel]")
 		}
 	}
@@ -267,7 +271,7 @@ func validateNetwork(c *Config, add func(string, ...any)) {
 }
 
 func validateUsers(c *Config, add func(string, ...any)) {
-	names, ids, keyed := map[string]bool{}, map[int]bool{}, false
+	names, ids, gids, keyed := map[string]bool{}, map[int]bool{}, map[int]bool{}, false
 	for i, u := range c.Users {
 		if !nameRE.MatchString(u.Name) {
 			add("users[%d].name: invalid", i)
@@ -275,10 +279,24 @@ func validateUsers(c *Config, add func(string, ...any)) {
 		if u.UID < 1000 {
 			add("users[%d].uid: must be at least 1000", i)
 		}
-		if names[u.Name] || ids[u.UID] {
-			add("users[%d]: duplicate name or UID", i)
+		if u.GID < 1000 {
+			add("users[%d].gid: must be at least 1000", i)
 		}
-		names[u.Name], ids[u.UID] = true, true
+		if names[u.Name] || ids[u.UID] || gids[u.GID] {
+			add("users[%d]: duplicate name, UID, or GID", i)
+		}
+		names[u.Name], ids[u.UID], gids[u.GID] = true, true, true
+		if !cleanAbsolute(u.Home) {
+			add("users[%d].home: must be a clean absolute guest path", i)
+		}
+		if !cleanAbsolute(u.Shell) {
+			add("users[%d].shell: must be a clean absolute guest path", i)
+		}
+		for _, g := range u.Groups {
+			if !nameRE.MatchString(g) {
+				add("users[%d].groups: invalid group name %q", i, g)
+			}
+		}
 		if len(u.AuthorizedKeysFiles) > 0 {
 			keyed = true
 		}
@@ -302,10 +320,26 @@ func validateFiles(c *Config, add func(string, ...any)) {
 		if err := validateDestination(f.Destination); err != nil {
 			add("files[%d].destination: %v", i, err)
 		}
+		for _, u := range c.Users {
+			if f.Destination == u.Home || strings.HasPrefix(u.Home, f.Destination+"/") {
+				add("files[%d].destination: %q would replace the home directory of user %q", i, f.Destination, u.Name)
+			}
+		}
 		if seen[f.Destination] {
 			add("files[%d].destination: duplicate %q", i, f.Destination)
 		}
 		seen[f.Destination] = true
+		for _, other := range c.Files {
+			if other.Destination != "" && strings.HasPrefix(f.Destination, other.Destination+"/") {
+				add("files[%d].destination: %q is inside file destination %q", i, f.Destination, other.Destination)
+			}
+		}
+		if f.Destination == "/etc/resolv.conf" && c.Network.Mode == "static" && len(c.Network.DNS) > 0 {
+			add("files[%d].destination: /etc/resolv.conf is written from network.dns", i)
+		}
+		if f.UID < 0 || f.GID < 0 {
+			add("files[%d]: uid and gid must not be negative", i)
+		}
 		if f.Source != nil {
 			if err := validateInput(c.SourceDir, *f.Source); err != nil {
 				add("files[%d].source: %v", i, err)
@@ -318,38 +352,93 @@ func validateFiles(c *Config, add func(string, ...any)) {
 	}
 }
 
+func cleanAbsolute(p string) bool {
+	return filepath.IsAbs(p) && filepath.Clean(p) == p && p != "/"
+}
+
 func validateDestination(p string) error {
-	if !filepath.IsAbs(p) || filepath.Clean(p) != p || p == "/" {
+	if !cleanAbsolute(p) {
 		return errors.New("must be a clean absolute guest path")
 	}
 	for _, r := range reservedPaths {
 		if p == r || strings.HasPrefix(p, r+"/") {
 			return fmt.Errorf("path %q is managed or reserved", p)
 		}
+		if strings.HasPrefix(r, p+"/") {
+			return fmt.Errorf("path %q contains the managed path %q", p, r)
+		}
 	}
 	return nil
 }
 func validateInput(base, p string) error {
+	f, err := OpenInput(base, p)
+	if err != nil {
+		return err
+	}
+	return f.Close()
+}
+
+// OpenInput opens the local input p for reading. Symlinks in the directories
+// leading to p are resolved, and the real path must stay inside base; p itself
+// must be a regular file rather than a symlink. The file is opened through an
+// os.Root on the resolved base, so a path changed after the check still cannot
+// leave it, and non-blocking, so a FIFO swapped in cannot stall the build.
+// Staging opens inputs through this function too.
+func OpenInput(base, p string) (*os.File, error) {
 	full := p
 	if !filepath.IsAbs(full) {
 		full = filepath.Join(base, full)
 	}
 	full = filepath.Clean(full)
-	rel, err := filepath.Rel(base, full)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return fmt.Errorf("%q escapes the configuration directory", p)
+	if !within(base, full) {
+		return nil, fmt.Errorf("%q escapes the configuration directory", p)
 	}
 	info, err := os.Lstat(full)
 	if err != nil {
-		return fmt.Errorf("%q: %w", p, err)
+		return nil, fmt.Errorf("%q: %w", p, err)
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("%q: symlinks are not allowed", p)
+		return nil, fmt.Errorf("%q: symlinks are not allowed", p)
 	}
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf("%q: must be a regular file", p)
+	realBase, err := filepath.EvalSymlinks(base)
+	if err != nil {
+		return nil, fmt.Errorf("resolve configuration directory: %w", err)
 	}
-	return nil
+	realFull, err := filepath.EvalSymlinks(full)
+	if err != nil {
+		return nil, fmt.Errorf("%q: %w", p, err)
+	}
+	if !within(realBase, realFull) {
+		return nil, fmt.Errorf("%q escapes the configuration directory through a symlink", p)
+	}
+	rel, err := filepath.Rel(realBase, realFull)
+	if err != nil {
+		return nil, fmt.Errorf("%q: %w", p, err)
+	}
+	root, err := os.OpenRoot(realBase)
+	if err != nil {
+		return nil, fmt.Errorf("%q: %w", p, err)
+	}
+	defer root.Close()
+	f, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, fmt.Errorf("%q: %w", p, err)
+	}
+	opened, err := f.Stat()
+	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
+		_ = f.Close()
+		if err == nil && !opened.Mode().IsRegular() {
+			return nil, fmt.Errorf("%q: must be a regular file", p)
+		}
+		return nil, fmt.Errorf("%q: changed while it was being opened", p)
+	}
+	return f, nil
+}
+
+// within reports whether path is base or lies beneath it.
+func within(base, path string) bool {
+	rel, err := filepath.Rel(base, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func ParseSize(v string) (uint64, error) {
@@ -374,7 +463,7 @@ func ParseSize(v string) (uint64, error) {
 }
 
 func (c *Config) Summary() Summary {
-	return Summary{Name: c.Image.Name, OutputDir: c.Image.OutputDir, Format: c.Image.Format, Size: c.Image.Size, Architecture: c.Image.Arch, AlpineBranch: c.Alpine.Branch, Kernel: "linux-" + c.Kernel.Flavour + "@" + c.Kernel.Version, Boot: c.Boot.Mode + "/" + c.Boot.Loader, Packages: append([]string(nil), c.Alpine.Packages...), FileCount: len(c.Files), BuildHookCount: len(c.Hooks.Build), FirstBootScriptCount: len(c.FirstBoot.Scripts)}
+	return Summary{Name: c.Image.Name, OutputDir: c.Image.OutputDir, Format: c.Image.Format, Size: c.Image.Size, Architecture: c.Image.Arch, AlpineBranch: c.Alpine.Branch, Kernel: "linux-" + c.Kernel.Flavour + "@" + c.Kernel.Version, Boot: c.Boot.Mode + "/" + c.Boot.Loader, Packages: append([]string{}, c.Alpine.Packages...), FileCount: len(c.Files), BuildHookCount: len(c.Hooks.Build), FirstBootScriptCount: len(c.FirstBoot.Scripts)}
 }
 func WriteSummary(w io.Writer, c *Config) {
 	s := c.Summary()

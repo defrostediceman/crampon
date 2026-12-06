@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -103,22 +104,11 @@ func Prepare(root string, cfg *config.Config, branch string) (*Result, error) {
 }
 
 func snapshot(base, source, dest, kind string) (Input, error) {
-	src := source
-	if !filepath.IsAbs(src) {
-		src = filepath.Join(base, src)
-	}
-	in, err := os.Open(src)
+	in, err := config.OpenInput(base, source)
 	if err != nil {
-		return Input{}, err
+		return Input{}, fmt.Errorf("snapshot: %w", err)
 	}
 	defer in.Close()
-	info, err := in.Stat()
-	if err != nil {
-		return Input{}, err
-	}
-	if !info.Mode().IsRegular() {
-		return Input{}, fmt.Errorf("snapshot %s: not a regular file", source)
-	}
 	out, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return Input{}, err
@@ -135,6 +125,35 @@ func snapshot(base, source, dest, kind string) (Input, error) {
 	return Input{Kind: kind, Source: source, Staged: dest, SHA256: hex.EncodeToString(h.Sum(nil))}, nil
 }
 
+// hookRunner runs a build hook in its own process group with a timeout. It
+// replaces busybox timeout, whose watchdog outlives the hook by up to a second
+// with its cwd and stdio inside the chroot; the backend unmounts the image as
+// soon as the guest script exits, and that watchdog made the unmount fail. Here
+// the watchdog is reaped before returning, and anything left in the hook's
+// process group is killed, so no process remains inside the image.
+const hookRunner = `crampon_run_hook() {
+	setsid /bin/sh "$2" &
+	hook=$!
+	(
+		trap 'kill "$timer" 2>/dev/null || true; wait "$timer" 2>/dev/null || true; exit 0' TERM
+		sleep "$1" &
+		timer=$!
+		wait "$timer"
+		echo "Crampon: $2 timed out after $1 seconds" >&2
+		kill -TERM -"$hook" 2>/dev/null || true
+		sleep 5
+		kill -KILL -"$hook" 2>/dev/null || true
+	) &
+	watch=$!
+	status=0
+	wait "$hook" || status=$?
+	kill -TERM "$watch" 2>/dev/null || true
+	wait "$watch" || true
+	kill -KILL -"$hook" 2>/dev/null || true
+	return "$status"
+}
+`
+
 func sh(v string) string { return "'" + strings.ReplaceAll(v, "'", "'\\''") + "'" }
 func renderGuestScript(c *config.Config) string {
 	var b strings.Builder
@@ -142,6 +161,9 @@ func renderGuestScript(c *config.Config) string {
 	for _, u := range c.Users {
 		password := rand.Text()
 		fmt.Fprintf(&b, "addgroup -g %d %s\nadduser -D -u %d -G %s -h %s -s %s %s\nprintf '%%s:%%s\\n' %s %s | chpasswd\n", u.GID, sh(u.Name), u.UID, sh(u.Name), sh(u.Home), sh(u.Shell), sh(u.Name), sh(u.Name), sh(password))
+		for _, dir := range homeDirs(c, u) {
+			fmt.Fprintf(&b, "chown %d:%d %s\n", u.UID, u.GID, sh(dir))
+		}
 		for _, g := range u.Groups {
 			fmt.Fprintf(&b, "addgroup %s %s\n", sh(u.Name), sh(g))
 		}
@@ -162,14 +184,13 @@ func renderGuestScript(c *config.Config) string {
 	}
 	b.WriteString(renderNetwork(c))
 	if c.SSH.Enabled {
-		fmt.Fprintf(&b, "cat > /etc/ssh/sshd_config.d/50-crampon.conf <<'EOF'\nPort %d\nPermitRootLogin no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nEOF\nrm -f /etc/ssh/ssh_host_*\n", c.SSH.Port)
+		fmt.Fprintf(&b, "cat > /etc/ssh/sshd_config.d/50-crampon.conf <<'EOF'\nPort %d\nPermitRootLogin no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nEOF\n", c.SSH.Port)
 	}
 	if len(c.FirstBoot.Scripts) > 0 {
 		b.WriteString("chmod 0700 /usr/libexec/crampon/first-boot-runner /usr/libexec/crampon/first-boot-*.sh\nchmod 0755 /etc/init.d/crampon-first-boot\nrc-update add crampon-first-boot default\n")
 	}
-	for i, f := range c.Files {
+	for _, f := range c.Files {
 		fmt.Fprintf(&b, "chown %d:%d %s\nchmod %s %s\n", f.UID, f.GID, sh(f.Destination), f.Mode, sh(f.Destination))
-		_ = i
 	}
 	for _, s := range c.Services.Boot {
 		fmt.Fprintf(&b, "rc-update add %s boot\n", sh(s))
@@ -183,8 +204,11 @@ func renderGuestScript(c *config.Config) string {
 	if c.SSH.Enabled {
 		b.WriteString("rc-update add sshd default\n")
 	}
+	if len(c.Hooks.Build) > 0 {
+		b.WriteString(hookRunner)
+	}
 	for i := range c.Hooks.Build {
-		fmt.Fprintf(&b, "timeout -k 5 %d /bin/sh /mnt/build-%03d.sh\n", c.Hooks.TimeoutSeconds, i)
+		fmt.Fprintf(&b, "crampon_run_hook %d /mnt/build-%03d.sh || { echo 'Crampon: build hook %d failed or timed out' >&2; exit 1; }\n", c.Hooks.TimeoutSeconds, i, i)
 	}
 	b.WriteString("echo 'Crampon: configuring boot loader'\nroot_uuid=$(awk '$2 == \"/\" { sub(/^UUID=/, \"\", $1); print $1; exit }' /etc/fstab)\n[ -n \"$root_uuid\" ] || { echo 'Crampon: root UUID missing from /etc/fstab' >&2; exit 1; }\n")
 	serial := ""
@@ -195,6 +219,24 @@ func renderGuestScript(c *config.Config) string {
 	b.WriteString("grub-install --target=x86_64-efi --efi-directory=/boot --boot-directory=/boot --removable --no-nvram\necho 'Crampon: generating GRUB configuration'\ngrub-mkconfig -o /boot/grub/grub.cfg\nrm -f /boot/startup.nsh\n[ -s /boot/EFI/BOOT/BOOTX64.EFI ]\necho 'Crampon: recording guest metadata'\napk info -v > /mnt/packages.txt\nuname_kernel=$(ls /lib/modules | head -n1)\nprintf '{\"kernel_release\":\"%s\",\"root_uuid\":\"%s\"}\\n' \"$uname_kernel\" \"$root_uuid\" > /mnt/guest-report.json\nrm -f /etc/ssh/ssh_host_* /var/lib/dhcpcd/*.lease /var/lib/misc/random-seed\n")
 	return b.String()
 }
+
+// homeDirs returns the user's home and every directory the skeleton creates
+// beneath it for configured files. The skeleton is copied in as root before
+// the user exists, so these would otherwise stay root-owned.
+func homeDirs(c *config.Config, u config.User) []string {
+	dirs, seen := []string{u.Home}, map[string]bool{u.Home: true}
+	for _, f := range c.Files {
+		if !strings.HasPrefix(f.Destination, u.Home+"/") {
+			continue
+		}
+		for d := path.Dir(f.Destination); !seen[d]; d = path.Dir(d) {
+			seen[d] = true
+			dirs = append(dirs, d)
+		}
+	}
+	return dirs
+}
+
 func renderNetwork(c *config.Config) string {
 	var b strings.Builder
 	b.WriteString("cat > /etc/network/interfaces <<'EOF'\nauto lo\niface lo inet loopback\n")

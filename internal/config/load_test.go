@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -66,6 +67,71 @@ func TestSourceSymlinkRejected(t *testing.T) {
 	}
 }
 
+func TestSourceCannotEscapeThroughSymlinkedDirectory(t *testing.T) {
+	d, outside := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "secret"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(d, "assets")); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(d, "image.toml")
+	body := minimal + "\n[[files]]\nsource = \"assets/secret\"\ndestination = \"/opt/x\"\n"
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(p); err == nil {
+		t.Fatal("source reached through an escaping symlinked directory was accepted")
+	}
+}
+
+func TestSymlinkedDirectoryInsideConfigAccepted(t *testing.T) {
+	d := t.TempDir()
+	if err := os.Mkdir(filepath.Join(d, "real"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(d, "real", "motd"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	links := map[string]string{
+		"relative": "real",
+		"absolute": filepath.Join(d, "real"),
+		"dotdot":   filepath.Join("..", filepath.Base(d), "real"),
+	}
+	for name, target := range links {
+		if err := os.Symlink(target, filepath.Join(d, name)); err != nil {
+			t.Fatal(err)
+		}
+		f, err := OpenInput(d, filepath.Join(name, "motd"))
+		if err != nil {
+			t.Errorf("%s symlink: %v", name, err)
+			continue
+		}
+		_ = f.Close()
+	}
+}
+
+func TestFIFOInputRejected(t *testing.T) {
+	d := t.TempDir()
+	if err := syscall.Mkfifo(filepath.Join(d, "pipe"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenInput(d, "pipe"); err == nil || !strings.Contains(err.Error(), "regular file") {
+		t.Fatalf("expected a regular-file error, got %v", err)
+	}
+}
+
+func TestNonKernelLinuxPackagesAccepted(t *testing.T) {
+	body := strings.Replace(minimal, `branch = "v3.25"`, "branch = \"v3.25\"\npackages = [\"linux-firmware-none\", \"linux-pam\"]", 1)
+	cfg, err := Load(writeConfig(t, body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.SourceSHA256) != 64 {
+		t.Fatalf("configuration digest not recorded: %q", cfg.SourceSHA256)
+	}
+}
+
 func TestInvalidConfigurations(t *testing.T) {
 	tests := map[string]string{
 		"point release":        strings.Replace(minimal, `branch = "v3.25"`, `branch = "v3.25.1"`, 1),
@@ -75,6 +141,16 @@ func TestInvalidConfigurations(t *testing.T) {
 		"malformed package":    strings.Replace(minimal, `branch = "v3.25"`, "branch = \"v3.25\"\npackages = [\"--root\"]", 1),
 		"reserved destination": minimal + "\n[[files]]\ncontent = \"x\"\ndestination = \"/boot/x\"\n",
 		"missing content":      minimal + "\n[[files]]\ndestination = \"/opt/x\"\n",
+		"kernel package":       strings.Replace(minimal, `branch = "v3.25"`, "branch = \"v3.25\"\npackages = [\"linux-lts\"]", 1),
+		"local timezone":       strings.Replace(minimal, "[system]", "[system]\ntimezone = \"Local\"", 1),
+		"relative home":        minimal + "\n[[users]]\nname = \"a\"\nuid = 1000\nhome = \"home/a\"\n",
+		"malformed group":      minimal + "\n[[users]]\nname = \"a\"\nuid = 1000\ngroups = [\"no such group\"]\n",
+		"low gid":              minimal + "\n[[users]]\nname = \"a\"\nuid = 1000\ngid = 100\n",
+		"negative file owner":  minimal + "\n[[files]]\ncontent = \"x\"\ndestination = \"/opt/x\"\nuid = -5\n",
+		"managed grub file":    minimal + "\n[[files]]\ncontent = \"x\"\ndestination = \"/etc/default/grub\"\n",
+		"ancestor of managed":  minimal + "\n[[files]]\ncontent = \"x\"\ndestination = \"/usr/libexec\"\n",
+		"replaces a home":      minimal + "\n[[users]]\nname = \"svc\"\nuid = 1000\n[[files]]\ncontent = \"x\"\ndestination = \"/home/svc\"\n",
+		"nested destinations":  minimal + "\n[[files]]\ncontent = \"x\"\ndestination = \"/opt/a\"\n[[files]]\ncontent = \"x\"\ndestination = \"/opt/a/b\"\n",
 	}
 	for name, body := range tests {
 		t.Run(name, func(t *testing.T) {

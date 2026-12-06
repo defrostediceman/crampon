@@ -31,6 +31,9 @@ type Options struct {
 	Version        string
 	Stdout, Stderr io.Writer
 	HTTPClient     *http.Client
+	// Abort, when closed after ctx is cancelled, kills the backend at once
+	// instead of waiting for it to clean up.
+	Abort <-chan struct{}
 }
 
 func Run(ctx context.Context, cfg *config.Config, opts Options) error {
@@ -40,30 +43,35 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 	if opts.Stderr == nil {
 		opts.Stderr = io.Discard
 	}
-	lock, err := acquireLock()
+	lock, err := acquireLock(ctx, opts.Stderr)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = unix.Flock(int(lock.Fd()), unix.LOCK_UN); _ = lock.Close() }()
+	// Preflight ran before the lock was held; another build may have published since.
+	if _, err := os.Lstat(cfg.Image.OutputDir); err == nil {
+		return fmt.Errorf("output directory already exists: %s", cfg.Image.OutputDir)
+	}
 	resolution, err := alpine.Resolve(ctx, opts.HTTPClient, cfg.Alpine.Mirror, cfg.Alpine.Branch, cfg.Image.Arch)
 	if err != nil {
 		return err
 	}
 	fmt.Fprintf(opts.Stderr, "resolved Alpine branch: %s\n", resolution.Branch)
 	parent := filepath.Dir(cfg.Image.OutputDir)
+	created := missingDirs(parent)
 	if err := os.MkdirAll(parent, 0o755); err != nil {
 		return fmt.Errorf("create output parent: %w", err)
+	}
+	for _, dir := range created {
+		if err := chownForInvoker(dir); err != nil {
+			return err
+		}
 	}
 	work, err := os.MkdirTemp(parent, ".crampon-work-")
 	if err != nil {
 		return err
 	}
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.RemoveAll(work)
-		}
-	}()
+	defer func() { _ = os.RemoveAll(work) }()
 	if err := os.Chmod(work, 0o700); err != nil {
 		return err
 	}
@@ -95,7 +103,7 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 	args := backendArgs(cfg, stage, keysDir, imagePath)
 	env := []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C", "LC_ALL=C", "HOME=/root", "INSTALL_HOST_PKGS=no", "APK=" + apkPath, "APK_OPTS=--no-progress", "CRAMPON_ESP_SIZE=512M", "CRAMPON_KERNEL_PACKAGE=" + kernelPackage(cfg)}
 	fmt.Fprintln(opts.Stderr, "starting pinned alpine-make-vm-image backend")
-	if err := runBackend(ctx, backendPath, args, env, opts.Stdout, opts.Stderr); err != nil {
+	if err := runBackend(ctx, opts.Abort, backendPath, args, env, opts.Stdout, opts.Stderr); err != nil {
 		return err
 	}
 	if err := verifyImage(imagePath, cfg); err != nil {
@@ -125,31 +133,40 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 	if err := publishNoReplace(work, artefact, cfg.Image.OutputDir); err != nil {
 		return err
 	}
-	cleanup = true
 	fmt.Fprintf(opts.Stderr, "published %s\n", cfg.Image.OutputDir)
 	return nil
 }
 
 func verifyInventory(cfg *config.Config, installed []string) error {
-	requests := append(cfg.EffectivePackages(), "linux-"+cfg.Kernel.Flavour)
+	names, exact := make(map[string]bool, len(installed)), make(map[string]bool, len(installed))
+	for _, pkg := range installed {
+		exact[pkg], names[packageName(pkg)] = true, true
+	}
+	requests := append(cfg.EffectivePackages(), kernelPackage(cfg))
 	for _, request := range requests {
 		name, version, pinned := strings.Cut(request, "=")
-		want := name + "-"
+		found := names[name]
 		if pinned {
-			want += version
-		}
-		found := false
-		for _, pkg := range installed {
-			if (pinned && pkg == want) || (!pinned && strings.HasPrefix(pkg, want)) {
-				found = true
-				break
-			}
+			found = exact[name+"-"+version]
 		}
 		if !found {
 			return fmt.Errorf("guest inventory does not contain requested package %s", request)
 		}
 	}
 	return nil
+}
+
+// packageName strips the trailing -<version>-r<release> from an `apk info -v` entry.
+func packageName(entry string) string {
+	release := strings.LastIndex(entry, "-")
+	if release <= 0 {
+		return entry
+	}
+	version := strings.LastIndex(entry[:release], "-")
+	if version <= 0 {
+		return entry
+	}
+	return entry[:version]
 }
 
 func backendArgs(c *config.Config, s *staging.Result, keysDir, image string) []string {
@@ -174,7 +191,7 @@ func kernelPackage(c *config.Config) string {
 	return p
 }
 
-func runBackend(ctx context.Context, path string, args, env []string, stdout, stderr io.Writer) error {
+func runBackend(ctx context.Context, abort <-chan struct{}, path string, args, env []string, stdout, stderr io.Writer) error {
 	cmd := exec.Command(path, args...)
 	cmd.Env = env
 	cmd.Stdout = stdout
@@ -196,6 +213,10 @@ func runBackend(ctx context.Context, path string, args, env []string, stdout, st
 		select {
 		case <-done:
 			return ctx.Err()
+		case <-abort:
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			<-done
+			return fmt.Errorf("backend killed before it finished cleaning up: %w", ctx.Err())
 		case <-time.After(30 * time.Second):
 			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 			<-done
@@ -267,17 +288,50 @@ func verifyImage(path string, c *config.Config) error {
 	return nil
 }
 
-func acquireLock() (*os.File, error) {
+func acquireLock(ctx context.Context, notice io.Writer) (*os.File, error) {
 	f, err := os.OpenFile("/run/lock/crampon.lock", os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
 	}
-	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX); err != nil {
-		_ = f.Close()
-		return nil, err
+	// Poll rather than block in flock so a cancelled context can stop the wait.
+	for waiting := false; ; {
+		err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+		if err == nil {
+			return f, nil
+		}
+		if !errors.Is(err, unix.EWOULDBLOCK) && !errors.Is(err, unix.EINTR) {
+			_ = f.Close()
+			return nil, fmt.Errorf("acquire build lock: %w", err)
+		}
+		if !waiting {
+			fmt.Fprintln(notice, "waiting for another crampon build to finish")
+			waiting = true
+		}
+		select {
+		case <-ctx.Done():
+			_ = f.Close()
+			return nil, ctx.Err()
+		case <-time.After(250 * time.Millisecond):
+		}
 	}
-	return f, nil
 }
+
+// missingDirs lists dir and its ancestors that do not exist yet.
+func missingDirs(dir string) []string {
+	var missing []string
+	for {
+		if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+			return missing
+		}
+		missing = append(missing, dir)
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return missing
+		}
+		dir = parent
+	}
+}
+
 func publishNoReplace(work, artefact, final string) error {
 	parent := filepath.Dir(final)
 	parentFD, err := unix.Open(parent, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
