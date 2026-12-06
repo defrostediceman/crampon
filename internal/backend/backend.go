@@ -151,9 +151,6 @@ func parseSubordinate(r io.Reader, path, name string, id int) (int, error) {
 
 // Run builds the image described by o. It returns ctx.Err() when cancelled.
 func Run(ctx context.Context, iso Isolation, o Options, ro RunOptions) error {
-	if ro.Stderr == nil {
-		ro.Stderr = io.Discard
-	}
 	if !filepath.IsAbs(o.Work) || !filepath.IsAbs(o.Output) {
 		return errors.New("backend: work and output paths must be absolute")
 	}

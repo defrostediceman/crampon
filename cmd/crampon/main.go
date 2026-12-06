@@ -166,10 +166,8 @@ func test(args []string, stderr io.Writer) int {
 	expect := fs.String("expect", "", "extended regular expression that must also appear on the serial console")
 	timeout := fs.Int("timeout", 300, "seconds to wait for the boot")
 	cidata := fs.String("cidata", "", "directory with user-data and meta-data to attach as a NoCloud seed")
-	grow := fs.String("grow", "1G", "enlarge the disk copy by this much before booting (empty for not)")
-	console := fs.String("console", "", "also save the serial console to this file")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: crampon test [--expect regex] [--timeout seconds] [--cidata dir] [--grow size] [--console file] [config | output-dir | image]")
+		fmt.Fprintln(stderr, "usage: crampon test [--expect regex] [--timeout seconds] [--cidata dir] [config | output-dir]")
 	}
 	if err := fs.Parse(args); err != nil || fs.NArg() > 1 || *timeout <= 0 {
 		if err == nil {
@@ -188,7 +186,7 @@ func test(args []string, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
-	err = buildrun.Test(ctx, t, buildrun.TestOptions{Expect: *expect, Timeout: *timeout, CIDATA: *cidata, Grow: *grow, Console: *console, Stderr: stderr})
+	err = buildrun.Test(ctx, t, backend.TestOptions{Expect: *expect, Timeout: *timeout, CIDATA: *cidata}, nil, stderr)
 	if err != nil {
 		if ctx.Err() != nil {
 			return 130
@@ -213,7 +211,7 @@ func usage(w io.Writer) {
 Usage:
   crampon validate [--json] [config]
   crampon build [config]
-  crampon test [--expect regex] [--cidata dir] [config | output-dir | image]
+  crampon test [--expect regex] [--cidata dir] [config | output-dir]
   crampon --version
 
 Commands default to ./image.toml.`)

@@ -6,7 +6,6 @@ login prompt:
 ```sh
 crampon test image.toml          # the configuration's output
 crampon test dist/alpine-minimal # an output directory
-crampon test dist/alpine-minimal/disk.qcow2
 ```
 
 It installs QEMU and its UEFI firmware from Alpine into a private root for
@@ -24,8 +23,9 @@ which is slower but needs nothing extra.
 | --- | --- | --- |
 | `--expect regex` | none | Extended regular expression that must also appear on the console, such as a first-boot script's output. |
 | `--timeout seconds` | `300` | How long to wait. |
-| `--grow size` | `1G` | Enlarge the disk copy first, as a VM's disk often is, so `system.grow_root` has room to grow; empty to keep the size. A format `qemu-img` cannot resize, such as vhdx, boots at its size. |
 | `--cidata dir` | none | Attach a directory holding `user-data` and `meta-data` as a NoCloud seed (a read-only FAT disk labelled `cidata`). |
-| `--console file` | none | Also save the serial console to a file. |
 
-On failure the last 120 console lines are printed and the exit status is 1.
+The disk copy is enlarged by 1 GiB first, as a VM's disk often is, so an
+image with `system.grow_root` has room to grow (a format `qemu-img` cannot
+resize, such as vhdx, boots at its size). On failure the last 120 console
+lines are printed and the exit status is 1.

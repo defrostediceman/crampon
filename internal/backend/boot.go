@@ -30,9 +30,11 @@ type TestOptions struct {
 	Expect       string `json:"expect"`       // extended regular expression that must also appear
 	Timeout      int    `json:"timeout"`      // seconds to wait for the boot
 	CIDATA       string `json:"cidata"`       // directory attached as a NoCloud seed; "" for none
-	Grow         string `json:"grow"`         // enlarge the disk by this much first (qemu-img resize); "" for not
-	Console      string `json:"console"`      // file receiving the serial console, in Work
 }
+
+// growBy enlarges the disk before booting, as a VM's disk often is, so an
+// image with system.grow_root has room to grow.
+const growBy = "1G"
 
 // qemuPackages are what booting an image of each architecture needs: the
 // system emulator (which ships UEFI firmware), the firmware's variable store
@@ -50,7 +52,6 @@ var firmware = map[string][2]string{
 
 var (
 	loginPrompt   = regexp.MustCompile(`[A-Za-z0-9-]+ login:`)
-	alpineStarted = regexp.MustCompile(`Welcome to Alpine Linux|[A-Za-z0-9-]+ login:`)
 	kernelVersion = regexp.MustCompile(`Linux version (\S+)`)
 )
 
@@ -88,10 +89,7 @@ func bootTest(ctx context.Context, o *TestOptions, log io.Writer) (err error) {
 	if err != nil {
 		return err
 	}
-	console, err := inWork(o.Console)
-	if err != nil {
-		return err
-	}
+	console := filepath.Join(work, "console.log")
 	b := &builder{ctx: ctx, o: &Options{Work: work, APK: o.APK, KeysDir: o.KeysDir, ToolsRepositories: o.Repositories}, log: log}
 	defer func() {
 		killStrays()
@@ -116,10 +114,8 @@ func bootTest(ctx context.Context, o *TestOptions, log io.Writer) (err error) {
 		return err
 	}
 	format := QemuFormat(o.Format)
-	if o.Grow != "" {
-		if err := b.tool(nil, "qemu-img", "resize", "-q", "-f", format, b.inTools(image), "+"+o.Grow); err != nil {
-			fmt.Fprintf(log, "not enlarging the %s disk: %v\n", o.Format, err)
-		}
+	if err := b.tool(nil, "qemu-img", "resize", "-q", "-f", format, b.inTools(image), "+"+growBy); err != nil {
+		fmt.Fprintf(log, "not enlarging the %s disk: %v\n", o.Format, err)
 	}
 	fw := firmware[o.Arch]
 	vars, err := os.ReadFile(filepath.Join(b.tools, fw[1]))
@@ -238,49 +234,38 @@ func (b *builder) boot(o *TestOptions, args []string, console string) error {
 	defer timeout.Stop()
 	tick := time.NewTicker(250 * time.Millisecond)
 	defer tick.Stop()
-	var exited error
 	stop := func() { _ = cmd.Process.Kill(); <-done }
-loop:
-	for {
+	var reason error
+	for reason == nil {
 		select {
 		case <-tick.C:
 			if passed() {
 				stop()
-				break loop
+				data, _ := os.ReadFile(console)
+				kernel := ""
+				if m := kernelVersion.FindSubmatch(data); m != nil {
+					kernel = fmt.Sprintf(" (kernel %s)", m[1])
+				}
+				fmt.Fprintf(b.log, "boot test passed: UEFI fallback loader reached Alpine%s\n", kernel)
+				return nil
 			}
-		case exited = <-done:
-			break loop
+		case exited := <-done:
+			reason = fmt.Errorf("QEMU exited (%v)", exited)
 		case <-timeout.C:
 			stop()
-			break loop
+			reason = fmt.Errorf("timed out after %ds", o.Timeout)
 		case <-b.ctx.Done():
 			stop()
 			return b.ctx.Err()
 		}
 	}
+	want := "the login prompt"
+	if o.Expect != "" {
+		want += " and " + o.Expect
+	}
 	data, _ := os.ReadFile(console)
-	switch {
-	case loginPrompt.Match(data) && (o.Expect == "" || expect.Match(data)):
-		kernel := ""
-		if m := kernelVersion.FindSubmatch(data); m != nil {
-			kernel = fmt.Sprintf(" (kernel %s)", m[1])
-		}
-		fmt.Fprintf(b.log, "boot test passed: UEFI fallback loader reached Alpine%s\n", kernel)
-		return nil
-	case !alpineStarted.Match(data):
-		err = errors.New("Alpine did not reach userspace")
-	case !loginPrompt.Match(data):
-		err = errors.New("the login prompt was not reached")
-	default:
-		err = fmt.Errorf("expected console output not found: %s", o.Expect)
-	}
-	if exited != nil {
-		err = fmt.Errorf("%w (QEMU: %v)", err, exited)
-	} else if !passed() {
-		err = fmt.Errorf("%w within %ds", err, o.Timeout)
-	}
 	fmt.Fprintf(b.log, "--- last console output ---\n%s\n---\n", tail(data, 120))
-	return err
+	return fmt.Errorf("%s did not appear on the console: %w", want, reason)
 }
 
 // tail returns the last n lines of data.

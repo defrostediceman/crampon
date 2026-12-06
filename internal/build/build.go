@@ -84,7 +84,6 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 	if err != nil {
 		return err
 	}
-	apkTools, keysDir, toolsRepos, apkPath := boot.tools, boot.keys, boot.repos, boot.apk
 	artefact := filepath.Join(work, "artefact")
 	if err := os.Mkdir(artefact, 0o700); err != nil {
 		return err
@@ -99,10 +98,10 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 		Size:              size,
 		ESPSize:           espSize,
 		Arch:              cfg.Image.Arch,
-		APK:               apkPath,
-		KeysDir:           keysDir,
+		APK:               boot.apk,
+		KeysDir:           boot.keys,
 		Repositories:      stage.Repositories,
-		ToolsRepositories: toolsRepos,
+		ToolsRepositories: boot.repos,
 		KernelFlavour:     cfg.Kernel.Flavour,
 		KernelPackage:     kernelPackage(cfg),
 		KernelArgs:        cfg.KernelArgs(),
@@ -133,8 +132,8 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 		Name:            "crampon-native",
 		Isolation:       iso.String(),
 		Reference:       manifest.Reference{Repository: upstream.Repository, Tag: upstream.Tag, Commit: upstream.Commit, SHA256: upstream.SHA256},
-		APKToolsVersion: apkTools.Version,
-		APKToolsSHA256:  apkTools.SHA256,
+		APKToolsVersion: boot.tools.Version,
+		APKToolsSHA256:  boot.tools.SHA256,
 		TrustMaterialID: upstream.TrustMaterialID(),
 	})
 	if err != nil {

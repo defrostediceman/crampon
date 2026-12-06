@@ -22,11 +22,4 @@ func TestResolveTestTarget(t *testing.T) {
 			t.Fatalf("%s: %+v %v", target, got, err)
 		}
 	}
-	other := filepath.Join(dir, "other.qcow2")
-	if err := os.WriteFile(other, []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := ResolveTestTarget(other); err == nil {
-		t.Fatal("an image the manifest does not describe must be rejected")
-	}
 }
