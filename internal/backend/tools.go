@@ -1,7 +1,9 @@
 package backend
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path"
@@ -40,9 +42,15 @@ func (b *builder) installTools() error {
 	if err := b.run(b.o.APK, args...); err != nil {
 		return err
 	}
+	// Mount only on real directories: a symlink from a package must not
+	// redirect a mount.
 	for _, d := range []string{"proc", "dev", strings.TrimPrefix(toolsWork, "/")} {
-		if err := os.MkdirAll(filepath.Join(dir, d), 0o755); err != nil {
+		p := filepath.Join(dir, d)
+		if err := os.Mkdir(p, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
 			return err
+		}
+		if info, err := os.Lstat(p); err != nil || !info.IsDir() {
+			return fmt.Errorf("tools root /%s is not a directory", d)
 		}
 	}
 	if err := unix.Mount("proc", filepath.Join(dir, "proc"), "proc", unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, ""); err != nil {
