@@ -11,7 +11,8 @@ crampon test dist/alpine-minimal # an output directory
 It installs QEMU and its UEFI firmware from Alpine into a private root for
 the host's architecture, verified like every other package, and boots a copy
 of the image with fresh firmware variables, so the host needs neither and the
-published image is never changed. The test runs in the same private
+published image is never changed. The image is the one `manifest.json` names,
+and the copy must match the manifest's checksum. The test runs in the same private
 namespaces as a build, rootless or as root, and in the container image.
 
 The image needs `boot.serial_console = true`: the test watches the serial
@@ -23,7 +24,7 @@ which is slower but needs nothing extra.
 | --- | --- | --- |
 | `--expect regex` | none | Extended regular expression that must also appear on the console, such as a first-boot script's output. |
 | `--timeout seconds` | `300` | How long to wait. |
-| `--cidata dir` | none | Attach a directory holding `user-data` and `meta-data` as a NoCloud seed (a read-only FAT disk labelled `cidata`). |
+| `--cidata dir` | none | Attach a NoCloud seed: the `meta-data`, `user-data`, `network-config` and `vendor-data` files in the directory (regular files only; nothing else is copied) as a read-only FAT disk labelled `cidata`. |
 
 The disk copy is enlarged by 1 GiB first, as a VM's disk often is, so an
 image with `system.grow_root` has room to grow (a format `qemu-img` cannot

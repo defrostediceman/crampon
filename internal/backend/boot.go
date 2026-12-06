@@ -29,7 +29,7 @@ type TestOptions struct {
 	Repositories string `json:"repositories"` // repositories providing QEMU (main and community)
 	Expect       string `json:"expect"`       // extended regular expression that must also appear
 	Timeout      int    `json:"timeout"`      // seconds to wait for the boot
-	CIDATA       string `json:"cidata"`       // directory attached as a NoCloud seed; "" for none
+	CIDATA       string `json:"cidata"`       // NoCloud seed directory in Work; "" for none
 }
 
 // growBy enlarges the disk before booting, as a VM's disk often is, so an
@@ -109,9 +109,14 @@ func bootTest(ctx context.Context, o *TestOptions, log io.Writer) (err error) {
 	if err != nil {
 		return err
 	}
-	seed, err := b.attachSeed(o.CIDATA)
-	if err != nil {
-		return err
+	var seed []string
+	if o.CIDATA != "" {
+		dir, err := inWork(o.CIDATA)
+		if err != nil {
+			return err
+		}
+		// QEMU presents the directory, read-only, as a FAT disk labelled cidata.
+		seed = []string{"-blockdev", "driver=vvfat,node-name=cidata,dir=" + b.inTools(dir) + ",label=cidata,read-only=on", "-device", "virtio-blk-pci,drive=cidata"}
 	}
 	format := QemuFormat(o.Format)
 	if err := b.tool(nil, "qemu-img", "resize", "-q", "-f", format, b.inTools(image), "+"+growBy); err != nil {
@@ -163,23 +168,6 @@ func (b *builder) passKVM(arch string) (bool, error) {
 		return false, fmt.Errorf("bind /dev/kvm: %w", err)
 	}
 	return true, nil
-}
-
-// attachSeed binds a NoCloud seed directory into the QEMU root and returns
-// the QEMU arguments that present it, read-only, as a FAT disk labelled
-// cidata.
-func (b *builder) attachSeed(dir string) ([]string, error) {
-	if dir == "" {
-		return nil, nil
-	}
-	target := filepath.Join(b.tools, "cidata")
-	if err := os.Mkdir(target, 0o755); err != nil {
-		return nil, err
-	}
-	if err := unix.Mount(dir, target, "", unix.MS_BIND, ""); err != nil {
-		return nil, fmt.Errorf("bind %s: %w", dir, err)
-	}
-	return []string{"-blockdev", "driver=vvfat,node-name=cidata,dir=/cidata,label=cidata,read-only=on", "-device", "virtio-blk-pci,drive=cidata"}, nil
 }
 
 // machineArgs selects QEMU's machine and CPU: KVM with the host's CPU, or
