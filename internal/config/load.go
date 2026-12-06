@@ -22,12 +22,15 @@ import (
 )
 
 var (
-	nameRE        = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
-	hostRE        = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`)
-	packageRE     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9+_.-]*(?:=[A-Za-z0-9][A-Za-z0-9+_.~-]*-r[0-9]+)?$`)
-	branchRE      = regexp.MustCompile(`^v[0-9]+\.[0-9]+$`)
-	versionRE     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9+_.~-]*-r[0-9]+$`)
-	reservedPaths = []string{"/boot", "/dev", "/proc", "/run", "/sys", "/mnt", "/etc/apk", "/etc/passwd", "/etc/group", "/etc/shadow", "/etc/hostname", "/etc/network", "/etc/ssh", "/etc/localtime", "/etc/timezone", "/etc/alpine-release", "/etc/default/grub", "/etc/init.d/crampon-first-boot", "/usr/libexec/crampon", "/var/lib/crampon"}
+	nameRE    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+	hostRE    = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`)
+	packageRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9+_.-]*(?:=[A-Za-z0-9][A-Za-z0-9+_.~-]*-r[0-9]+)?$`)
+	branchRE  = regexp.MustCompile(`^v[0-9]+\.[0-9]+$`)
+	// Alpine's kernel packages; other linux-* packages (linux-firmware-*,
+	// linux-pam, linux-headers) are ordinary packages.
+	kernelPackageRE = regexp.MustCompile(`^linux-(virt|lts|stable|edge|rpi[0-9]*)$`)
+	versionRE       = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9+_.~-]*-r[0-9]+$`)
+	reservedPaths   = []string{"/boot", "/dev", "/proc", "/run", "/sys", "/mnt", "/etc/apk", "/etc/passwd", "/etc/group", "/etc/shadow", "/etc/hostname", "/etc/network", "/etc/ssh", "/etc/localtime", "/etc/timezone", "/etc/alpine-release", "/etc/default/grub", "/etc/init.d/crampon-first-boot", "/usr/libexec/crampon", "/var/lib/crampon"}
 )
 
 // Guest IDs are limited to the 65536 IDs a rootless build maps; ordinary users
@@ -157,6 +160,8 @@ func validate(c *Config) error {
 		add("image.size: %v", err)
 	} else if n < 1<<30 {
 		add("image.size: must be at least 1GiB")
+	} else if n%512 != 0 {
+		add("image.size: must be a multiple of 512 bytes")
 	}
 	if c.Alpine.Branch != "latest-stable" && c.Alpine.Branch != "edge" && !branchRE.MatchString(c.Alpine.Branch) {
 		add("alpine.branch: expected v<major>.<minor>, latest-stable, or edge")
@@ -244,7 +249,7 @@ func validatePackages(c *Config, add func(string, ...any)) {
 			add("alpine.packages: conflicting request for %q", n)
 		}
 		seen[n] = true
-		if n == "linux-virt" || n == "linux-lts" || n == "linux-stable" {
+		if kernelPackageRE.MatchString(n) {
 			add("alpine.packages: select kernel packages through [kernel]")
 		}
 	}

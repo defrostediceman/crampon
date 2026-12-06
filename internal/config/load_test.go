@@ -142,6 +142,8 @@ func TestInvalidConfigurations(t *testing.T) {
 		"reserved destination": minimal + "\n[[files]]\ncontent = \"x\"\ndestination = \"/boot/x\"\n",
 		"missing content":      minimal + "\n[[files]]\ndestination = \"/opt/x\"\n",
 		"kernel package":       strings.Replace(minimal, `branch = "v3.25"`, "branch = \"v3.25\"\npackages = [\"linux-lts\"]", 1),
+		"edge kernel package":  strings.Replace(minimal, `branch = "v3.25"`, "branch = \"v3.25\"\npackages = [\"linux-edge\"]", 1),
+		"unaligned size":       strings.Replace(minimal, `name = "test"`, "name = \"test\"\nsize = \"1073742335\"", 1),
 		"local timezone":       strings.Replace(minimal, "[system]", "[system]\ntimezone = \"Local\"", 1),
 		"relative home":        minimal + "\n[[users]]\nname = \"a\"\nuid = 1000\nhome = \"home/a\"\n",
 		"malformed group":      minimal + "\n[[users]]\nname = \"a\"\nuid = 1000\ngroups = [\"no such group\"]\n",
