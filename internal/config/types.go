@@ -43,6 +43,9 @@ type Boot struct {
 	Mode          string `toml:"mode" json:"mode"`
 	Loader        string `toml:"loader" json:"loader"`
 	SerialConsole bool   `toml:"serial_console" json:"serial_console"`
+	// VirtioConsole adds a console on the first virtio console, hvc0, which
+	// systemd-vmspawn (and spawnah) and libvirt's virtio console use.
+	VirtioConsole bool `toml:"virtio_console" json:"virtio_console"`
 }
 type System struct {
 	Hostname string `toml:"hostname" json:"hostname"`

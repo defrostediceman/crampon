@@ -489,20 +489,33 @@ func WriteSummary(w io.Writer, c *Config) {
 // standard machine for it (q35's 16550, virt's PL011).
 var serialPorts = map[string]string{"x86_64": "ttyS0", "aarch64": "ttyAMA0"}
 
-// SerialPort returns the serial console device, or "" when it is disabled.
-func (c *Config) SerialPort() string {
-	if !c.Boot.SerialConsole {
-		return ""
+// virtioConsole is the first virtio console's device.
+const virtioConsole = "hvc0"
+
+// Consoles returns the console devices that get a getty: the serial port
+// and then the virtio console, as enabled.
+func (c *Config) Consoles() []string {
+	var out []string
+	if c.Boot.SerialConsole {
+		out = append(out, serialPorts[c.Image.Arch])
 	}
-	return serialPorts[c.Image.Arch]
+	if c.Boot.VirtioConsole {
+		out = append(out, virtioConsole)
+	}
+	return out
 }
 
 // KernelArgs returns the kernel command line after root=UUID=...: the
-// initramfs modules to load and, if enabled, the serial console.
+// initramfs modules to load and the enabled consoles. The last console=
+// becomes /dev/console, so with both the virtio console is the main one.
 func (c *Config) KernelArgs() string {
 	args := "modules=" + strings.Join(c.Kernel.InitramfsFeatures, ",")
-	if port := c.SerialPort(); port != "" {
-		args += " console=" + port + ",115200"
+	for _, port := range c.Consoles() {
+		if port == virtioConsole {
+			args += " console=" + port
+		} else {
+			args += " console=" + port + ",115200"
+		}
 	}
 	return args
 }

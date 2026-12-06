@@ -208,12 +208,18 @@ func TestSerialConsolePerArch(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if cfg.SerialPort() != port || !strings.HasSuffix(cfg.KernelArgs(), " console="+port+",115200") {
-			t.Fatalf("%s: port %q, args %q", arch, cfg.SerialPort(), cfg.KernelArgs())
+		if got := cfg.Consoles(); len(got) != 1 || got[0] != port || !strings.HasSuffix(cfg.KernelArgs(), " console="+port+",115200") {
+			t.Fatalf("%s: consoles %q, args %q", arch, got, cfg.KernelArgs())
 		}
+		// The virtio console comes last, so it is the main console.
+		cfg.Boot.VirtioConsole = true
+		if got := cfg.Consoles(); len(got) != 2 || got[1] != "hvc0" || !strings.HasSuffix(cfg.KernelArgs(), " console="+port+",115200 console=hvc0") {
+			t.Fatalf("%s with virtio: consoles %q, args %q", arch, got, cfg.KernelArgs())
+		}
+		cfg.Boot.VirtioConsole = false
 		cfg.Boot.SerialConsole = false
-		if cfg.SerialPort() != "" || strings.Contains(cfg.KernelArgs(), "console=") {
-			t.Fatalf("%s: serial console disabled but port %q, args %q", arch, cfg.SerialPort(), cfg.KernelArgs())
+		if len(cfg.Consoles()) != 0 || strings.Contains(cfg.KernelArgs(), "console=") {
+			t.Fatalf("%s: consoles disabled but %q, args %q", arch, cfg.Consoles(), cfg.KernelArgs())
 		}
 	}
 }

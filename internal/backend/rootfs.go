@@ -407,27 +407,28 @@ func (b *builder) configureSystem() error {
 			return err
 		}
 	}
-	port := b.o.SerialPort
-	if port == "" {
-		return nil
+	for _, port := range b.o.Consoles {
+		if err := b.appendFile("etc/securetty", port+"\n"); err != nil {
+			return err
+		}
+		data, err := b.root.ReadFile("etc/inittab")
+		if err != nil {
+			return err
+		}
+		info, err := b.root.Stat("etc/inittab")
+		if err != nil {
+			return err
+		}
+		if err := b.writeFile("etc/inittab", serialGetty(data, port), info.Mode().Perm()); err != nil {
+			return err
+		}
 	}
-	if err := b.appendFile("etc/securetty", port+"\n"); err != nil {
-		return err
-	}
-	data, err := b.root.ReadFile("etc/inittab")
-	if err != nil {
-		return err
-	}
-	info, err := b.root.Stat("etc/inittab")
-	if err != nil {
-		return err
-	}
-	return b.writeFile("etc/inittab", serialGetty(data, port), info.Mode().Perm())
+	return nil
 }
 
 // serialGetty enables a getty on port in inittab: it uncomments the port's
 // line, as upstream does for ttyS0, or adds one when Alpine ships none
-// (ttyAMA0).
+// (ttyAMA0, hvc0).
 func serialGetty(inittab []byte, port string) []byte {
 	line := regexp.MustCompile(`(?m)^[# ]*(` + regexp.QuoteMeta(port) + `:.*)$`)
 	if line.Match(inittab) {
