@@ -179,7 +179,7 @@ func TestEmulated(t *testing.T) {
 }
 
 func TestRunsNativeProgram(t *testing.T) {
-	if !runs(elfMachines[HostArch()]) {
-		t.Fatal("the probe program for this host's own architecture did not run")
+	if err := runs(elfMachines[HostArch()]); err != nil {
+		t.Fatalf("the probe program for this host's own architecture did not run: %v", err)
 	}
 }

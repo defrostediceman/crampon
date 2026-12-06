@@ -55,8 +55,10 @@ func CheckArch(arch string) error {
 		if emulated(binfmtDir, machine) {
 			return nil
 		}
-	} else if runs(machine) {
+	} else if err := runs(machine); err == nil {
 		return nil
+	} else if errors.Is(err, unix.EACCES) {
+		return fmt.Errorf("cannot check for an %s emulator: vm.memfd_noexec=2 forbids running the check's in-memory program; lower it to 1, or mount binfmt_misc at %s", arch, binfmtDir)
 	}
 	return fmt.Errorf("building %s images on this %s host needs an enabled binfmt_misc emulator for %s registered with the F flag (for example from qemu-user-binfmt or qemu-user-static)", arch, host, arch)
 }
@@ -89,27 +91,28 @@ var exitZero = map[uint16][]byte{
 	0xb7: {0xa8, 0x0b, 0x80, 0xd2, 0x00, 0x00, 0x80, 0xd2, 0x01, 0x00, 0x00, 0xd4}, // mov x8,#93; mov x0,#0; svc #0
 }
 
-// runs reports whether this host can run a static ELF program for machine,
-// natively or through an emulator. The program is run from a memfd, so no
-// file system needs to allow execution.
-func runs(machine uint16) bool {
-	// vm.memfd_noexec=2 refuses to run a memfd created without MFD_EXEC;
-	// kernels before 6.3 reject the flag.
+// runs runs a static ELF program for machine, natively or through an
+// emulator, and returns nil if it succeeded. The program is run from a memfd,
+// so no file system needs to allow execution. With vm.memfd_noexec=2 that is
+// impossible and the error is EACCES.
+func runs(machine uint16) error {
+	// MFD_EXEC keeps the memfd executable under vm.memfd_noexec=1; kernels
+	// before 6.3 reject the flag.
 	fd, err := unix.MemfdCreate("crampon-arch-probe", unix.MFD_CLOEXEC|unix.MFD_EXEC)
 	if errors.Is(err, unix.EINVAL) {
 		fd, err = unix.MemfdCreate("crampon-arch-probe", unix.MFD_CLOEXEC)
 	}
 	if err != nil {
-		return false
+		return err
 	}
 	f := os.NewFile(uintptr(fd), "crampon-arch-probe")
 	defer f.Close()
 	if _, err := f.Write(minimalELF(machine, exitZero[machine])); err != nil {
-		return false
+		return err
 	}
 	cmd := exec.Command("/proc/self/fd/3")
 	cmd.ExtraFiles = []*os.File{f} // fd 3, still open when an emulator opens the path
-	return cmd.Run() == nil
+	return cmd.Run()
 }
 
 // minimalELF returns a static 64-bit little-endian ELF executable that runs
