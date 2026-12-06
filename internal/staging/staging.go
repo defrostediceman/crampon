@@ -282,17 +282,17 @@ depend() {
 
 start() {
 	ebegin "Growing the root file system"
-	root=
-	for arg in $(cat /proc/cmdline); do
-		case "$arg" in root=*) root=$(findfs "${arg#root=}") ;; esac
-	done
-	name=$(basename "$(readlink -f "$root")")
-	if [ -z "$root" ] || [ ! -r "/sys/class/block/$name/partition" ]; then
+	# The device mounted at /, by its device number: a UUID could also
+	# match another attached copy of the image.
+	sys=$(readlink -f "/sys/dev/block/$(mountpoint -d /)")
+	name=$(basename "$sys")
+	root=/dev/$name
+	if [ ! -r "$sys/partition" ] || [ ! -b "$root" ]; then
 		eend 1 "cannot find the root partition"
 		return 1
 	fi
-	part=$(cat "/sys/class/block/$name/partition")
-	disk=/dev/$(basename "$(readlink -f "/sys/class/block/$name/..")")
+	part=$(cat "$sys/partition")
+	disk=/dev/$(basename "$(dirname "$sys")")
 	out=$(growpart "$disk" "$part" 2>&1)
 	case $? in
 		0) resize2fs "$root" >/dev/null 2>&1 ;;
