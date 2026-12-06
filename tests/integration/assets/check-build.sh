@@ -11,4 +11,7 @@ test -L /etc/runlevels/default/sshd
 test -L /etc/runlevels/default/crampon-first-boot
 test "$(cat /etc/timezone)" = Europe/London
 grep -q 'nameserver 10.0.2.3' /etc/resolv.conf
+# Modes do not depend on the umask of whoever ran the build.
+test "$(stat -c %a /etc/resolv.conf)" = 644
+test "$(stat -c %a /home/operator/.config/app)" = 755
 echo "crampon build checks passed"

@@ -179,7 +179,7 @@ func Run(ctx context.Context, iso Isolation, o Options, ro RunOptions) error {
 // subordinate IDs that the invoking user cannot delete directly, so those are
 // removed from inside the same user namespace.
 func RemoveAll(iso Isolation, dir string) error {
-	err := os.RemoveAll(dir)
+	err := removeTree(dir)
 	if err == nil || !iso.Rootless {
 		return err
 	}

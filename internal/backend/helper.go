@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -50,10 +51,7 @@ func helper(args []string) error {
 		if len(args) != 2 || !filepath.IsAbs(args[1]) {
 			return errors.New("usage: remove ABSOLUTE-DIR")
 		}
-		if err := ensureNoMounts(args[1]); err != nil {
-			return err
-		}
-		return os.RemoveAll(args[1])
+		return removeTree(args[1])
 	default:
 		return fmt.Errorf("unknown helper command %q", args[0])
 	}
@@ -63,6 +61,8 @@ func helperBuild(optionsPath string) error {
 	if os.Getpid() != 1 {
 		return errors.New("the backend helper must run as PID 1 of its own PID namespace")
 	}
+	// Modes in the image must not depend on the invoking user's umask.
+	unix.Umask(0o022)
 	// Mounts made from here on must not propagate to the host.
 	if err := unix.Mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, ""); err != nil {
 		return fmt.Errorf("make mounts private: %w", err)
@@ -98,7 +98,16 @@ func killStrays() {
 }
 
 // mountsUnder lists the mount points at or beneath dir, deepest first.
+// mountinfo holds resolved paths, so dir is resolved before comparing.
 func mountsUnder(dir string) ([]string, error) {
+	resolved, err := filepath.EvalSymlinks(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	dir = resolved
 	b, err := os.ReadFile("/proc/self/mountinfo")
 	if err != nil {
 		return nil, err
@@ -152,8 +161,8 @@ func unmountAll(dir string) error {
 }
 
 // ensureNoMounts refuses to continue while anything is mounted at or beneath
-// dir. It guards every deletion: removing a directory with the host's /sys
-// bound inside it would delete host files.
+// dir. Removing a directory with the host's /sys bound inside it would delete
+// host files.
 func ensureNoMounts(dir string) error {
 	mounts, err := mountsUnder(dir)
 	if err != nil {
@@ -163,4 +172,75 @@ func ensureNoMounts(dir string) error {
 		return fmt.Errorf("refusing to continue: %s is still mounted", mounts[0])
 	}
 	return nil
+}
+
+// removeTree removes path and everything beneath it, like os.RemoveAll, but
+// never crosses into a mount: it fails, leaving the rest in place, if path or
+// any entry beneath it is a mount point. This holds even if the mountinfo
+// check were to miss a mount.
+func removeTree(path string) error {
+	info, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := ensureNoMounts(path); err != nil {
+		return err
+	}
+	parent, err := os.Lstat(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	return removeEntry(path, info, deviceOf(parent))
+}
+
+func removeEntry(path string, info fs.FileInfo, parentDev uint64) error {
+	mounted, err := isMountPoint(path, info, parentDev)
+	if err != nil {
+		return err
+	}
+	if mounted {
+		return fmt.Errorf("refusing to remove %s: it is a mount point", path)
+	}
+	if info.IsDir() {
+		entries, err := os.ReadDir(path)
+		if err != nil {
+			return err
+		}
+		for _, e := range entries {
+			child := filepath.Join(path, e.Name())
+			childInfo, err := os.Lstat(child)
+			if err != nil {
+				return err
+			}
+			if err := removeEntry(child, childInfo, deviceOf(info)); err != nil {
+				return err
+			}
+		}
+	}
+	return os.Remove(path)
+}
+
+// isMountPoint reports whether path is the root of a mount. statx reports
+// every mount, including a bind of a directory on the same file system; a
+// kernel without that (before 5.8) falls back to comparing devices.
+func isMountPoint(path string, info fs.FileInfo, parentDev uint64) (bool, error) {
+	var st unix.Statx_t
+	err := unix.Statx(unix.AT_FDCWD, path, unix.AT_SYMLINK_NOFOLLOW, unix.STATX_BASIC_STATS, &st)
+	if err == nil && st.Attributes_mask&unix.STATX_ATTR_MOUNT_ROOT != 0 {
+		return st.Attributes&unix.STATX_ATTR_MOUNT_ROOT != 0, nil
+	}
+	if err != nil && !errors.Is(err, unix.ENOSYS) {
+		return false, err
+	}
+	return deviceOf(info) != parentDev, nil
+}
+
+func deviceOf(info fs.FileInfo) uint64 {
+	if st, ok := info.Sys().(*syscall.Stat_t); ok {
+		return st.Dev
+	}
+	return 0
 }

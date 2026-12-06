@@ -67,6 +67,13 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 	if err != nil {
 		return err
 	}
+	// The backend compares mount points by resolved path.
+	resolved, err := filepath.EvalSymlinks(work)
+	if err != nil {
+		_ = os.Remove(work)
+		return err
+	}
+	work = resolved
 	defer func() {
 		if err := backend.RemoveAll(iso, work); err != nil {
 			fmt.Fprintf(opts.Stderr, "warning: could not remove work directory %s: %v\n", work, err)

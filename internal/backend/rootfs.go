@@ -37,7 +37,13 @@ type builder struct {
 // build runs every step inside the helper. The root file system directory is
 // always removed afterwards, but only once nothing is mounted inside it.
 func build(ctx context.Context, o *Options, log io.Writer) (err error) {
-	dir := filepath.Join(o.Work, "rootfs")
+	// Mount checks compare resolved paths, so work from the resolved one.
+	work, err := filepath.EvalSymlinks(o.Work)
+	if err != nil {
+		return err
+	}
+	o.Work = work
+	dir := filepath.Join(work, "rootfs")
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		return err
 	}
@@ -45,7 +51,7 @@ func build(ctx context.Context, o *Options, log io.Writer) (err error) {
 		killStrays()
 		cleanup := unmountAll(dir)
 		if cleanup == nil {
-			cleanup = os.RemoveAll(dir)
+			cleanup = removeTree(dir)
 		}
 		if err == nil {
 			err = cleanup
