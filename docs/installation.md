@@ -68,11 +68,12 @@ other one (`image.arch = "aarch64"` on an x86_64 host, or the reverse) runs
 the guest's programs, such as package scripts, `mkinitfs` and hooks, through
 QEMU user-mode emulation. That needs a binfmt_misc handler for the image's
 architecture registered with the `F` (fix binary) flag, so it works inside
-the build's chroot. Distribution QEMU user-mode packages register one:
+the build's chroot, and a statically linked emulator, which the chroot can
+run without the host's libraries. Distribution packages register one:
 
 ```sh
-sudo apt-get install qemu-user-binfmt   # current Debian and Ubuntu
-sudo apt-get install qemu-user-static   # older Debian and Ubuntu
+sudo apt-get install qemu-user-static   # Debian and Ubuntu that still have it
+sudo apt-get install qemu-user-binfmt   # newer Debian and Ubuntu, where qemu-user is static
 sudo dnf install qemu-user-static       # Fedora
 ```
 

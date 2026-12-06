@@ -418,7 +418,11 @@ func (b *builder) configureSystem() error {
 	if err != nil {
 		return err
 	}
-	return b.writeFile("etc/inittab", serialGetty(data, port), 0o644)
+	info, err := b.root.Stat("etc/inittab")
+	if err != nil {
+		return err
+	}
+	return b.writeFile("etc/inittab", serialGetty(data, port), info.Mode().Perm())
 }
 
 // serialGetty enables a getty on port in inittab: it uncomments the port's

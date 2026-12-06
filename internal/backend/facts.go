@@ -57,7 +57,8 @@ const (
 	// defaultInterfaces is the network configuration upstream prepares.
 	defaultInterfaces = "auto eth0\niface eth0 inet dhcp\n\npost-up /etc/network/if-post-up.d/*\npost-down /etc/network/if-post-down.d/*\n"
 
-	// serialPort is the serial console device enabled for --serial-console.
+	// serialPort is upstream's serial console device, on every architecture;
+	// Crampon's per-architecture port comes from the configuration.
 	serialPort = "ttyS0"
 )
 
