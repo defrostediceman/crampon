@@ -33,11 +33,11 @@ The resulting executable is `dist/crampon`.
 ## Image-build requirements
 
 Building an image needs these host utilities, found in `/usr/sbin`, `/usr/bin`,
-`/sbin` or `/bin`:
+`/sbin` or `/bin` or, failing those, in `PATH`:
 
 - `qemu-img` (Debian and Ubuntu: `qemu-utils`)
 - `sfdisk` (`fdisk` on Debian and Ubuntu, `util-linux` elsewhere)
-- `mkfs.ext4` from e2fsprogs 1.43 or later
+- `mkfs.ext4` (e2fsprogs 1.43 or later, for building from a directory)
 - `mkfs.fat` (`dosfstools`) and `mcopy` (`mtools`)
 
 No kernel module, mount, or block device is involved.

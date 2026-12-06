@@ -17,9 +17,9 @@ Crampon does not invoke `sudo` itself.
 
 ## Missing host utilities
 
-Before building, Crampon reports every required command it cannot find in
-`/usr/sbin`, `/usr/bin`, `/sbin` or `/bin`, and an `mkfs.ext4` too old to build
-from a directory. See [installation.md](installation.md) for the package list.
+Before building, Crampon reports every required command it cannot find, looking
+in `/usr/sbin`, `/usr/bin`, `/sbin` and `/bin` first and then in `PATH`. See
+[installation.md](installation.md) for the package list.
 
 ## Output directory already exists
 
@@ -50,11 +50,13 @@ supported repository model.
 A build never attaches or mounts the image on the host. Its processes and
 mounts live in private namespaces and end with the build, however it stops,
 so a failed or killed build cannot leave mounts or block devices behind.
-SIGINT or SIGTERM stops a build within moments; a second signal kills it at
-once. Crampon then removes its work directory (`.crampon-work-*` beside the
-output directory). Only if Crampon itself is killed with SIGKILL can that
-directory remain; a rootless build's directory may contain files owned by
-subordinate IDs, which `podman unshare rm -rf <dir>` or root can remove.
+
+SIGINT, SIGTERM or SIGHUP (closing the terminal) stops a build within moments
+and removes its work directory (`.crampon-work-*` beside the output
+directory). A second signal ends Crampon at once, as SIGKILL does. The build
+then notices, stops and removes the image's root file system by itself, but
+the rest of the work directory (staged inputs, a few megabytes) remains;
+remove it with `rm -r`.
 
 ## Boot testing
 

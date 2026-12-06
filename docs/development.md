@@ -68,3 +68,13 @@ the expectation, then run an image build and boot test.
 
 Auto-merge needs "Allow auto-merge" enabled for the repository and the checks
 marked as required on `main`.
+
+## Releases
+
+Pushing a `vX.Y.Z` or `vX.Y.Z-rc.N` tag runs the release workflow: the full
+checks, the release build, publication as a pre-release, and a smoke test that
+installs the published binary through the repository's action, builds an
+image and boots it. A final release (no `-rc` suffix) is then promoted to the
+latest release; one whose smoke test fails stays a pre-release. Release
+candidates are tagged on a branch before it merges; final releases from
+`main`.
