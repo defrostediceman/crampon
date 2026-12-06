@@ -110,8 +110,8 @@ runs:
         packages=()
         if [[ "$BOOT_TEST" == true ]]; then
           case "$ARCH" in
-            x86_64) packages+=(qemu-system-x86 ovmf) ;;
-            aarch64) packages+=(qemu-system-arm qemu-efi-aarch64) ;;
+            x86_64) packages+=(qemu-system-x86 ovmf qemu-utils) ;;
+            aarch64) packages+=(qemu-system-arm qemu-efi-aarch64 qemu-utils) ;;
           esac
         fi
         cross=false

@@ -54,8 +54,8 @@ default = ["qemu-guest-agent"]
 | --- | --- | --- |
 | `name` | required | Filename-safe artefact name. |
 | `output_dir` | `dist/<name>` | Fresh artefact directory; relative paths use the TOML directory. |
-| `format` | `qcow2` | `qcow2` or `raw`. |
-| `size` | `2GiB` | Positive bytes, `MiB`, or `GiB`; minimum 1 GiB. |
+| `format` | `qcow2` | `qcow2` or `raw` (QEMU/KVM, Proxmox), `vmdk` (VMware), `vhdx` (Hyper-V), `vhd` (fixed size, for Azure) or `vdi` (VirtualBox). The image file is `disk.<format>`. |
+| `size` | `2GiB` | Positive bytes, `MiB`, or `GiB`; minimum 1 GiB, a multiple of 512 bytes, and of 1 MiB for `vhd`. |
 | `arch` | `x86_64` | `x86_64` or `aarch64`. Building for the other architecture than the host's needs binfmt_misc emulation; see [installation](installation.md#other-architectures). |
 
 ## Alpine and kernel
@@ -73,6 +73,7 @@ kernel pins are documented in
 | `boot.serial_console` | `false` | Configure GRUB, the kernel, and a getty for the serial port: `ttyS0` on x86_64, `ttyAMA0` (QEMU `virt`'s PL011) on aarch64. |
 | `system.hostname` | image name when valid | Short guest hostname. |
 | `system.timezone` | `UTC` | IANA timezone, for example `Europe/London`; non-UTC adds `tzdata`. |
+| `system.grow_root` | `false` | Grow the root partition and file system to fill the disk at every boot (adds `cloud-utils-growpart`, from the `community` repository, and `e2fsprogs-extra`), so one small image suits any disk size. |
 
 The boot profile creates GPT with a 512 MiB FAT32 EFI System Partition and one
 ext4 root partition. GRUB is installed at the removable-media fallback path

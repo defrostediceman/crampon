@@ -21,6 +21,7 @@ serial_console = true
 [system]
 hostname = "crampon-full"
 timezone = "Europe/London"
+grow_root = true
 
 [network]
 mode = "static"

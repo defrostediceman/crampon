@@ -35,10 +35,18 @@ login_prompt='[A-Za-z0-9-]+ login:'
 # Optional extended regex that must also appear on the console, e.g. a
 # first-boot script's output.
 expect=${CRAMPON_BOOT_EXPECT:-}
+# The format follows the file extension; vhd is qemu's vpc.
 case "$image" in
     *.raw) format=raw ;;
+    *.vmdk) format=vmdk ;;
+    *.vhdx) format=vhdx ;;
+    *.vhd) format=vpc ;;
+    *.vdi) format=vdi ;;
     *) format=qcow2 ;;
 esac
+# The working copy is enlarged before booting, as a VM's disk often is, so an
+# image that grows its root file system has room to (empty to skip).
+grow=${CRAMPON_BOOT_GROW-1G}
 
 for required in "$image" "$ovmf_code" "$ovmf_vars"; do
     if [[ ! -r "$required" ]]; then
@@ -60,6 +68,11 @@ cleanup() {
 }
 trap cleanup EXIT
 cp --reflink=auto -- "$image" "$work/disk.img"
+if [[ -n "$grow" ]]; then
+    if ! command -v qemu-img >/dev/null || ! qemu-img resize -q -f "$format" "$work/disk.img" "+$grow" 2>/dev/null; then
+        echo "boot test: not enlarging the $format disk" >&2
+    fi
+fi
 cp -- "$ovmf_vars" "$work/OVMF_VARS.fd"
 
 set +e

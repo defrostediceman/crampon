@@ -88,6 +88,14 @@ func Prepare(root string, cfg *config.Config, branch string) (*Result, error) {
 			return nil, err
 		}
 	}
+	if cfg.System.GrowRoot {
+		if err := os.MkdirAll(filepath.Join(r.Skeleton, "etc", "init.d"), 0o755); err != nil {
+			return nil, err
+		}
+		if err := os.WriteFile(filepath.Join(r.Skeleton, "etc", "init.d", "crampon-growroot"), []byte(growRootService), 0o755); err != nil {
+			return nil, err
+		}
+	}
 	r.Repositories = filepath.Join(root, "repositories")
 	var repos strings.Builder
 	for _, name := range cfg.Alpine.Repositories {
@@ -176,6 +184,9 @@ func renderGuestScript(c *config.Config) string {
 	}
 	if c.SSH.Enabled {
 		b.WriteString("rc-update add sshd default\n")
+	}
+	if c.System.GrowRoot {
+		b.WriteString("rc-update add crampon-growroot boot\n")
 	}
 	for i := range c.Hooks.Build {
 		// The backend kills anything a hook leaves running before it unmounts.
@@ -267,3 +278,37 @@ func stageFirstBoot(root string, cfg *config.Config, inputs []Input) error {
 	service := "#!/sbin/openrc-run\nname=\"Crampon first boot\"\ncommand=/usr/libexec/crampon/first-boot-runner\ncommand_background=no\n\ndepend() {\n" + depend + "}\n"
 	return os.WriteFile(filepath.Join(initDir, "crampon-first-boot"), []byte(service), 0o755)
 }
+
+// growRootService grows the root partition to the end of its disk and the
+// ext4 file system to fill it, online, at every boot; growpart reports
+// NOCHANGE once there is nothing to grow.
+const growRootService = `#!/sbin/openrc-run
+description="Grow the root partition and file system to fill the disk"
+
+depend() {
+	need root
+	before localmount
+}
+
+start() {
+	ebegin "Growing the root file system"
+	# The device mounted at /, by its device number: a UUID could also
+	# match another attached copy of the image.
+	sys=$(readlink -f "/sys/dev/block/$(mountpoint -d /)")
+	name=$(basename "$sys")
+	root=/dev/$name
+	if [ ! -r "$sys/partition" ] || [ ! -b "$root" ]; then
+		eend 1 "cannot find the root partition"
+		return 1
+	fi
+	part=$(cat "$sys/partition")
+	disk=/dev/$(basename "$(dirname "$sys")")
+	out=$(growpart "$disk" "$part" 2>&1)
+	case $? in
+		0) resize2fs "$root" >/dev/null 2>&1 ;;
+		1) case "$out" in NOCHANGE*) ;; *) eend 1 "$out"; return 1 ;; esac ;;
+		*) eend 1 "$out"; return 1 ;;
+	esac
+	eend $?
+}
+`
