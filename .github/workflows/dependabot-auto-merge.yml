@@ -1,9 +1,7 @@
 name: Dependabot auto-merge
 
-# Turns on auto-merge for Dependabot's patch and minor updates; they merge once
-# the required checks (unit tests, lint, and an image build and boot on
-# Ubuntu) pass. Major updates wait for a human. Needs "Allow auto-merge" and
-# required status checks on main; without them this only warns.
+# Dependabot's patch and minor updates merge once the required checks pass;
+# anything else, digest-only updates included, waits for a human.
 
 on: pull_request
 
@@ -13,12 +11,12 @@ permissions:
 
 jobs:
   auto-merge:
-    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    if: github.actor == 'dependabot[bot]'
     runs-on: ubuntu-latest
     steps:
       - id: metadata
         uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
-      - if: steps.metadata.outputs.update-type != 'version-update:semver-major'
+      - if: contains(fromJSON('["version-update:semver-patch", "version-update:semver-minor"]'), steps.metadata.outputs.update-type)
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.html_url }}

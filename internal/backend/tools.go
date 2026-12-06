@@ -25,7 +25,7 @@ func (b *builder) installTools() error { return b.installRoot("tools", toolPacka
 
 // installRoot installs packages into an Alpine root named name inside the
 // work directory, for the host's architecture, and prepares it for commands
-// (toolCmd): /proc, a private /dev, and the work directory bound at /work.
+// (toolCmd): a private /dev and the work directory bound at /work.
 func (b *builder) installRoot(name string, packages []string) error {
 	dir := filepath.Join(b.o.Work, name)
 	if err := os.MkdirAll(filepath.Join(dir, "etc/apk/keys"), 0o755); err != nil {
@@ -47,8 +47,10 @@ func (b *builder) installRoot(name string, packages []string) error {
 		return err
 	}
 	// Mount only on real directories: a symlink from a package must not
-	// redirect a mount.
-	for _, d := range []string{"proc", "dev", strings.TrimPrefix(toolsWork, "/")} {
+	// redirect a mount. There is deliberately no /proc: through
+	// /proc/1/root, a path an image names (a qcow2 backing file, a VMDK
+	// extent) would reach the host's files.
+	for _, d := range []string{"dev", strings.TrimPrefix(toolsWork, "/")} {
 		p := filepath.Join(dir, d)
 		if err := os.Mkdir(p, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
 			return err
@@ -56,9 +58,6 @@ func (b *builder) installRoot(name string, packages []string) error {
 		if info, err := os.Lstat(p); err != nil || !info.IsDir() {
 			return fmt.Errorf("%s root /%s is not a directory", name, d)
 		}
-	}
-	if err := unix.Mount("proc", filepath.Join(dir, "proc"), "proc", unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, ""); err != nil {
-		return fmt.Errorf("mount /proc: %w", err)
 	}
 	if err := mountDev(filepath.Join(dir, "dev")); err != nil {
 		return err

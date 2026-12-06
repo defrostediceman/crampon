@@ -192,10 +192,15 @@ func parseLayout(out []byte) (*partitionTable, error) {
 // as they are when packages install onto a mounted ESP.
 func (b *builder) buildESP(image, boot string, size uint64) error {
 	err := filepath.WalkDir(boot, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.Type()&fs.ModeSymlink == 0 {
+		if err != nil || d.Type().IsRegular() || d.IsDir() {
 			return err
 		}
-		fmt.Fprintf(b.log, "skipping symlink %s: FAT cannot store it\n", strings.TrimPrefix(p, filepath.Dir(boot)))
+		name := strings.TrimPrefix(p, filepath.Dir(boot))
+		if d.Type()&fs.ModeSymlink == 0 {
+			// mcopy would copy a device's contents into the ESP.
+			return fmt.Errorf("%s is not a regular file or directory", name)
+		}
+		fmt.Fprintf(b.log, "skipping symlink %s: FAT cannot store it\n", name)
 		return os.Remove(p)
 	})
 	if err != nil {

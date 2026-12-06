@@ -199,7 +199,9 @@ func startHelper(iso Isolation, args []string, stderr io.Writer) (*exec.Cmd, *os
 		return nil, nil, err
 	}
 	defer aliveR.Close()
-	attr := &syscall.SysProcAttr{Cloneflags: syscall.CLONE_NEWNS | syscall.CLONE_NEWPID, Setpgid: true}
+	// A session of its own: build code gets no controlling terminal through
+	// which to type into the user's.
+	attr := &syscall.SysProcAttr{Cloneflags: syscall.CLONE_NEWNS | syscall.CLONE_NEWPID, Setsid: true}
 	argv := append([]string{HelperCommand}, args...)
 	extra := []*os.File{aliveR} // fd 3
 	var ready *os.File

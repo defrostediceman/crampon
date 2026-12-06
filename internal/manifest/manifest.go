@@ -2,6 +2,7 @@
 package manifest
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -101,13 +102,12 @@ func New(frontend string, cfg *config.Config, res alpine.Resolution, inputs []st
 // kernel release and root UUID; a container image (bootable false) has
 // neither.
 func ReadGuestReport(path string, bootable bool) (Guest, error) {
-	f, err := os.Open(path)
+	data, err := readGuestFile(path, 64<<10)
 	if err != nil {
 		return Guest{}, err
 	}
-	defer f.Close()
 	var report Guest
-	decoder := json.NewDecoder(io.LimitReader(f, 64<<10))
+	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&report); err != nil {
 		return Guest{}, fmt.Errorf("decode guest report: %w", err)
@@ -171,7 +171,7 @@ func hashFile(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 func ReadPackages(path string) ([]string, error) {
-	b, err := os.ReadFile(path)
+	b, err := readGuestFile(path, 1<<20)
 	if err != nil {
 		return nil, err
 	}
@@ -183,4 +183,20 @@ func ReadPackages(path string) ([]string, error) {
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+// readGuestFile reads a file the guest wrote: a regular file, not followed
+// through a symlink, opened without blocking (a FIFO), at most limit bytes.
+func readGuestFile(path string, limit int64) ([]byte, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if info, err := f.Stat(); err != nil {
+		return nil, err
+	} else if !info.Mode().IsRegular() || info.Size() > limit {
+		return nil, fmt.Errorf("%s is not a regular file of at most %d bytes", filepath.Base(path), limit)
+	}
+	return io.ReadAll(io.LimitReader(f, limit))
 }

@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"testing"
@@ -287,5 +288,22 @@ func TestWriteOCIKeepsLinksAndOwners(t *testing.T) {
 	}
 	if _, _, err := b.writeLayer(dir, filepath.Join(work, "wh.tar.gz")); err == nil || !strings.Contains(err.Error(), "whiteout") {
 		t.Fatalf("want the whiteout refusal, got %v", err)
+	}
+}
+
+func TestConsoleWatch(t *testing.T) {
+	c := &consoleWatch{expect: regexp.MustCompile(`FIRST-BOOT-OK`)}
+	_, _ = c.Write([]byte("Linux version 7.3.7-1-virt (builder)\nweb-01 lo"))
+	_, _ = c.Write([]byte("gin: "))
+	if c.passed() {
+		t.Fatal("passed before the expected output")
+	}
+	flood := bytes.Repeat([]byte("x"), consoleTail)
+	for range 8 {
+		_, _ = c.Write(flood)
+	}
+	_, _ = c.Write([]byte("FIRST-BOOT-OK\n"))
+	if !c.passed() || len(c.last()) > consoleTail+64 || !bytes.Contains(c.first(), []byte("Linux version")) {
+		t.Fatalf("passed=%v tail=%d", c.passed(), len(c.last()))
 	}
 }

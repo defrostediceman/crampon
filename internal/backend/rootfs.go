@@ -23,7 +23,7 @@ import (
 var guestEnv = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C", "LC_ALL=C", "HOME=/root"}
 
 // devNodes are bound from the host into the chroot's private /dev.
-var devNodes = []string{"null", "zero", "full", "random", "urandom", "tty"}
+var devNodes = []string{"null", "zero", "full", "random", "urandom"}
 
 type builder struct {
 	ctx      context.Context
@@ -571,6 +571,9 @@ func (b *builder) runScript() error {
 	if b.o.Script == "" {
 		return nil
 	}
+	// Nothing a package script left running may swap /mnt between the check
+	// and the mount.
+	killStrays()
 	mnt, err := b.mountpoint("mnt")
 	if err != nil {
 		return err
@@ -635,6 +638,11 @@ func grubConfig(flavour, rootUUID, args string) string {
 }
 
 func (b *builder) finish() error {
+	// Nothing is deleted below while anything runs or is mounted in the image.
+	killStrays()
+	if err := unmountAll(b.dir); err != nil {
+		return err
+	}
 	if err := b.root.Remove(grubTriggerConf); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
