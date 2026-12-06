@@ -148,6 +148,9 @@ func TestSerialGetty(t *testing.T) {
 	if got := string(serialGetty([]byte(inittab), "ttyS0")); !strings.Contains(got, "\nttyS0::respawn:/sbin/getty -L 0 ttyS0 vt100\n") {
 		t.Fatalf("ttyS0: %q", got)
 	}
+	if got := string(serialGetty([]byte(inittab), "hvc0")); !strings.HasSuffix(got, "\nhvc0::respawn:/sbin/getty -L 0 hvc0 vt100\n") {
+		t.Fatalf("hvc0: %q", got)
+	}
 	if got := string(serialGetty([]byte(inittab), "ttyAMA0")); !strings.HasSuffix(got, "#ttyS0::respawn:/sbin/getty -L 0 ttyS0 vt100\nttyAMA0::respawn:/sbin/getty -L 0 ttyAMA0 vt100\n") {
 		t.Fatalf("ttyAMA0: %q", got)
 	}

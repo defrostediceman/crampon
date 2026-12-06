@@ -111,7 +111,7 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 		KernelPackage:     kernelPackage(cfg),
 		KernelArgs:        cfg.KernelArgs(),
 		InitfsFeatures:    cfg.Kernel.InitramfsFeatures,
-		SerialPort:        cfg.SerialPort(),
+		Consoles:          cfg.Consoles(),
 		Packages:          cfg.EffectivePackages(),
 		SkeletonDir:       stage.Skeleton,
 		Script:            stage.GuestScript,

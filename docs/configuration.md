@@ -71,6 +71,7 @@ kernel pins are documented in
 | `boot.mode` | `uefi` | Only `uefi` is supported. |
 | `boot.loader` | `grub` | Only `grub` is supported. |
 | `boot.serial_console` | `false` | Configure GRUB, the kernel, and a getty for the serial port: `ttyS0` on x86_64, `ttyAMA0` (QEMU `virt`'s PL011) on aarch64. |
+| `boot.virtio_console` | `false` | A getty and the kernel console on the first virtio console, `hvc0`: the console `systemd-vmspawn` (and so spawnah) and libvirt's virtio console show. Needs the `virt` kernel, which builds the virtio console in. With `serial_console` too, both get a getty and `hvc0` is `/dev/console`, so boot messages and anything written to `/dev/console` (such as a first-boot script's output) appear only there. A VM without a virtio console device then has no console output, and setting either option stops output to the screen (`tty0`). |
 | `system.hostname` | image name when valid | Short guest hostname. |
 | `system.timezone` | `UTC` | IANA timezone, for example `Europe/London`; non-UTC adds `tzdata`. |
 | `system.grow_root` | `false` | Grow the root partition and file system to fill the disk at every boot (adds `cloud-utils-growpart`, from the `community` repository, and `e2fsprogs-extra`), so one small image suits any disk size. |

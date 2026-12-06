@@ -61,7 +61,7 @@ type Options struct {
 	KernelPackage  string   `json:"kernel_package"`  // APK constraint for the kernel package
 	KernelArgs     string   `json:"kernel_args"`     // kernel arguments after root=UUID=...
 	InitfsFeatures []string `json:"initfs_features"` // --initfs-features
-	SerialPort     string   `json:"serial_port"`     // --serial-console port, such as ttyS0; "" for none
+	Consoles       []string `json:"consoles"`        // devices that get a getty, such as ttyS0 (--serial-console) or hvc0
 	Packages       []string `json:"packages"`        // --packages
 	SkeletonDir    string   `json:"skeleton_dir"`    // --fs-skel-dir
 	Script         string   `json:"script"`          // <script>, run in the chroot (--script-chroot)
