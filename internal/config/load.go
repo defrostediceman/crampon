@@ -219,6 +219,9 @@ func validate(c *Config) error {
 	}
 	// The kernel opens its console before any module loads, and only the virt
 	// kernel builds the virtio console in (lts and stable have it as a module).
+	if c.Boot.ConsoleAutologin && len(c.Consoles()) == 0 {
+		add("boot.console_autologin: needs boot.serial_console or boot.virtio_console")
+	}
 	if c.Boot.VirtioConsole && c.Kernel.Flavour != "virt" {
 		add("boot.virtio_console: needs kernel.flavour = \"virt\"")
 	}

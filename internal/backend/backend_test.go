@@ -148,15 +148,26 @@ func TestImageWritesFollowGuestSymlinks(t *testing.T) {
 	}
 }
 
-func TestSerialGetty(t *testing.T) {
-	inittab := "tty1::respawn:/sbin/getty 38400 tty1\n#ttyS0::respawn:/sbin/getty -L 0 ttyS0 vt100\n"
-	if got := string(serialGetty([]byte(inittab), "ttyS0")); !strings.Contains(got, "\nttyS0::respawn:/sbin/getty -L 0 ttyS0 vt100\n") {
+func TestSerialGettyAutologin(t *testing.T) {
+	inittab := "#ttyS0::respawn:/sbin/getty -L 115200 ttyS0 vt100\n"
+	want := "ttyS0::respawn:/sbin/getty -n -l /usr/libexec/crampon/autologin -L 0 ttyS0 vt100"
+	if got := string(serialGetty([]byte(inittab), "ttyS0", true)); strings.Count(got, "ttyS0::") != 1 || !strings.Contains(got, want+"\n") {
 		t.Fatalf("ttyS0: %q", got)
 	}
-	if got := string(serialGetty([]byte(inittab), "hvc0")); !strings.HasSuffix(got, "\nhvc0::respawn:/sbin/getty -L 0 hvc0 vt100\n") {
+	if got := string(serialGetty([]byte(inittab), "hvc0", true)); !strings.HasSuffix(got, "hvc0::respawn:/sbin/getty -n -l /usr/libexec/crampon/autologin -L 0 hvc0 vt100\n") {
 		t.Fatalf("hvc0: %q", got)
 	}
-	if got := string(serialGetty([]byte(inittab), "ttyAMA0")); !strings.HasSuffix(got, "#ttyS0::respawn:/sbin/getty -L 0 ttyS0 vt100\nttyAMA0::respawn:/sbin/getty -L 0 ttyAMA0 vt100\n") {
+}
+
+func TestSerialGetty(t *testing.T) {
+	inittab := "tty1::respawn:/sbin/getty 38400 tty1\n#ttyS0::respawn:/sbin/getty -L 0 ttyS0 vt100\n"
+	if got := string(serialGetty([]byte(inittab), "ttyS0", false)); !strings.Contains(got, "\nttyS0::respawn:/sbin/getty -L 0 ttyS0 vt100\n") {
+		t.Fatalf("ttyS0: %q", got)
+	}
+	if got := string(serialGetty([]byte(inittab), "hvc0", false)); !strings.HasSuffix(got, "\nhvc0::respawn:/sbin/getty -L 0 hvc0 vt100\n") {
+		t.Fatalf("hvc0: %q", got)
+	}
+	if got := string(serialGetty([]byte(inittab), "ttyAMA0", false)); !strings.HasSuffix(got, "#ttyS0::respawn:/sbin/getty -L 0 ttyS0 vt100\nttyAMA0::respawn:/sbin/getty -L 0 ttyAMA0 vt100\n") {
 		t.Fatalf("ttyAMA0: %q", got)
 	}
 }

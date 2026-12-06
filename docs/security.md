@@ -34,7 +34,10 @@ records what was built, but it is not a package lockfile and Crampon does not
 promise byte-for-byte reproducibility or offline builds.
 
 Published base images contain no SSH host private keys, DHCP leases, Crampon
-first-boot completion markers, or retained random seed. SSH host identity is
+first-boot completion markers, or retained random seed. Root's password is
+locked (`*`, as in Alpine's own cloud and container images) unless a build hook
+sets one, and SSH does not permit root logins; `boot.console_autologin`
+deliberately gives anyone on the VM's console a root shell. SSH host identity is
 created by the running guest. Inline file contents, key files, and hook
 environments are not copied into ordinary Crampon logs.
 

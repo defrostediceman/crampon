@@ -205,11 +205,13 @@ func renderGuestScript(c *config.Config) string {
 		fmt.Fprintf(&b, "timeout -k 5 %d /bin/sh /mnt/build-%03d.sh || { echo 'Crampon: build hook %d failed or timed out' >&2; exit 1; }\n", c.Hooks.TimeoutSeconds, i, i)
 	}
 	b.WriteString(renderResolvConf(c))
+	// As in Alpine's own cloud and container images, root has no empty
+	// password: it is locked unless a build hook set one. Console autologin
+	// (boot.console_autologin) does not need it.
+	b.WriteString("sed -i 's/^root::/root:*:/' /etc/shadow\n")
 	if c.IsContainer() {
-		// A container image has no root partition, kernel or boot loader. As
-		// in Alpine's own images, root gets no empty password (a hook may
-		// still set one).
-		b.WriteString("root_uuid=\nsed -i 's/^root::/root:*:/' /etc/shadow\n")
+		// A container image has no root partition, kernel or boot loader.
+		b.WriteString("root_uuid=\n")
 	} else {
 		// The backend installs GRUB with the same command line; grub-mkconfig
 		// in the running guest reads it from /etc/default/grub on kernel
