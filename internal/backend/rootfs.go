@@ -463,10 +463,42 @@ func (b *builder) enableServices() error {
 }
 
 func (b *builder) installPackages() error {
-	if len(b.o.Packages) == 0 {
+	// GRUB's package trigger runs update-grub, which cannot find the root
+	// device during the build: its failure would make every later apk command,
+	// including those in build hooks, report an error. Alpine's own switch
+	// turns it off until finish removes it again.
+	if err := b.writeFile(grubTriggerConf, []byte("disable_trigger=1\n"), 0o644); err != nil {
+		return err
+	}
+	if len(b.o.Packages) > 0 {
+		if err := b.apk(append([]string{"add"}, b.o.Packages...)...); err != nil {
+			return err
+		}
+	}
+	return b.copyIndexes()
+}
+
+// copyIndexes gives the guest the package indexes apk fetched into the
+// package cache, which apk otherwise keeps in the guest's /var/cache/apk, so
+// apk in build hooks works as it does without the cache. finish removes them.
+func (b *builder) copyIndexes() error {
+	if b.o.GuestCache == "" {
 		return nil
 	}
-	return b.apk(append([]string{"add"}, b.o.Packages...)...)
+	indexes, err := filepath.Glob(filepath.Join(b.o.GuestCache, "APKINDEX.*.tar.gz"))
+	if err != nil {
+		return err
+	}
+	for _, index := range indexes {
+		data, err := os.ReadFile(index)
+		if err != nil {
+			return err
+		}
+		if err := b.writeFile("var/cache/apk/"+filepath.Base(index), data, 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // copySkeleton copies the staged files into the image. New directories get
@@ -576,6 +608,9 @@ func grubConfig(flavour, rootUUID, args string) string {
 }
 
 func (b *builder) finish() error {
+	if err := b.root.Remove(grubTriggerConf); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
 	if data, err := b.root.ReadFile("etc/resolv.conf"); err == nil && strings.Contains(string(data), resolvConfMark) {
 		if err := b.writeFile("etc/resolv.conf", []byte(defaultResolvConf), 0o644); err != nil {
 			return err

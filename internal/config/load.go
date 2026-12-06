@@ -30,7 +30,7 @@ var (
 	// linux-pam, linux-headers) are ordinary packages.
 	kernelPackageRE = regexp.MustCompile(`^linux-(virt|lts|stable|edge|rpi[0-9]*)$`)
 	versionRE       = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9+_.~-]*-r[0-9]+$`)
-	reservedPaths   = []string{"/boot", "/dev", "/proc", "/run", "/sys", "/mnt", "/etc/apk", "/etc/passwd", "/etc/group", "/etc/shadow", "/etc/hostname", "/etc/network", "/etc/ssh", "/etc/localtime", "/etc/timezone", "/etc/alpine-release", "/etc/default/grub", "/etc/init.d/crampon-first-boot", "/usr/libexec/crampon", "/var/lib/crampon"}
+	reservedPaths   = []string{"/boot", "/dev", "/proc", "/run", "/sys", "/mnt", "/etc/apk", "/etc/passwd", "/etc/group", "/etc/shadow", "/etc/hostname", "/etc/network", "/etc/ssh", "/etc/localtime", "/etc/timezone", "/etc/alpine-release", "/etc/default/grub", "/etc/update-grub.conf", "/etc/init.d/crampon-first-boot", "/usr/libexec/crampon", "/var/lib/crampon"}
 )
 
 // Guest IDs are limited to the 65536 IDs a rootless build maps; ordinary users
