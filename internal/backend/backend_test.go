@@ -142,3 +142,43 @@ func TestImageWritesFollowGuestSymlinks(t *testing.T) {
 		t.Fatal("symlink loop was accepted")
 	}
 }
+
+func TestSerialGetty(t *testing.T) {
+	inittab := "tty1::respawn:/sbin/getty 38400 tty1\n#ttyS0::respawn:/sbin/getty -L 0 ttyS0 vt100\n"
+	got, err := serialGetty([]byte(inittab), "ttyS0")
+	if err != nil || !strings.Contains(string(got), "\nttyS0::respawn:/sbin/getty -L 0 ttyS0 vt100\n") {
+		t.Fatalf("ttyS0: %q %v", got, err)
+	}
+	got, err = serialGetty([]byte(inittab), "ttyAMA0")
+	if err != nil || !strings.HasSuffix(string(got), "#ttyS0::respawn:/sbin/getty -L 0 ttyS0 vt100\nttyAMA0::respawn:/sbin/getty -L 0 ttyAMA0 vt100\n") {
+		t.Fatalf("ttyAMA0: %q %v", got, err)
+	}
+	if _, err := serialGetty([]byte("tty1::respawn:/sbin/getty 38400 tty1\n"), "ttyAMA0"); err == nil {
+		t.Fatal("want an error without a template line")
+	}
+}
+
+func TestEmulated(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, data string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("status", "enabled\n")
+	write("qemu-aarch64", "enabled\ninterpreter /usr/bin/qemu-aarch64-static\nflags: F\noffset 0\nmagic 7f454c460201010000000000000000000200b700\nmask ffffffffffffff00fffffffffffffffffeffffff\n")
+	write("qemu-riscv64", "enabled\ninterpreter /usr/bin/qemu-riscv64\nflags: \noffset 0\nmagic 7f454c460201010000000000000000000200f300\n")
+	if !emulated(dir, elfMachines["aarch64"]) {
+		t.Fatal("aarch64 handler with F flag not found")
+	}
+	if emulated(dir, elfMachines["x86_64"]) {
+		t.Fatal("no x86_64 handler is registered")
+	}
+	if emulated(dir, 0xf3) {
+		t.Fatal("a handler without the F flag must not count")
+	}
+	write("status", "disabled\n")
+	if emulated(dir, elfMachines["aarch64"]) {
+		t.Fatal("binfmt_misc is disabled")
+	}
+}

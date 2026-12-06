@@ -27,6 +27,7 @@ build:
 [group('ci')]
 build-all:
     ARCH=amd64 just build
+    ARCH=arm64 just build
 
 [group('dev')]
 build-local:

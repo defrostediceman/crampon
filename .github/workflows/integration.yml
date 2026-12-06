@@ -16,21 +16,32 @@ concurrency:
 jobs:
   image:
     name: build & boot (${{ matrix.name }})
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         include:
           - name: minimal
+            runner: ubuntu-latest
             config: examples/minimal.toml
             expect: ""
           - name: full
+            runner: ubuntu-latest
             config: tests/integration/full.toml
             expect: CRAMPON-FIRST-BOOT-OK
           - name: raw
+            runner: ubuntu-latest
             config: tests/integration/raw.toml
             expect: ""
+          - name: aarch64
+            runner: ubuntu-24.04-arm
+            config: tests/integration/aarch64.toml
+            expect: CRAMPON-FIRST-BOOT-OK
+          - name: aarch64 on x86_64
+            runner: ubuntu-latest
+            config: tests/integration/aarch64.toml
+            expect: CRAMPON-FIRST-BOOT-OK
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Build and boot with the repository's action
@@ -39,3 +50,4 @@ jobs:
           version: source
           config: ${{ matrix.config }}
           boot-expect: ${{ matrix.expect }}
+          boot-timeout: "900"

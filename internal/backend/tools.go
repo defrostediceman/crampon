@@ -6,7 +6,6 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"syscall"
 
@@ -21,18 +20,6 @@ var toolPackages = []string{"busybox", "e2fsprogs", "dosfstools", "mtools", "sfd
 
 // toolsWork is where the work directory appears inside the tools root.
 const toolsWork = "/work"
-
-// HostArch returns this host's Alpine architecture name, or "" if Alpine has
-// no build for it.
-func HostArch() string {
-	switch runtime.GOARCH {
-	case "amd64":
-		return "x86_64"
-	case "arm64":
-		return "aarch64"
-	}
-	return ""
-}
 
 // installTools installs the image tools into their own Alpine root inside the
 // work directory, for the host's architecture, and prepares it for commands:

@@ -20,7 +20,9 @@ package backend
 //   - GRUB is installed (upstream writes startup.nsh for the EFI shell), and
 //     the initramfs is regenerated after configuration;
 //   - skeleton files never change the owner, group or mode of directories
-//     that already exist in the image (Crampon's former adapter patch).
+//     that already exist in the image (Crampon's former adapter patch);
+//   - the serial console on aarch64 is ttyAMA0 (QEMU virt's PL011), where
+//     upstream uses ttyS0 on every architecture.
 
 const (
 	// basePackage is installed with --initdb (upstream: "Installing base system").
@@ -58,6 +60,16 @@ const (
 	// serialPort is the serial console device enabled for --serial-console.
 	serialPort = "ttyS0"
 )
+
+// efiTarget is GRUB's UEFI platform and the removable-media loader path
+// (EFI/BOOT/<Loader>) for an architecture. These are Crampon's: upstream
+// writes startup.nsh rather than installing GRUB.
+type efiTarget struct{ Platform, Loader string }
+
+var efiTargets = map[string]efiTarget{
+	"x86_64":  {Platform: "x86_64-efi", Loader: "BOOTX64.EFI"},
+	"aarch64": {Platform: "arm64-efi", Loader: "BOOTAA64.EFI"},
+}
 
 // fsProgs are the guest file system tools: e2fsprogs for ext4 and dosfstools
 // for the EFI system partition.

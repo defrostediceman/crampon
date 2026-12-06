@@ -7,8 +7,9 @@ safe output handling, and a record of how each image was built.
 Its image backend follows [`alpine-make-vm-image`](https://github.com/alpinelinux/alpine-make-vm-image)
 step by step, but never attaches or mounts the image: the root file system is
 built in a directory inside private namespaces and the disk is assembled from
-it. Builds need no NBD module, run without root where the host allows user
-namespaces, and cannot leave mounts or block devices behind.
+it. Builds need no NBD module and no image tools on the host (they are
+installed from Alpine for each build), run without root where the host allows
+user namespaces, and cannot leave mounts or block devices behind.
 
 ```sh
 crampon validate examples/minimal.toml
@@ -19,8 +20,14 @@ In GitHub Actions, the repository's action builds and boot-tests an image on
 an Ubuntu runner; see [docs/github-action.md](docs/github-action.md).
 
 A successful build produces a fresh artefact directory containing the disk
-image, `manifest.json`, and `SHA256SUMS`. Crampon targets Linux x86_64 hosts
-and Alpine x86_64 guests using GPT, UEFI, GRUB, and an ext4 root filesystem.
+image, `manifest.json`, and `SHA256SUMS`. Images use GPT, UEFI, GRUB, and an
+ext4 root filesystem.
+
+| Build host | Images |
+| --- | --- |
+| Linux x86_64 | x86_64; aarch64 with binfmt_misc emulation (`qemu-user-static`) |
+| Linux aarch64 | aarch64; x86_64 with binfmt_misc emulation (`qemu-user-static`) |
+| macOS, Windows | not directly; use a Linux VM or the GitHub Action |
 
 ## Documentation
 

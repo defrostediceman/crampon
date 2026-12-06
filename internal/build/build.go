@@ -41,6 +41,9 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 	if opts.Stderr == nil {
 		opts.Stderr = io.Discard
 	}
+	if err := backend.CheckArch(cfg.Image.Arch); err != nil {
+		return err
+	}
 	iso, err := backend.Detect()
 	if err != nil {
 		return err
@@ -121,7 +124,7 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 		KernelPackage:     kernelPackage(cfg),
 		KernelArgs:        cfg.KernelArgs(),
 		InitfsFeatures:    cfg.Kernel.InitramfsFeatures,
-		SerialConsole:     cfg.Boot.SerialConsole,
+		SerialPort:        cfg.SerialPort(),
 		Packages:          cfg.EffectivePackages(),
 		SkeletonDir:       stage.Skeleton,
 		Script:            stage.GuestScript,

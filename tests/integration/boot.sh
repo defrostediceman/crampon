@@ -3,9 +3,23 @@ set -euo pipefail
 
 image=${1:-dist/alpine-minimal/disk.qcow2}
 timeout_seconds=${CRAMPON_BOOT_TIMEOUT:-120}
-qemu=${QEMU_SYSTEM_X86_64:-qemu-system-x86_64}
-ovmf_code=${OVMF_CODE:-/usr/share/edk2/ovmf/OVMF_CODE.fd}
-ovmf_vars=${OVMF_VARS:-/usr/share/edk2/ovmf/OVMF_VARS.fd}
+# The image's architecture: x86_64 (q35, 16550 serial) or aarch64 (virt, PL011).
+arch=${CRAMPON_BOOT_ARCH:-x86_64}
+case "$arch" in
+    x86_64)
+        qemu=${QEMU_SYSTEM:-qemu-system-x86_64}
+        ovmf_code=${OVMF_CODE:-/usr/share/edk2/ovmf/OVMF_CODE.fd}
+        ovmf_vars=${OVMF_VARS:-/usr/share/edk2/ovmf/OVMF_VARS.fd}
+        machine=(-machine q35,accel=kvm:tcg -cpu max -chardev stdio,id=serial0,signal=off -device isa-serial,chardev=serial0)
+        ;;
+    aarch64)
+        qemu=${QEMU_SYSTEM:-qemu-system-aarch64}
+        ovmf_code=${OVMF_CODE:-/usr/share/edk2/aarch64/QEMU_EFI-pflash.raw}
+        ovmf_vars=${OVMF_VARS:-/usr/share/edk2/aarch64/vars-template-pflash.raw}
+        machine=(-machine virt,accel=kvm:tcg,gic-version=max -cpu max -chardev stdio,id=serial0,signal=off -serial chardev:serial0)
+        ;;
+    *) echo "boot test: unsupported architecture $arch" >&2; exit 2 ;;
+esac
 login_prompt='[A-Za-z0-9-]+ login:'
 # Optional extended regex that must also appear on the console, e.g. a
 # first-boot script's output.
@@ -40,8 +54,7 @@ cp -- "$ovmf_vars" "$work/OVMF_VARS.fd"
 set +e
 timeout --signal=TERM --kill-after=10 "$timeout_seconds" \
     "$qemu" \
-    -machine q35,accel=kvm:tcg \
-    -cpu max \
+    "${machine[@]}" \
     -smp 2 \
     -m 512M \
     -nodefaults \
@@ -49,8 +62,6 @@ timeout --signal=TERM --kill-after=10 "$timeout_seconds" \
     -drive "if=pflash,format=raw,unit=1,file=$work/OVMF_VARS.fd" \
     -drive "if=virtio,format=$format,file=$work/disk.img" \
     -device virtio-rng-pci \
-    -chardev stdio,id=serial0,signal=off \
-    -device isa-serial,chardev=serial0 \
     -display none \
     -monitor none \
     -no-reboot </dev/null >"$work/console.log" 2>&1 &

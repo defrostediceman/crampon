@@ -55,8 +55,12 @@ the action's own source.
   (GitHub-hosted Linux runners do); otherwise QEMU falls back to emulation,
   which is slower.
 - The action needs a runner with `sudo` without a password, such as
-  `ubuntu-latest` or `ubuntu-24.04`; `apt-get` is used only to install QEMU
-  and OVMF for the boot test.
+  `ubuntu-latest`, `ubuntu-24.04` or, for arm64, `ubuntu-24.04-arm`; `apt-get`
+  is used only to install QEMU and UEFI firmware.
+- An image is built natively when `image.arch` matches the runner. Otherwise
+  the action installs `qemu-user-static` and builds through emulation, so an
+  aarch64 image can be built on `ubuntu-latest`; it is faster on an arm64
+  runner.
 - While this repository is private, other repositories can use the action only
   if repository settings allow access from them, and the default `token` can
   download releases only in the same repository.

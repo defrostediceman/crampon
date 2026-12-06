@@ -33,19 +33,27 @@ jobs:
             --verify-tag --generate-notes --prerelease
 
   smoke:
-    name: smoke test the published release
+    name: smoke test the published release (${{ matrix.runner }})
     needs: release
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            config: examples/minimal.toml
+          - runner: ubuntu-24.04-arm
+            config: tests/integration/aarch64.toml
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Build and boot with the release through the repository's action
         uses: ./
         with:
           version: ${{ github.ref_name }}
-          config: examples/minimal.toml
+          config: ${{ matrix.config }}
 
   promote:
     name: promote a final release to latest
