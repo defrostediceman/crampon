@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strings"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -59,7 +58,7 @@ var (
 )
 
 // Test boots an image (see TestOptions). It returns ctx.Err() when cancelled.
-func Test(ctx context.Context, iso Isolation, o TestOptions, ro RunOptions) error {
+func Test(ctx context.Context, iso Isolation, o TestOptions, log io.Writer) error {
 	if !filepath.IsAbs(o.Work) || !filepath.IsAbs(o.Image) {
 		return errors.New("backend: work and image paths must be absolute")
 	}
@@ -72,7 +71,7 @@ func Test(ctx context.Context, iso Isolation, o TestOptions, ro RunOptions) erro
 	if _, err := regexp.Compile(o.Expect); err != nil {
 		return fmt.Errorf("expected console output: %w", err)
 	}
-	return runHelper(ctx, iso, "test", o.Work, o, ro)
+	return runHelper(ctx, iso, "test", o.Work, o, log)
 }
 
 // bootTest runs in the helper.
@@ -82,8 +81,8 @@ func bootTest(ctx context.Context, o *TestOptions, log io.Writer) (err error) {
 		return err
 	}
 	inWork := func(p string) (string, error) {
-		rel, err := filepath.Rel(o.Work, p)
-		if err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
+		rel, ok := relWithin(o.Work, p)
+		if !ok {
 			return "", fmt.Errorf("%s is not in the work directory", p)
 		}
 		return filepath.Join(work, rel), nil

@@ -1,97 +1,122 @@
-# Configuration reference
+# Configuration
 
-Crampon uses a strict, versioned TOML format. Unknown fields are errors. Paths
-to local files and scripts are relative to the TOML file and must remain inside
-the same directory tree.
-
-Start with [`examples/minimal.toml`](../examples/minimal.toml):
+A configuration is one strict TOML file: unknown fields are errors. Paths to
+local files are relative to it and must stay inside its directory. Start from
+[`examples/minimal.toml`](../examples/minimal.toml):
 
 ```toml
 schema_version = 1
 
 [image]
 name = "alpine-minimal"
-output_dir = "./dist/alpine-minimal"
+output_dir = "../dist/alpine-minimal"
 format = "qcow2"
 size = "2GiB"
-arch = "x86_64"
 
 [alpine]
 branch = "v3.25"
-mirror = "https://dl-cdn.alpinelinux.org/alpine"
 repositories = ["main", "community"]
 packages = ["qemu-guest-agent"]
 
-[kernel]
-flavour = "virt"
-version = "latest"
-initramfs_features = ["scsi", "virtio"]
-
 [boot]
-mode = "uefi"
-loader = "grub"
 serial_console = true
 
-[system]
-hostname = "alpine-minimal"
-timezone = "UTC"
-
-[network]
-mode = "dhcp"
-interface = "eth0"
-
-[ssh]
-enabled = false
-
 [services]
-boot = []
 default = ["qemu-guest-agent"]
 ```
+
+## Composing configurations
+
+A file can build on another with a top-level `extends`, naming a file
+relative to it inside the configuration's directory:
+
+```toml
+extends = "full.toml"
+
+[image]
+name = "web-arm"
+arch = "aarch64"
+```
+
+Tables merge key by key; every other value, arrays and `[[users]]` or
+`[[files]]` included, replaces the base's. A base may extend another (cycles
+are errors). Relative paths in every file are relative to the configuration
+being built.
+
+`validate`, `build` and `test` also take `--set table.key=value`, repeatable,
+applied after `extends`:
+
+```sh
+crampon build --set image.arch=aarch64 --set image.name=web-arm image.toml
+```
+
+The value is read as TOML (`true`, `1000`, `["curl", "jq"]`) and otherwise as
+a string, so `image.arch=aarch64` needs no quotes. Overrides are validated
+like the file. `manifest.json` records the files and overrides used, and
+`config_sha256` hashes the file, or the composed configuration when
+`extends` or `--set` was used.
 
 ## Image
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `name` | required | Filename-safe artefact name. |
-| `output_dir` | `dist/<name>` | Fresh artefact directory; relative paths use the TOML directory. |
-| `format` | `qcow2` | `qcow2` or `raw` (QEMU/KVM, Proxmox), `vmdk` (VMware), `vhdx` (Hyper-V), `vhd` (fixed size, for Azure) or `vdi` (VirtualBox), or `oci`, a container image (see [container images](#container-images)). The image file is `disk.<format>`, or `image.tar` for `oci`. |
-| `size` | `2GiB` | Positive bytes, `MiB`, or `GiB`; minimum 1 GiB, a multiple of 512 bytes, and of 1 MiB for `vhd`. |
-| `arch` | `x86_64` | `x86_64` or `aarch64`. Building for the other architecture than the host's needs binfmt_misc emulation; see [installation](installation.md#other-architectures). |
+| `name` | required | Artefact name; for `oci`, the image name (lowercase, digits, `.` `_` `-`). |
+| `output_dir` | `dist/<name>` | A new directory for the output. |
+| `format` | `qcow2` | `qcow2`, `raw`, `vmdk`, `vhdx`, `vhd`, `vdi` or `oci`. |
+| `size` | `2GiB` | Bytes, `MiB` or `GiB`; at least 1 GiB, a multiple of 512 bytes (of 1 MiB for `vhd`). |
+| `arch` | `x86_64` | `x86_64` or `aarch64`; see [other architectures](installation.md#other-architectures). |
+
+The formats suit QEMU/KVM and Proxmox (`qcow2`, `raw`), VMware (`vmdk`),
+Hyper-V (`vhdx`), Azure (`vhd`, fixed size) and VirtualBox (`vdi`). The image
+is `disk.<format>`, or `image.tar` for [`oci`](#container-images).
+
+A disk is GPT with a 512 MiB EFI system partition and an ext4 root. GRUB is
+at the removable-media path (`EFI/BOOT/BOOTX64.EFI` or `BOOTAA64.EFI`). BIOS
+and Secure Boot are not supported.
 
 ## Alpine and kernel
 
-`alpine.branch`, repositories, package syntax, kernel flavours, and exact
-kernel pins are documented in
-[repositories-and-kernels.md](repositories-and-kernels.md).
+`[alpine]` (branch, mirror, repositories, packages) and `[kernel]` (flavour,
+version, initramfs features) are described in
+[repositories and kernels](repositories-and-kernels.md).
 
-## Boot and system
+## Boot
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `boot.mode` | `uefi` | Only `uefi` is supported. |
-| `boot.loader` | `grub` | Only `grub` is supported. |
-| `boot.serial_console` | `false` | Configure GRUB, the kernel, and a getty for the serial port: `ttyS0` on x86_64, `ttyAMA0` (QEMU `virt`'s PL011) on aarch64. |
-| `boot.console_autologin` | `false` | Log root in on the enabled consoles (serial and virtio) without a password, for VMs reached through their console, such as with `spawnah console`. It reaches whatever reaches the console: `virsh console`, a QEMU serial port on the network, or a cloud provider's serial console. Needs a console. Root's password is otherwise locked: logging in as root needs this, a key for a user with `sudo`/`doas`, or a password a build hook sets (an empty one is locked again). |
-| `boot.virtio_console` | `false` | A getty and the kernel console on the first virtio console, `hvc0`: the console `systemd-vmspawn` (and so spawnah) and libvirt's virtio console show. Needs the `virt` kernel, which builds the virtio console in. With `serial_console` too, both get a getty and `hvc0` is `/dev/console`, so boot messages and anything written to `/dev/console` (such as a first-boot script's output) appear only there. A VM without a virtio console device then has no console output, and setting either option stops output to the screen (`tty0`). |
-| `system.hostname` | image name when valid | Short guest hostname. |
-| `system.timezone` | `UTC` | IANA timezone, for example `Europe/London`; non-UTC adds `tzdata`. |
-| `system.grow_root` | `false` | Grow the root partition and file system to fill the disk at every boot (adds `cloud-utils-growpart`, from the `community` repository, and `e2fsprogs-extra`), so one small image suits any disk size. |
+| `boot.serial_console` | `false` | Kernel console and a getty on the serial port: `ttyS0` on x86_64, `ttyAMA0` on aarch64. |
+| `boot.virtio_console` | `false` | Kernel console and a getty on `hvc0`, the console of `systemd-vmspawn`, spawnah and libvirt's virtio console. Needs the `virt` kernel. |
+| `boot.console_autologin` | `false` | Log root in on those consoles without a password. |
 
-The boot profile creates GPT with a 512 MiB FAT32 EFI System Partition and one
-ext4 root partition. GRUB is installed at the removable-media fallback path
-`EFI/BOOT/BOOTX64.EFI`; BIOS and Secure Boot are not supported.
+`boot.mode` (`uefi`) and `boot.loader` (`grub`) have one value each.
+
+- With both consoles, `hvc0` is `/dev/console`: boot messages and anything
+  written to `/dev/console` appear only there.
+- Either option moves boot output off the screen (`tty0`), and a VM without
+  the device then shows none.
+- Root's password is locked. `console_autologin` gives a root shell to anyone
+  who reaches the console, which includes `virsh console`, a QEMU serial port
+  on the network and cloud providers' serial consoles. Otherwise, log in as a
+  user with an SSH key and `doas`/`sudo`, or set a root password in a build
+  hook.
+
+## System
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `system.hostname` | the image name | Short hostname. |
+| `system.timezone` | `UTC` | IANA timezone, such as `Europe/London` (adds `tzdata`). |
+| `system.grow_root` | `false` | Grow the root partition and file system to the disk's size at every boot. Needs the `community` repository. |
 
 ## Networking
 
-DHCP is the default:
-
 ```toml
 [network]
-mode = "dhcp"
+mode = "dhcp"         # or "static", or "none" for loopback only
 interface = "eth0"
 ```
 
-Static IPv4 configuration:
+A static configuration adds an address, a gateway and name servers:
 
 ```toml
 [network]
@@ -101,16 +126,6 @@ address = "192.0.2.10/24"
 gateway = "192.0.2.1"
 dns = ["192.0.2.53"]
 ```
-
-Disable external networking while retaining loopback:
-
-```toml
-[network]
-mode = "none"
-interface = "eth0"
-```
-
-Static-only fields are rejected in `dhcp` and `none` modes.
 
 ## Users and SSH
 
@@ -122,167 +137,106 @@ port = 22
 [[users]]
 name = "operator"
 uid = 1000
-gid = 1000
-home = "/home/operator"
-shell = "/bin/ash"
 groups = ["wheel"]
-authorized_keys_files = ["./keys/operator.pub"]
+authorized_keys_files = ["keys/operator.pub"]
 ```
 
-UIDs and GIDs must be between 1000 and 65533 and unique. `gid` defaults to the UID;
-`home` and `shell` default to `/home/<name>` and `/bin/ash` and must be clean
-absolute guest paths. A user's home, and the directories created beneath it for
-`[[files]]` entries, are owned by that user. Enabling SSH requires at least
-one non-root user with an authorised-key file and automatically adds
-`openssh-server`.
-
-Declared users receive a build-randomised, undisclosed password. SSH root,
-password, and keyboard-interactive authentication are disabled; users
-authenticate with their configured keys. SSH host keys are removed from the
-base image. The guest creates them when it starts.
+- `uid` (1000 to 65533, unique) is required; `gid` defaults to it, `home` to
+  `/home/<name>` and `shell` to `/bin/ash`.
+- Users get a random password nobody knows: they log in with their keys.
+- SSH needs a user with a key (unless `cloud.init` supplies keys) and adds
+  `openssh-server`. Root, password and keyboard-interactive logins are off.
+  Host keys are made by the guest when it first starts.
 
 ## Files
 
-Each file requires exactly one of `source` or `content`:
-
 ```toml
 [[files]]
-source = "./files/agent.toml"
-destination = "/etc/example-agent/config.toml"
+source = "files/agent.toml"           # a local file...
+destination = "/etc/agent/config.toml"
 mode = "0640"
-uid = 0
-gid = 0
 
 [[files]]
+content = "Built with Crampon.\n"     # ...or inline content
 destination = "/etc/motd"
-content = "Built with Crampon.\n"
-mode = "0644"
 ```
 
-Destinations must be clean absolute guest paths. Duplicate destinations, a
-destination inside another file destination, a destination that would replace a
-managed directory or a user's home, special local inputs, source
-symlinks, traversal, and writes into managed paths such as `/boot`, `/etc/apk`,
-`/etc/ssh`, `/etc/default/grub`, `/dev`, `/proc`, `/run`, `/sys`, and `/mnt` are
-rejected, as is `/etc/resolv.conf` when `network.dns` is set. Symlinked
-directories in a source path are followed only while the real path stays
-inside the configuration directory. File `uid` and `gid` must be between 0 and
-65535. Regular-file setuid, setgid, and sticky bits are not accepted.
+Each file has `source` or `content`, a clean absolute `destination`, and
+optional `mode` (default `0644`), `uid` and `gid` (0 to 65535). Crampon
+rejects:
+
+- symlinked or special sources, and sources outside the configuration
+  directory;
+- destinations inside another file's, a user's home, or paths Crampon manages
+  (`/boot`, `/etc/apk`, `/etc/ssh`, `/etc/default/grub`, `/dev`, `/proc`,
+  `/run`, `/sys`, `/mnt`, and `/etc/resolv.conf` when `network.dns` is set);
+- setuid, setgid and sticky bits.
+
+A file under a user's home makes its directories that user's.
 
 ## Services
 
-Additional OpenRC services can be enabled without starting them during build:
+OpenRC services to enable (not started during the build):
 
 ```toml
 [services]
 boot = ["chronyd"]
-default = ["qemu-guest-agent"]
+default = ["nginx"]
 ```
 
-Networking, SSH, and first-boot configuration automatically enable their own
-required services.
-
-## Cloud initialisation
-
-`[cloud]` makes an image take its settings from cloud metadata at boot:
-
-| Field | Default | Meaning |
-| --- | --- | --- |
-| `cloud.init` | `none` | `tiny-cloud`, Alpine's small shell implementation, or `cloud-init` (needs the `community` repository). |
-| `cloud.providers` | every provider | tiny-cloud only: which of `aws`, `azure`, `digitalocean`, `gcp`, `hetzner`, `incus`, `nocloud`, `oci` and `scaleway` to install. With more than one, tiny-cloud detects the cloud at boot. |
-
-```toml
-[cloud]
-init = "tiny-cloud"
-providers = ["aws", "nocloud"]
-```
-
-Both read the instance's hostname, SSH keys and user-data (tiny-cloud runs a
-user-data script or a subset of `#cloud-config`; cloud-init runs all of it).
-tiny-cloud adds keys for its `alpine` user. What the metadata sets can replace
-what the configuration set, such as the hostname or, with cloud-init,
-networking. With `cloud.init`, `ssh.enabled` no longer needs a user with an
-authorised key, since keys can come from the metadata.
-
-## Container images
-
-With `image.format = "oci"` Crampon builds the root file system alone, with the
-same packages, users, files, timezone and build hooks, and writes it as an OCI
-image archive, `image.tar`, instead of a disk. There is no kernel, initramfs,
-boot loader, `fstab` or OpenRC base services, and the kernel settings are not
-used. `image.size` caps the total size of the image's files. Root has no
-empty password (`*`, as in Alpine's own images) unless a build hook sets one,
-and sockets left in the file system are not included. Services, first-boot
-scripts, SSH and networking are configured as for a disk but only take effect
-in a container that runs OpenRC as its init (for example under
-`systemd-nspawn --boot`); a runtime normally runs `container.cmd` instead. `boot.serial_console`, `boot.virtio_console`,
-`system.grow_root` and `cloud.init` are rejected.
-
-`image.name` is the image's name (lowercase letters, digits and `.` `_` `-`);
-`[container]` sets the rest:
-
-| Field | Default | Meaning |
-| --- | --- | --- |
-| `container.tag` | `latest` | The image's tag. |
-| `container.cmd` | `["/bin/sh"]` (when no entrypoint) | The default command. |
-| `container.entrypoint` | none | The entrypoint. |
-| `container.env` | none | `KEY=value` entries; a default `PATH` comes first unless one is given. |
-| `container.working_dir` | none | Absolute working directory. |
-| `container.user` | root | User, UID or `user:group` the container runs as. |
-
-The archive is an OCI image layout with one layer and also carries Docker's
-`manifest.json`, so every common runtime loads it:
-
-```sh
-podman load -i dist/app/image.tar                 # then: podman run app:latest
-docker load -i dist/app/image.tar                 # then: docker run app:latest
-skopeo copy oci-archive:dist/app/image.tar docker://registry.example/app:1
-```
-
-Owners, modes, hard links, device nodes and file capabilities are kept, also
-from a rootless build. `crampon test` does not run container images; the
-GitHub Action loads and runs one with Docker instead.
+Networking, SSH and first-boot scripts enable their own services.
 
 ## Hooks
 
-Build and first-boot scripts are configured through `[hooks]` and
-`[first_boot]`. See [hooks.md](hooks.md) for execution, timeout, failure, and
-retry behaviour.
+`[hooks]` runs scripts in the image during the build, and `[first_boot]` runs
+them once when it first starts; see [hooks](hooks.md).
 
-## Composing configurations
-
-A configuration can build on another with a top-level `extends`, naming a file
-relative to it and inside the configuration's directory tree:
+## Cloud initialisation
 
 ```toml
-# aarch64.toml
-extends = "full.toml"
-
-[image]
-name = "crampon-aarch64"
-arch = "aarch64"
+[cloud]
+init = "tiny-cloud"              # or "cloud-init"
+providers = ["aws", "nocloud"]   # tiny-cloud only; default: all
 ```
 
-The base is merged beneath the file that extends it, and a base may itself
-extend another (cycles are errors). Tables merge key by key, so
-`[image] arch` above keeps the base's other `[image]` settings. Every other
-value replaces the base's, including arrays and arrays of tables such as
-`[[files]]` and `[[users]]`: to add a file, repeat the base's list. Relative
-paths in every file are relative to the configuration being built.
+The image then takes its hostname, SSH keys and user-data from the cloud's
+metadata. tiny-cloud is Alpine's small shell implementation; its providers
+are `aws`, `azure`, `digitalocean`, `gcp`, `hetzner`, `incus`, `nocloud`,
+`oci` and `scaleway`, and with several it detects the cloud at boot.
+cloud-init needs the `community` repository. Metadata can replace what the
+configuration set, such as the hostname or, with cloud-init, networking.
 
-`crampon validate` and `crampon build` also take `--set table.key=value`,
-repeatable, applied after `extends`:
+## Container images
+
+`format = "oci"` builds the root file system alone (packages, users, files,
+timezone, build hooks) and writes it as an OCI image archive, `image.tar`:
+
+```toml
+[image]
+name = "web"
+format = "oci"
+
+[container]
+tag = "1.0"                        # default "latest"
+cmd = ["nginx", "-g", "daemon off;"]   # default ["/bin/sh"]
+entrypoint = []
+env = ["MODE=prod"]                # after a default PATH, unless one is set
+working_dir = "/srv"
+user = "app"                       # user, uid or user:group; default root
+```
 
 ```sh
-crampon build --set image.arch=aarch64 --set image.name=web-arm image.toml
+podman load -i dist/web/image.tar   # then: podman run web:1.0
+docker load -i dist/web/image.tar   # then: docker run web:1.0
+skopeo copy oci-archive:dist/web/image.tar docker://registry.example/web:1.0
 ```
 
-The value is read as TOML (`true`, `1000`, `["curl", "jq"]`, `"quoted"`) and
-otherwise taken as a string, so `image.arch=aarch64` needs no quotes; quote a
-string that would otherwise read as another type (`'system.hostname="1"'`).
-Overrides go through the same strict validation as the file.
-
-`manifest.json` records the files read (`config_files`), the overrides
-(`config_overrides`) and `config_sha256`: the SHA-256 of the configuration
-file itself, or of the composed configuration when `extends` or `--set` was
-used.
+- There is no kernel, boot loader, `fstab` or OpenRC base services. Boot
+  settings, `grow_root` and `cloud.init` are rejected; the kernel settings are
+  ignored.
+- `image.size` caps the size of the image's files.
+- Owners, modes, hard links, device nodes and file capabilities are kept,
+  also from a rootless build. Sockets are left out.
+- Services, first-boot scripts, SSH and networking only take effect if the
+  container runs OpenRC as its init (`systemd-nspawn --boot`, for example).
+- `crampon test` does not run container images.

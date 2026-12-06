@@ -1,8 +1,6 @@
-// Package upstream embeds the unmodified alpine-make-vm-image script that
-// Crampon's native backend (internal/backend) follows. The script is not run:
-// it is the reference for the backend's behaviour and the source of the Alpine
-// signing keys and the pinned apk-tools bootstrap, so updating the vendored
-// script also updates those pins.
+// Package upstream embeds the alpine-make-vm-image script the backend follows.
+// It is never run: it is the reference, and the source of the Alpine signing
+// keys and the apk-tools pin.
 package upstream
 
 import (
@@ -28,9 +26,6 @@ const (
 
 //go:embed alpine-make-vm-image
 var Script []byte
-
-//go:embed LICENSE
-var License []byte
 
 var (
 	keyLine = regexp.MustCompile(`(?m)^([0-9a-f]{8}):([^\n]+)$`)

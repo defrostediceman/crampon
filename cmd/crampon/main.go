@@ -152,7 +152,7 @@ func build(args []string, stdout, stderr io.Writer) int {
 		cancel()
 		fmt.Fprintln(stderr, "interrupted: stopping the build (signal again to exit now)")
 	}()
-	opts := buildrun.Options{Version: version, Stdout: stderr, Stderr: stderr}
+	opts := buildrun.Options{Version: version, Stderr: stderr}
 	if !*noCache {
 		opts.CacheDir = packageCache(stderr)
 	}
@@ -222,7 +222,7 @@ func test(args []string, stderr io.Writer) int {
 	if !*noCache {
 		o.Cache = packageCache(stderr)
 	}
-	err = buildrun.Test(ctx, t, o, nil, stderr)
+	err = buildrun.Test(ctx, t, o, stderr)
 	if err != nil {
 		if ctx.Err() != nil {
 			return 130

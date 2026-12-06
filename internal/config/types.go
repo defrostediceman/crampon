@@ -1,4 +1,3 @@
-// Package config loads and validates Crampon's versioned TOML schema.
 package config
 
 type Config struct {
@@ -146,10 +145,10 @@ type Cloud struct {
 
 // Container configures an OCI image (image.format = "oci").
 type Container struct {
-	Tag        string   `toml:"tag" json:"tag"`                 // image tag; the name is image.name
-	Cmd        []string `toml:"cmd" json:"cmd"`                 // default command
-	Entrypoint []string `toml:"entrypoint" json:"entrypoint"`   // entrypoint
-	Env        []string `toml:"env" json:"env"`                 // KEY=value
-	WorkingDir string   `toml:"working_dir" json:"working_dir"` // absolute path
-	User       string   `toml:"user" json:"user"`               // user, uid or user:group
+	Tag        string   `toml:"tag" json:"tag"` // the name is image.name
+	Cmd        []string `toml:"cmd" json:"cmd"`
+	Entrypoint []string `toml:"entrypoint" json:"entrypoint"`
+	Env        []string `toml:"env" json:"env"` // KEY=value
+	WorkingDir string   `toml:"working_dir" json:"working_dir"`
+	User       string   `toml:"user" json:"user"` // user, uid or user:group
 }

@@ -1,15 +1,15 @@
-# Container image
+# Running in a container
 
-Each release publishes a container image for amd64 and arm64:
+Each release publishes Crampon as a container image, for amd64 and arm64:
 
 ```text
 ghcr.io/defrostediceman/crampon:<version>   # for example v0.2.0
 ghcr.io/defrostediceman/crampon:latest      # the latest final release
 ```
 
-The image holds only Crampon and CA certificates: a build installs its image
-tools from Alpine, so nothing else is needed. A release's image is pushed
-only after it has built and booted an image on its architecture.
+It holds only Crampon and CA certificates, and is pushed only after it has
+built and booted an image on its architecture. (To build container images
+*with* Crampon, see [`format = "oci"`](configuration.md#container-images).)
 
 ## Running a build
 
@@ -40,17 +40,14 @@ podman run --rm -v "$PWD:/work:z" ghcr.io/defrostediceman/crampon:v0.2.0 validat
 
 ## Why `--privileged`
 
-A build mounts `/proc` and a private `/dev` inside its own mount and PID
-namespaces. Container runtimes block that by default through seccomp,
-masked `/proc` paths and, on SELinux hosts, the container's label.
-No device or extra mapping is needed: Crampon never uses loop or NBD
-devices.
+A build mounts `/proc` and a private `/dev` in its own namespaces, which
+runtimes block by default (seccomp, masked `/proc` paths, SELinux labels). No
+devices are needed: Crampon uses no loop or NBD devices.
 
 Under rootless Podman, `--privileged` grants nothing beyond your own user
-namespace: the build runs as your user on the host and the output belongs to
-you. That makes rootless Podman the way to build without root on hosts that
-restrict unprivileged user namespaces (such as Ubuntu). The narrower set of
-options that also works with rootless Podman is:
+namespace: the build runs as you and the output is yours. That makes it the
+way to build without root where the host restricts user namespaces, as Ubuntu
+does. These narrower options also work with rootless Podman:
 
 ```sh
 podman run --rm --cap-add SYS_ADMIN --security-opt seccomp=unconfined \
@@ -64,18 +61,11 @@ published into, normally the user who ran Docker.
 
 ## Other architectures
 
-An image for the host's own architecture builds natively. A
-cross-architecture build (`image.arch = "aarch64"` on an x86_64 host, or the
-reverse) needs QEMU user-mode emulation registered on the **host**, as
-described in [installation](installation.md#other-architectures); the
-container uses the host kernel's handler.
+A cross-architecture build needs QEMU user-mode emulation registered on the
+host (see [installation](installation.md#other-architectures)); the container
+uses the host kernel's.
 
 On macOS and Windows, Docker Desktop and Podman Desktop run containers in a
-Linux VM, where the image should work; this is not yet tested.
+Linux VM, where the image should work; this is not tested yet.
 
-## Building the image locally
-
-```sh
-just build       # dist/crampon-linux-<arch>
-just container   # crampon:dev, with Podman
-```
+`just container` builds `crampon:dev` locally.

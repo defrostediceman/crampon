@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,9 +21,6 @@ import (
 	"github.com/defrostediceman/crampon/internal/config"
 	"github.com/defrostediceman/crampon/internal/manifest"
 )
-
-// defaultMirror serves QEMU for boot tests of images given by their output.
-const defaultMirror = "https://dl-cdn.alpinelinux.org/alpine"
 
 // TestTarget is the image a boot test boots, as its manifest.json describes it.
 type TestTarget struct {
@@ -39,7 +35,7 @@ var seedFiles = []string{"meta-data", "user-data", "network-config", "vendor-dat
 // file in one). The image is the one its manifest.json names, which must be a
 // plain file name in that directory.
 func ResolveTestTarget(target string, overrides []string) (*TestTarget, error) {
-	dir, mirror := target, defaultMirror
+	dir, mirror := target, config.DefaultMirror
 	if strings.HasSuffix(target, ".toml") {
 		cfg, err := config.LoadWith(target, overrides)
 		if err != nil {
@@ -79,7 +75,7 @@ func ResolveTestTarget(target string, overrides []string) (*TestTarget, error) {
 // installed from Alpine, so the host needs neither. o carries the test's
 // Expect and Timeout, and CIDATA as the seed directory to read; Test fills in
 // the rest.
-func Test(ctx context.Context, t *TestTarget, o backend.TestOptions, client *http.Client, stderr io.Writer) error {
+func Test(ctx context.Context, t *TestTarget, o backend.TestOptions, stderr io.Writer) error {
 	// Fail fast; the copy checks the file properly.
 	if _, err := os.Lstat(t.Image); err != nil {
 		return err
@@ -88,7 +84,7 @@ func Test(ctx context.Context, t *TestTarget, o backend.TestOptions, client *htt
 	if err != nil {
 		return err
 	}
-	resolution, err := alpine.Resolve(ctx, client, t.Mirror, "latest-stable", backend.HostArch())
+	resolution, err := alpine.Resolve(ctx, t.Mirror, "latest-stable", backend.HostArch())
 	if err != nil {
 		return err
 	}
@@ -109,7 +105,7 @@ func Test(ctx context.Context, t *TestTarget, o backend.TestOptions, client *htt
 	if o.Cache != "" {
 		o.Cache = cacheFor(Options{CacheDir: o.Cache}, backend.HostArch(), stderr)
 	}
-	boot, err := bootstrap(ctx, client, filepath.Join(work, "backend"), t.Mirror, resolution.Branch)
+	boot, err := bootstrap(ctx, filepath.Join(work, "backend"), t.Mirror, resolution.Branch)
 	if err != nil {
 		return err
 	}
@@ -123,7 +119,7 @@ func Test(ctx context.Context, t *TestTarget, o backend.TestOptions, client *htt
 	if sum != t.SHA256 {
 		return fmt.Errorf("%s does not match its manifest's checksum", t.Image)
 	}
-	err = backend.Test(ctx, iso, o, backend.RunOptions{Stderr: stderr})
+	err = backend.Test(ctx, iso, o, stderr)
 	// The backend has already said why; its exit status adds nothing.
 	if exit := (*exec.ExitError)(nil); errors.As(err, &exit) && ctx.Err() == nil {
 		return errors.New("the image did not pass its boot test")

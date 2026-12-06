@@ -1,80 +1,58 @@
 # Development
 
-The Go toolchain is pinned in `go.mod`. Release binaries use `CGO_ENABLED=0`,
-`-trimpath`, and `-buildvcs=false`. `just` runs project tasks:
+The Go toolchain is pinned in `go.mod`; `just` runs the tasks (`just` lists
+them):
 
 ```sh
-just test          # unprivileged unit tests
-just test-cov      # coverage report
-just vet           # Go vet
-just lint          # pinned golangci-lint
-just check         # dependency integrity, tests, vet, and lint
-just build-local   # static host binary in dist/
-just ci            # CI contract
-just security      # pinned govulncheck
-just image-build   # image build (rootless where the host allows it)
-just image-build-root # image build with sudo
-just boot-test     # crampon test: UEFI boot test of the built image
-just release       # release binary and checksums
+just check     # vendored reference, tests, vet and lint: what CI runs
+just build     # dist/crampon
+just image     # build examples/minimal.toml (CONFIG=… or an argument for another)
+just boot      # boot it with crampon test
+just test -run Config -v   # arguments go to go test
+just vuln      # govulncheck
+just release   # dist/crampon-linux-{amd64,arm64} and checksums.txt
+just container # crampon:dev, with Podman
 ```
 
-Ordinary tests must not require root or perform image builds. Image builds and
-boot tests run in the Integration workflow on Ubuntu (through the repository's
-own action) and locally with `just image-build` and `just boot-test`. A mocked
-runner does not count as an image or boot test. Keep the published base
-unchanged and boot a copy.
+Unit tests need no root and build no images. Image builds and boot tests run
+in the Integration workflow, through the repository's own action, and locally
+with `just image` and `just boot`.
 
-## Dependency management
+## Dependencies
 
-Go modules and tools are pinned in `go.mod`, GitHub Actions use commit
-references, and OCI images use digest references. Dependabot proposes Go
-module and GitHub Actions updates weekly; its patch and minor updates merge
-automatically once the required checks pass.
+Go modules and tools are pinned in `go.mod`, GitHub Actions by commit and the
+base image by digest. Dependabot proposes updates weekly; patch and minor
+ones merge themselves once the checks pass.
 
-The native backend follows the vendored `alpine-make-vm-image` script, which
-also supplies the Alpine signing keys and the apk-tools bootstrap pin. The
-Upstream sync workflow checks for a new upstream release every Monday and, if
-there is one, opens a pull request updating the reference and dispatches the
-checks on it. It enables auto-merge only when nothing needs a human:
+## The alpine-make-vm-image reference
 
-- if upstream changed something the backend copies, `TestFactsMatchUpstream`
-  fails and the title says the backend needs porting;
-- if the Alpine signing keys or the apk-tools bootstrap pin changed, the title
-  says the trust material changed, since apk.static runs on build hosts.
+The Upstream sync workflow checks for a new `alpine-make-vm-image` release
+every Monday, opens a pull request updating the vendored script and runs the
+checks on it. It merges itself only when nothing needs a human: the title says
+so when `TestFactsMatchUpstream` fails (upstream changed something the backend
+copies) or when the signing keys or the `apk.static` pin changed. The job
+summary shows the full script diff, since the test cannot see new behaviour.
 
-`TestFactsMatchUpstream` cannot see behaviour upstream adds, so the workflow's
-job summary shows the full upstream script diff for review.
-
-Verify all external pins with:
+By hand:
 
 ```sh
-just deps-local-verify
-just deps-verify
+just update-upstream            # latest release, or: just update-upstream v0.14.0
+just verify-upstream-remote     # check the vendored copy and its pins upstream
 ```
 
-## Updating the backend reference
+The update resolves the tag to its commit and refreshes the script, licence,
+`provenance.toml`, `embed.go` and `SHA256SUMS`. Each `TestFactsMatchUpstream`
+failure names a behaviour to port in `internal/backend` (`facts.go` holds the
+copied values); then build and boot an image.
 
-```sh
-just deps-update-upstream          # latest release
-just deps-update-upstream v0.14.0  # a specific release
-go test ./third_party/... ./internal/backend/...
-```
-
-The updater resolves the tag to its exact commit, downloads the script and
-licence, and refreshes `provenance.toml`, `embed.go` and `SHA256SUMS`. Each
-failure of `TestFactsMatchUpstream` names an upstream behaviour that changed:
-port it in `internal/backend` (`facts.go` holds the copied values), update
-the expectation, then run an image build and boot test.
-
-Auto-merge needs "Allow auto-merge" enabled for the repository and the checks
-marked as required on `main`.
+Auto-merge needs "Allow auto-merge" and required checks on `main`, which the
+repository has once it is public.
 
 ## Releases
 
-Pushing a `vX.Y.Z` or `vX.Y.Z-rc.N` tag runs the release workflow: the full
-checks, the release build, publication as a pre-release, and a smoke test that
-installs the published binary through the repository's action, builds an
-image and boots it. A final release (no `-rc` suffix) is then promoted to the
-latest release; one whose smoke test fails stays a pre-release. Release
-candidates are tagged on a branch before it merges; final releases from
-`main`.
+Pushing a `vX.Y.Z` or `vX.Y.Z-rc.N` tag runs the release workflow: checks,
+the release binaries (published as a pre-release), a smoke test of them
+through the action, and the container image, pushed only after it has built
+and booted an image. A final release then becomes the latest; a failed smoke
+test leaves it a pre-release. Release candidates are tagged before merging,
+final releases on `main`.

@@ -11,22 +11,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/defrostediceman/crampon/internal/alpine"
 	"github.com/defrostediceman/crampon/internal/config"
 )
-
-func TestKernelPackage(t *testing.T) {
-	cfg, err := config.Load(filepath.Join("..", "..", "examples", "minimal.toml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := kernelPackage(cfg); got != "linux-virt" {
-		t.Fatalf("kernelPackage() = %q", got)
-	}
-	cfg.Kernel.Version = "7.3.7-r1"
-	if got := kernelPackage(cfg); got != "linux-virt=7.3.7-r1" {
-		t.Fatalf("pinned kernelPackage() = %q", got)
-	}
-}
 
 func TestVerifyInventory(t *testing.T) {
 	cfg, err := config.Load(filepath.Join("..", "..", "examples", "minimal.toml"))
@@ -54,13 +41,16 @@ func TestVerifyInventory(t *testing.T) {
 func TestDownloadVerified(t *testing.T) {
 	payload := []byte("verified dependency")
 	sum := sha256.Sum256(payload)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write(payload)
 	}))
+	defaultClient := alpine.HTTPClient
+	alpine.HTTPClient = server.Client()
+	t.Cleanup(func() { alpine.HTTPClient = defaultClient })
 	defer server.Close()
 
 	destination := filepath.Join(t.TempDir(), "download")
-	if err := downloadVerified(context.Background(), server.Client(), server.URL, hex.EncodeToString(sum[:]), destination); err != nil {
+	if err := downloadVerified(context.Background(), server.URL, hex.EncodeToString(sum[:]), destination); err != nil {
 		t.Fatal(err)
 	}
 	got, err := os.ReadFile(destination)
@@ -72,7 +62,7 @@ func TestDownloadVerified(t *testing.T) {
 	}
 
 	bad := filepath.Join(t.TempDir(), "bad")
-	if err := downloadVerified(context.Background(), server.Client(), server.URL, strings.Repeat("0", 64), bad); err == nil {
+	if err := downloadVerified(context.Background(), server.URL, strings.Repeat("0", 64), bad); err == nil {
 		t.Fatal("checksum mismatch succeeded")
 	}
 	if _, err := os.Stat(bad); !os.IsNotExist(err) {

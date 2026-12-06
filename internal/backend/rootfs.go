@@ -20,7 +20,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// guestEnv is the environment of every command run in the guest chroot.
 var guestEnv = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C", "LC_ALL=C", "HOME=/root"}
 
 // devNodes are bound from the host into the chroot's private /dev.
@@ -45,8 +44,8 @@ func build(ctx context.Context, o *Options, log io.Writer) (err error) {
 	if err != nil {
 		return err
 	}
-	rel, err := filepath.Rel(o.Work, o.Output)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
+	rel, ok := relWithin(o.Work, o.Output)
+	if !ok {
 		return fmt.Errorf("output %s is not in the work directory", o.Output)
 	}
 	o.Work, o.Output = work, filepath.Join(work, rel)
@@ -118,10 +117,9 @@ func build(ctx context.Context, o *Options, log io.Writer) (err error) {
 		return b.writeOCI(dir, o.Output)
 	}
 	fmt.Fprintf(log, "\n> Creating %s disk image\n", o.Format)
-	return assemble(b, o, dir, b.rootUUID)
+	return b.assemble()
 }
 
-// run runs a host command (the verified apk.static), logging its output.
 func (b *builder) run(name string, args ...string) error {
 	cmd := exec.CommandContext(b.ctx, name, args...)
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "LANG=C", "LC_ALL=C"}
@@ -132,19 +130,14 @@ func (b *builder) run(name string, args ...string) error {
 	return nil
 }
 
-// apk runs the verified apk.static against the root file system.
 func (b *builder) apk(args ...string) error {
-	full := []string{"--no-progress", "--root", b.dir}
-	if b.o.Arch != "" {
-		full = append(full, "--arch", b.o.Arch)
-	}
+	full := []string{"--no-progress", "--root", b.dir, "--arch", b.o.Arch}
 	if b.o.GuestCache != "" {
 		full = append(full, "--cache-dir", b.o.GuestCache)
 	}
 	return b.run(b.o.APK, append(full, args...)...)
 }
 
-// chroot runs a shell command inside the guest.
 func (b *builder) chroot(dir, script string) error {
 	cmd := exec.CommandContext(b.ctx, "/bin/sh", "-euc", script)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Chroot: b.dir}
@@ -314,8 +307,9 @@ func (b *builder) installBase() error {
 		return err
 	}
 	if b.o.Container != nil {
-		return nil // file system tools for the disk's fsck
+		return nil
 	}
+	// The disk's file systems need their fsck tools.
 	return b.apk(append([]string{"add"}, fsProgs...)...)
 }
 

@@ -1,75 +1,43 @@
 # Troubleshooting
 
-## Rootless build is not possible
+## A rootless build is not possible
 
-Without root, Crampon builds in a user namespace. If the host cannot provide
-one, the build stops before downloading anything and says why: `newuidmap` or
-`newgidmap` missing, no subordinate ID range of 65536 for the user in
-`/etc/subuid` or `/etc/subgid`, or user namespaces disabled or restricted
-(Ubuntu 23.10 and later restrict them through AppArmor). Fix the cause, or
-build as root:
+The build stops before downloading anything and says why: `newuidmap` or
+`newgidmap` missing, no range of 65536 IDs in `/etc/subuid` or `/etc/subgid`,
+or user namespaces disabled or restricted (Ubuntu 23.10 and later, through
+AppArmor). Fix that, or build as root with `sudo crampon build image.toml`.
 
-```sh
-sudo crampon build image.toml
-```
+## Building for another architecture is refused
 
-Crampon does not invoke `sudo` itself.
+The host has no QEMU user-mode emulator registered for the image's
+architecture with the `F` flag; see
+[other architectures](installation.md#other-architectures).
 
-## Installing image tools fails
+## "Installing image tools" fails
 
-Each build installs its image tools from the configured Alpine mirror's `main`
-and `community` repositories for the build's branch. A failure in the
-"Installing image tools" step is a mirror or network problem: check that the
-mirror is reachable and serves both repositories.
+The tools come from the configured mirror's `main` and `community`
+repositories: check that the mirror is reachable and serves both.
 
-## Output directory already exists
+## A package or kernel version is not found
 
-Crampon has no overwrite mode. Choose another `image.output_dir`, archive the
-existing artefact, or remove it deliberately before rebuilding. This protects a
-successful image from a partial or accidental replacement.
+Validation does not check that packages exist. Check that the package, or the
+exact version, is in the branch, architecture and repositories configured.
+Crampon never falls back to another branch or version.
 
-## Package or kernel is unavailable
+## The output directory already exists
 
-Offline validation checks syntax, not remote APK availability. Confirm that the
-selected package and exact version exist for the chosen branch, architecture,
-and repository set. Crampon never falls back to edge or silently removes an
-exact version constraint.
+Crampon never overwrites output. Choose another `image.output_dir`, or move
+the existing one away first.
 
-## Edge testing is rejected
+## A build was interrupted
 
-The `testing` repository is valid only when `alpine.branch = "edge"`. Stable
-branches accept `main` and `community` only.
+Nothing is mounted on the host, so an interrupted build leaves no mounts or
+devices. Ctrl-C, SIGTERM or closing the terminal stops it within moments and
+removes its work directory (`.crampon-work-*` beside the output). A second
+Ctrl-C, or SIGKILL, ends Crampon at once: the build still stops, but a few
+megabytes of the work directory remain; remove them with `rm -r`.
 
-## Third-party repository is rejected
+## `crampon test` fails
 
-Arbitrary repository URLs and signing keys are outside the configuration
-schema. See [repositories-and-kernels.md](repositories-and-kernels.md) for the
-supported repository model.
-
-## A failed or interrupted build
-
-A build never attaches or mounts the image on the host. Its processes and
-mounts live in private namespaces and end with the build, however it stops,
-so a failed or killed build cannot leave mounts or block devices behind.
-
-SIGINT, SIGTERM or SIGHUP (closing the terminal) stops a build within moments
-and removes its work directory (`.crampon-work-*` beside the output
-directory). A second signal ends Crampon at once, as SIGKILL does. The build
-then notices, stops and removes the image's root file system by itself, but
-the rest of the work directory (staged inputs, a few megabytes) remains;
-remove it with `rm -r`.
-
-## Boot testing
-
-Builds and boot tests are separate:
-
-```sh
-just build-local
-just image-build
-just boot-test
-```
-
-`just boot-test` runs `crampon test`, which installs QEMU and UEFI firmware
-from Alpine, boots a copy of the image with fresh firmware variables and waits
-for the Alpine serial login prompt; see [testing.md](testing.md). Secure Boot is
-not supported.
+It prints the last 120 lines of the console. The image needs
+`boot.serial_console = true`; see [boot testing](testing.md).

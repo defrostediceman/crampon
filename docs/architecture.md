@@ -1,85 +1,68 @@
 # Architecture
 
-This document explains how Crampon turns a configuration into an image. For
-settings, see the [configuration reference](configuration.md).
-
 ```text
-image.toml
-    | strict parsing, defaults, offline validation
+image.toml (+ extends, --set)
+    | parse strictly, apply defaults, validate offline
     v
-normalised configuration ---> effective summary
-    |
-    +-- check the host without changing it
-    +-- resolve latest-stable once
-    +-- snapshot local inputs
-    +-- stage filesystem skeleton and guest script
+frontend: check the host, resolve the Alpine branch, copy inputs,
+          stage files and the guest script
     v
-native backend (helper process in private user, mount and PID namespaces)
-    | apk installs Alpine into a directory, base system configured as
-    | alpine-make-vm-image does, guest script runs in a chroot of it
+backend helper (crampon re-run in private mount and PID namespaces,
+                plus a user namespace when rootless)
+    | install image tools from Alpine into a tools root
+    | install Alpine into a directory with apk.static
+    | configure it, run the guest script and build hooks in a chroot
+    | initramfs and GRUB
     v
-guest script
-    | users/network/SSH/services/hooks/report
+ESP (mkfs.fat, mcopy) + ext4 (mkfs.ext4 -d) -> GPT disk -> qemu-img convert
+   or, for oci: the directory as one layer of an OCI image archive
     v
-GRUB + initramfs ---> ESP (mtools) + ext4 (mkfs.ext4 -d) ---> GPT disk file
-    v
-verify ---> manifest/checksums ---> publish completed output
+frontend: verify, write manifest.json and SHA256SUMS, publish
 ```
 
-## The backend
+## Following alpine-make-vm-image
 
-`internal/backend` follows
+`internal/backend` does what
 [`alpine-make-vm-image`](https://github.com/alpinelinux/alpine-make-vm-image)
-step by step: the same base packages, mkinitfs features, `fstab`, network
-defaults, serial console set-up, base OpenRC services and partition layout.
-Those values live in `internal/backend/facts.go`, and `TestFactsMatchUpstream`
-checks each of them against the vendored upstream script in
-`third_party/alpine-make-vm-image/`. That script is never run; it is the
-reference the backend tracks and the source of the Alpine signing keys and
-the apk-tools bootstrap pin.
+does, step by step: the same base packages, mkinitfs features, `fstab`,
+network defaults, base OpenRC services and partition layout. Those values are
+in `internal/backend/facts.go`, and `TestFactsMatchUpstream` checks each one
+against the vendored script in `third_party/alpine-make-vm-image/`. The script
+is never run: it is the reference, and the source of the Alpine signing keys
+and the `apk.static` pin.
 
-What differs is how the image is produced:
+How the image is produced differs:
 
-- The image is never attached as a block device or mounted. Alpine is
-  installed into a directory; the EFI system partition is created with
-  `mkfs.fat` and filled with `mcopy`, the root file system is created from the
-  directory with `mkfs.ext4 -d`, and both are written into a GPT disk file
-  partitioned with `sfdisk`. `qemu-img` converts the result to qcow2.
-- Images are built for x86_64 or aarch64. The guest's packages are installed
-  for `image.arch`; GRUB's UEFI target (`x86_64-efi` or `arm64-efi`), the
-  fallback loader name (`BOOTX64.EFI` or `BOOTAA64.EFI`) and the serial port
-  follow it. When it differs from the host's architecture, the chroot runs
-  the guest's programs through the host's binfmt_misc emulator.
-- None of those tools come from the host. The build first installs them from
-  Alpine into a separate tools root in the work directory (for the host's
-  architecture, signature-checked like every other package) and runs them
-  chrooted into it, with the work directory bound at `/work`. The host needs
-  only the Crampon binary.
-- The work runs in a helper process (the Crampon binary re-executed) that is
-  PID 1 of a new PID namespace and has its own mount namespace. Without root,
-  it also runs in a user namespace that maps root to the invoking user and
-  guest IDs 1-65535 to the user's subordinate range, so the image's owners
-  and permissions are exact. Every process the build starts, including
-  anything a hook leaves running, dies with the namespace, and every mount
-  disappears with it.
-- The chroot gets `/proc`, `/sys` and a private `/dev` holding only a few
-  device nodes. Files are written into the image through `os.Root`, so a
-  symlink in the image cannot redirect a write to the host, and nothing is
-  deleted while anything is still mounted beneath the image directory.
-- GRUB is installed as `grub-install --removable` would lay it out: an EFI
-  image at the fallback path `EFI/BOOT/BOOTX64.EFI`, GRUB's modules, font and
-  environment block, and a `grub.cfg` booting the root file system by UUID.
-  Nothing probes a device. In the running guest, Alpine's GRUB package
-  regenerates `grub.cfg` with `grub-mkconfig` on kernel upgrades, using
-  `/etc/default/grub`.
+- **No mounted image.** Alpine is installed into a directory and the disk is
+  assembled from it: an EFI system partition with `mkfs.fat` and `mcopy`, an
+  ext4 root with `mkfs.ext4 -d`, a GPT from `sfdisk`, and `qemu-img` for the
+  output format. No block device is involved.
+- **No host tools.** Those tools are installed from Alpine, for the host's
+  architecture, into a tools root, and run chrooted there with the work
+  directory bound at `/work`.
+- **Namespaces.** The work runs in the Crampon binary re-executed as PID 1 of
+  a new PID namespace with its own mount namespace. Rootless, a user namespace
+  maps root to you and IDs 1 to 65535 to your subordinate range, so owners in
+  the image are exact. Everything the build starts or mounts ends with it.
+- **The chroot** gets `/proc`, `/sys` and a private `/dev` with a few device
+  nodes. Writes into the image go through `os.Root`.
+- **GRUB** is laid out as `grub-install --removable` would, without probing a
+  device: an EFI image at the removable-media path, modules, font, environment
+  block and a `grub.cfg` booting the root by UUID. In the guest, Alpine's GRUB
+  package regenerates `grub.cfg` on kernel upgrades.
+- **Smaller differences.** The initramfs is regenerated once the system is
+  configured; configured files never change the owner or mode of a directory
+  that already exists; the aarch64 serial console is `ttyAMA0`, where upstream
+  uses `ttyS0` everywhere.
+- **Architectures.** x86_64 and aarch64 images get the matching GRUB target
+  and serial port. For the other architecture than the host's, the chroot runs
+  the image's programs through the host's QEMU user-mode emulator.
 
-The published image has no SSH host private keys, DHCP lease, random seed, or
-first-boot completion marker.
+## Trust
 
-## Trust boundaries
+- Configurations and their files are data: validated and copied before use.
+- Hook scripts are trusted code.
+- Mirror metadata and the guest's own report are validated before use.
+- The signing keys and `apk.static` are pinned inputs.
 
-- TOML and declared files are data, validated and copied before use.
-- Build and first-boot scripts are explicitly trusted code.
-- Crampon validates mirror metadata and guest reports before using them.
-- The Alpine signing keys and APK bootstrap are pinned release inputs.
-- A chroot is an installation mechanism, not a security boundary.
+See also [security](security.md).

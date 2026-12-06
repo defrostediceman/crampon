@@ -28,6 +28,10 @@ type partitionTable struct {
 	} `json:"partitiontable"`
 }
 
+// espSize is the EFI system partition's size: it holds the kernels and
+// initramfs.
+const espSize = 512 << 20
+
 // gptScript is the sfdisk input: upstream's UEFI layout with the ESP size
 // Crampon uses.
 func gptScript(espSize uint64) string {
@@ -36,12 +40,13 @@ func gptScript(espSize uint64) string {
 
 // assemble turns the root file system directory into the disk image:
 // a GPT disk file, an ESP holding /boot, and an ext4 root file system.
-func assemble(b *builder, o *Options, dir, rootUUID string) error {
+func (b *builder) assemble() error {
+	o, dir := b.o, b.dir
 	raw := filepath.Join(o.Work, "disk.raw")
 	if err := createSparse(raw, int64(o.Size)); err != nil {
 		return err
 	}
-	layout, err := b.partitionDisk(raw, o.ESPSize)
+	layout, err := b.partitionDisk(raw, espSize)
 	if err != nil {
 		return err
 	}
@@ -49,14 +54,14 @@ func assemble(b *builder, o *Options, dir, rootUUID string) error {
 	esp, system := layout.PartitionTable.Partitions[0], layout.PartitionTable.Partitions[1]
 
 	espImage := filepath.Join(o.Work, "esp.img")
-	if err := buildESP(b, espImage, filepath.Join(dir, "boot"), esp.Size*ss); err != nil {
+	if err := b.buildESP(espImage, filepath.Join(dir, "boot"), esp.Size*ss); err != nil {
 		return err
 	}
 	rootImage := filepath.Join(o.Work, "root.img")
 	if err := createSparse(rootImage, int64(system.Size*ss)); err != nil {
 		return err
 	}
-	if err := b.tool(nil, "mkfs.ext4", "-q", "-F", "-L", ext4Label, "-U", rootUUID, "-O", ext4Features,
+	if err := b.tool(nil, "mkfs.ext4", "-q", "-F", "-L", ext4Label, "-U", b.rootUUID, "-O", ext4Features,
 		"-E", ext4Extended+",root_owner=0:0", "-d", b.inTools(dir), b.inTools(rootImage)); err != nil {
 		return err
 	}
@@ -127,7 +132,6 @@ func QemuFormat(format string) string { return qemuFormats[format].name }
 // the frontend checks against the configuration.
 const ImageInfoFile = "image-info.json"
 
-// imageInfo records `qemu-img info` for the finished image.
 func (b *builder) imageInfo(image, format string) error {
 	cmd, err := b.toolCmd(nil, "qemu-img", "info", "--output=json", "-f", format, b.inTools(image))
 	if err != nil {
@@ -152,7 +156,6 @@ func createSparse(name string, size int64) error {
 	return f.Close()
 }
 
-// partitionDisk writes the GPT and returns the resulting layout.
 func (b *builder) partitionDisk(raw string, espSize uint64) (*partitionTable, error) {
 	cmd, err := b.toolCmd(nil, "sfdisk", "--quiet", "--no-reread", "--no-tell-kernel", b.inTools(raw))
 	if err != nil {
@@ -187,7 +190,7 @@ func parseLayout(out []byte) (*partitionTable, error) {
 // of the image's /boot, then empties /boot, which becomes its mount point.
 // FAT cannot store symlinks, so they are dropped (Alpine adds /boot/boot -> .),
 // as they are when packages install onto a mounted ESP.
-func buildESP(b *builder, image, boot string, size uint64) error {
+func (b *builder) buildESP(image, boot string, size uint64) error {
 	err := filepath.WalkDir(boot, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.Type()&fs.ModeSymlink == 0 {
 			return err

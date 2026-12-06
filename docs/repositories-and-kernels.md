@@ -1,94 +1,54 @@
-# Alpine releases, repositories, and kernels
+# Repositories and kernels
 
-## Selecting an Alpine release
-
-Set `alpine.branch` to a named stable branch, edge, or the floating stable
-selector:
+## Alpine release
 
 ```toml
 [alpine]
-branch = "v3.25" # also v3.24, v3.23, edge, or latest-stable
+branch = "v3.25"   # a stable branch, "edge", or "latest-stable"
 ```
 
-Named branches stay on that branch. Point releases such as `v3.25.1` are
-rejected because repositories are organised by release branch.
+A named branch stays on that branch; point releases such as `v3.25.1` are
+rejected, because repositories are organised by branch. `latest-stable` is
+resolved once per build from the mirror's release data; the guest gets the
+resolved branch, and `manifest.json` records it.
 
-`latest-stable` is resolved once at build time using release data from the
-configured mirror. The resolved branch and release-data checksum are recorded
-in `manifest.json`. The guest repository file contains the named branch rather
-than `latest-stable`.
-
-Use a different image name or output directory for each parallel release
-build, because Crampon never overwrites an existing artefact directory.
-
-## Official repositories
-
-Stable branches support `main` and `community`:
+## Repositories
 
 ```toml
 [alpine]
 branch = "v3.25"
-mirror = "https://dl-cdn.alpinelinux.org/alpine"
-repositories = ["main", "community"]
+mirror = "https://dl-cdn.alpinelinux.org/alpine"   # the default; HTTPS only
+repositories = ["main", "community"]               # default ["main"]
 ```
 
-Edge additionally supports `testing`:
-
-```toml
-[alpine]
-branch = "edge"
-repositories = ["main", "community", "testing"]
-packages = ["package-from-testing"]
-```
-
-`main` is mandatory, repository names must be unique, and `testing` is rejected
-for stable branches. Crampon generates final URLs from the HTTPS mirror,
-resolved branch, and repository names.
-
-Arbitrary third-party repository URLs and signing keys are not supported by the
-configuration schema. A trusted build hook can modify APK configuration when
-necessary, but Crampon cannot validate that approach. Direct support requires explicit
-repository URLs, saved copies of trust keys, source details in the manifest,
-and conflict tests.
+`main` is required. `community` is optional, and some features need it
+(`system.grow_root`, `cloud.init = "cloud-init"`). `testing` is allowed on
+`edge` only. Third-party repositories and signing keys are not supported; a
+build hook can add them, outside Crampon's checks.
 
 ## Packages
 
-Packages are ordinary APK names or exact APK requests:
-
 ```toml
 [alpine]
-packages = [
-  "ca-certificates",
-  "curl",
-  "example-agent=1.2.3-r0",
-]
+packages = ["curl", "example-agent=1.2.3-r0"]   # a name, or an exact version
 ```
 
-Conflicting requests for one package are rejected. Kernel packages must be
-selected through `[kernel]`. APK owns dependency resolution and availability is
-checked during the build, not during offline validation.
+apk resolves dependencies; whether a package exists is only known when the
+image is built. The kernel is chosen through `[kernel]`, not here. Crampon adds
+what its features need (GRUB, `tzdata`, `openssh-server`, and so on), and
+`manifest.json` lists every installed package.
 
-Crampon automatically adds GRUB packages, `tzdata` for non-UTC timezones, and
-OpenSSH when SSH is enabled. The final installed package inventory is recorded
-in `manifest.json`.
-
-## Kernel variants
-
-Select a package family independently from its version policy:
+## Kernel
 
 ```toml
 [kernel]
-flavour = "virt"       # virt, lts, or stable
-version = "latest"     # or an exact APK version such as "7.3.7-r1"
+flavour = "virt"                          # virt, lts or stable
+version = "latest"                        # or an exact version, "7.3.7-r1"
 initramfs_features = ["scsi", "virtio"]
 ```
 
-The flavours map to `linux-virt`, `linux-lts`, and `linux-stable`. `latest`
-means the version available from the selected Alpine repositories. An exact
-version is constrained during the initial APK installation and verified against
-the final package inventory; an unavailable combination fails rather than
-silently floating or mixing branches.
-
-Not every kernel family exists in every Alpine branch. Crampon accepts all
-three variants, but the release has only been tested to boot Alpine v3.25 with
-`linux-virt`. Test other branch and flavour combinations in your environment.
+The flavours are `linux-virt`, `linux-lts` and `linux-stable`; `virt` is the
+small one for virtual machines and the only one with the virtio console built
+in. An exact version is pinned when the kernel is installed and checked in the
+finished image; if it is not available the build fails rather than taking
+another. Boot tests cover `linux-virt` on the current stable branch.

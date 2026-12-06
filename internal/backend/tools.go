@@ -14,16 +14,13 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// toolPackages are installed into the tools root: the commands that turn the
-// root file system directory into a disk image. They come from Alpine, signed
-// with the same keys as the guest's packages, so a build host needs none of
-// them and every host builds with the same versions.
+// toolPackages make the disk from the root file system directory. They come
+// from Alpine, so hosts need none of them and all build with the same ones.
 var toolPackages = []string{"busybox", "e2fsprogs", "dosfstools", "mtools", "sfdisk", "qemu-img"}
 
 // toolsWork is where the work directory appears inside the tools root.
 const toolsWork = "/work"
 
-// installTools installs the image tools into their own Alpine root.
 func (b *builder) installTools() error { return b.installRoot("tools", toolPackages) }
 
 // installRoot installs packages into an Alpine root named name inside the
@@ -75,11 +72,17 @@ func (b *builder) installRoot(name string, packages []string) error {
 
 // inTools returns where a path in the work directory appears in the tools root.
 func (b *builder) inTools(p string) string {
-	rel, err := filepath.Rel(b.o.Work, p)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
+	rel, ok := relWithin(b.o.Work, p)
+	if !ok {
 		return p // not in the work directory; the tool reports it as missing
 	}
 	return path.Join(toolsWork, filepath.ToSlash(rel))
+}
+
+// relWithin returns p relative to base, and whether p is base or beneath it.
+func relWithin(base, p string) (string, bool) {
+	rel, err := filepath.Rel(base, p)
+	return rel, err == nil && rel != ".." && !strings.HasPrefix(rel, "../")
 }
 
 // toolCmd prepares a command from the tools root, run chrooted into it.
@@ -115,8 +118,8 @@ func (b *builder) tool(env []string, name string, args ...string) error {
 	return nil
 }
 
-// systemPath is searched before the invoking PATH for the few host commands
-// Crampon still runs itself (newuidmap and newgidmap for rootless builds).
+// systemPath is searched before the invoking PATH for the host commands
+// Crampon runs itself: newuidmap and newgidmap, for rootless builds.
 const systemPath = "/usr/sbin:/usr/bin:/sbin:/bin"
 
 // searchPath is the PATH the backend uses: the system directories, then the

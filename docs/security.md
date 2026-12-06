@@ -1,49 +1,46 @@
-# Security model
+# Security
 
-Configuration, declared files, and hook scripts are trusted build inputs. Build
-hooks run as guest root in a chroot of the image's root file system; a chroot
-is an installation mechanism, not a boundary for hostile code. Run Crampon only
-on a trusted build host. A rootless build adds a user namespace, so guest root
-is the invoking user rather than host root, but this is still not a sandbox.
+Configurations, their files and hook scripts are trusted input: hooks run as
+root in a chroot of the image, and a chroot is not a security boundary. Run
+Crampon on a trusted host. A rootless build adds a user namespace, so the
+image's root is you rather than host root, but it is still not a sandbox.
 
-The frontend limits unexpected input from the host by:
+## What Crampon guards against
 
-- strictly validating TOML and local paths;
-- copying inputs into a private work directory;
-- verifying the APK bootstrap pinned by the vendored `alpine-make-vm-image`
-  reference, itself pinned to an exact commit and checked against its hashes;
-- supplying explicit Alpine signing keys and repository files;
-- running no image tools from the host: they are installed from Alpine,
-  checked with the same signing keys, into a separate root for each build;
-- re-checking cached packages: the package cache only saves downloads, and
-  apk verifies each cached package against the freshly fetched, signed index;
-- passing only a defined set of environment variables to the backend;
-- never attaching or mounting the image: the build runs in private mount and
-  PID namespaces (and a user namespace when not root), so its mounts and
-  processes cannot outlive it;
-- writing into the image through `os.Root`, so symlinks in the image cannot
-  redirect writes to the host, and deleting nothing while anything is still
-  mounted beneath the build directory;
-- moving completed output into place only after verification, without
-  overwriting an existing directory.
+- **Bad input:** strict TOML; local paths that must stay in the
+  configuration's directory, are not followed through symlinks, and are
+  copied into a private work directory before use.
+- **Untrusted downloads:** `apk.static` is pinned by checksum. Every package,
+  for the image, the image tools and QEMU alike, is checked against Alpine's
+  signing keys, which are embedded, never taken from the host. Cached
+  packages are checked against a freshly fetched, signed index.
+- **Harm to the host:** the image is never attached or mounted. Builds run in
+  private mount and PID namespaces, so nothing they start or mount outlives
+  them. Writes into the image go through `os.Root`, so a symlink in the image
+  cannot redirect them, and nothing is deleted while anything is mounted
+  beneath the work directory.
+- **Damaged output:** an image is verified before it is published, and an
+  existing output directory is never overwritten.
 
-The backend reference, container images, Go dependencies, and GitHub Actions
-are pinned.
-Stable Alpine repositories are still moving package sets. `manifest.json`
-records what was built, but it is not a package lockfile and Crampon does not
-promise byte-for-byte reproducibility or offline builds.
+Crampon's own dependencies, GitHub Actions, the base container image and the
+`alpine-make-vm-image` reference are pinned. Alpine's stable repositories still
+move: `manifest.json` records what was built, but images are not
+byte-for-byte reproducible.
 
-Published base images contain no SSH host private keys, DHCP leases, Crampon
-first-boot completion markers, or retained random seed. Root's password is
-locked (`*`, as in Alpine's own cloud and container images) unless a build hook
-sets one, and SSH does not permit root logins; `boot.console_autologin`
-deliberately gives a root shell to anyone who can reach the VM's console,
-including remote serial consoles such as `virsh console` or a cloud
-provider's serial console. SSH host identity is
-created by the running guest. Inline file contents, key files, and hook
-environments are not copied into ordinary Crampon logs.
+## What images contain
 
-Crampon does not support BIOS, Secure Boot, disk encryption, arbitrary
-partitions, physical-device targets, or third-party repository trust keys.
-A cross-architecture build runs the guest's programs through the host's
-registered binfmt_misc emulator, which is then part of the trusted build host.
+- No SSH host keys, DHCP leases, random seed or first-boot markers; the guest
+  creates its own.
+- Root's password is locked (`*`) unless a build hook sets one, and SSH allows
+  no root, password or keyboard-interactive logins.
+- `boot.console_autologin` gives a root shell to anyone who reaches the
+  console, including `virsh console` and cloud providers' serial consoles.
+
+Inline file contents, keys and hook environments are not written to logs.
+
+## Not supported
+
+BIOS, Secure Boot, disk encryption, custom partitions, writing to physical
+devices, and third-party repository keys. A cross-architecture build runs the
+image's programs through the host's QEMU user-mode emulator, which is then
+part of the trusted host.

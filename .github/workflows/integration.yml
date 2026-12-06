@@ -41,7 +41,7 @@ jobs:
           - name: oci
             runner: ubuntu-latest
             config: tests/integration/oci.toml
-            expect: "^3\\."
+            expect: CRAMPON-OCI-OK app /home/app hi built-by-hook
           - name: tiny-cloud
             runner: ubuntu-latest
             config: tests/integration/tiny-cloud.toml

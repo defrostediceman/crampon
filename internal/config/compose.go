@@ -13,16 +13,9 @@ import (
 // overrideKey is a dotted path of table and key names, such as image.arch.
 var overrideKey = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$`)
 
-// compose returns the effective configuration document for the file at path:
-// the files it extends, merged beneath it, then the overrides on top. It also
-// returns every file read, base first, relative to the configuration's
-// directory.
-//
-// A file may name one base with a top-level extends = "base.toml", resolved
-// from its own directory and confined to the configuration's directory. When
-// merging, tables merge key by key and every other value, arrays of tables
-// included, replaces the base's. Relative paths in any of the files are
-// relative to the configuration's directory.
+// compose returns the configuration at path with the files it extends merged
+// beneath it and the overrides on top (see docs/configuration.md), and the
+// files read, base first, relative to its directory.
 func compose(path string, data []byte, overrides []string) ([]byte, []string, error) {
 	root := filepath.Dir(path)
 	doc, files, err := resolveExtends(root, path, data, map[string]bool{})

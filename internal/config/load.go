@@ -34,6 +34,9 @@ var (
 	reservedPaths   = []string{"/boot", "/dev", "/proc", "/run", "/sys", "/mnt", "/etc/apk", "/etc/passwd", "/etc/group", "/etc/shadow", "/etc/hostname", "/etc/network", "/etc/ssh", "/etc/localtime", "/etc/timezone", "/etc/alpine-release", "/etc/default/grub", "/etc/update-grub.conf", "/etc/init.d/crampon-first-boot", "/etc/init.d/crampon-growroot", "/usr/libexec/crampon", "/var/lib/crampon"}
 )
 
+// DefaultMirror is the Alpine mirror used unless alpine.mirror names another.
+const DefaultMirror = "https://dl-cdn.alpinelinux.org/alpine"
+
 // ImageFormats are the image formats Crampon writes: qcow2 and raw for
 // QEMU/KVM, vmdk for VMware, vhdx for Hyper-V, vhd (fixed size) for Azure, vdi
 // for VirtualBox, and oci, a container image.
@@ -117,7 +120,7 @@ func applyDefaults(c *Config) {
 		c.Image.Arch = "x86_64"
 	}
 	if c.Alpine.Mirror == "" {
-		c.Alpine.Mirror = "https://dl-cdn.alpinelinux.org/alpine"
+		c.Alpine.Mirror = DefaultMirror
 	}
 	if c.Alpine.Repositories == nil {
 		c.Alpine.Repositories = []string{"main"}
@@ -574,7 +577,6 @@ func OpenInput(base, p string) (*os.File, error) {
 	return f, nil
 }
 
-// within reports whether path is base or lies beneath it.
 func within(base, path string) bool {
 	rel, err := filepath.Rel(base, path)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
