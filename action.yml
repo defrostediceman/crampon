@@ -108,19 +108,23 @@ runs:
         BOOT_TEST: ${{ inputs.boot-test }}
       run: |
         packages=()
-        # A cross-architecture build runs the guest's programs through
-        # qemu-user-static, which registers its binfmt_misc handlers.
-        if [[ "$ARCH" != "$(uname -m)" ]]; then packages+=(qemu-user-static); fi
         if [[ "$BOOT_TEST" == true ]]; then
           case "$ARCH" in
             x86_64) packages+=(qemu-system-x86 ovmf) ;;
             aarch64) packages+=(qemu-system-arm qemu-efi-aarch64) ;;
           esac
         fi
-        if (( ${#packages[@]} )); then
-          sudo apt-get update -qq
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "${packages[@]}"
+        cross=false
+        if [[ "$ARCH" != "$(uname -m)" ]]; then cross=true; fi
+        if [[ "$cross" == false && ${#packages[@]} -eq 0 ]]; then exit 0; fi
+        sudo apt-get update -qq
+        if [[ "$cross" == true ]]; then
+          # A cross-architecture build runs the guest's programs through QEMU
+          # user-mode emulation registered with binfmt_misc: qemu-user-binfmt
+          # on current releases, qemu-user-static on older ones.
+          if apt-cache show qemu-user-binfmt >/dev/null 2>&1; then packages+=(qemu-user-binfmt); else packages+=(qemu-user-static); fi
         fi
+        sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "${packages[@]}"
 
     - name: Build image
       id: build

@@ -58,7 +58,7 @@ the action's own source.
   `ubuntu-latest`, `ubuntu-24.04` or, for arm64, `ubuntu-24.04-arm`; `apt-get`
   is used only to install QEMU and UEFI firmware.
 - An image is built natively when `image.arch` matches the runner. Otherwise
-  the action installs `qemu-user-static` and builds through emulation, so an
+  the action installs QEMU user-mode emulation and builds through it, so an
   aarch64 image can be built on `ubuntu-latest`; it is faster on an arm64
   runner.
 - While this repository is private, other repositories can use the action only

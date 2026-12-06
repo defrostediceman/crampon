@@ -25,8 +25,8 @@ ext4 root filesystem.
 
 | Build host | Images |
 | --- | --- |
-| Linux x86_64 | x86_64; aarch64 with binfmt_misc emulation (`qemu-user-static`) |
-| Linux aarch64 | aarch64; x86_64 with binfmt_misc emulation (`qemu-user-static`) |
+| Linux x86_64 | x86_64; aarch64 through QEMU user-mode emulation (binfmt_misc) |
+| Linux aarch64 | aarch64; x86_64 through QEMU user-mode emulation (binfmt_misc) |
 | macOS, Windows | not directly; use a Linux VM or the GitHub Action |
 
 ## Documentation

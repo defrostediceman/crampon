@@ -48,7 +48,7 @@ func CheckArch(arch string) error {
 	if emulated(binfmtDir, machine) {
 		return nil
 	}
-	return fmt.Errorf("building %s images on this %s host needs an enabled binfmt_misc emulator for %s registered with the F flag (for example from qemu-user-static)", arch, host, arch)
+	return fmt.Errorf("building %s images on this %s host needs an enabled binfmt_misc emulator for %s registered with the F flag (for example from qemu-user-binfmt or qemu-user-static)", arch, host, arch)
 }
 
 // emulated reports whether dir lists an enabled handler with the F flag for
