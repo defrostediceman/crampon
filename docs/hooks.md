@@ -19,6 +19,12 @@ configuration and build report. Each script has the configured timeout. A
 failure or timeout fails the complete build and no artefact directory is
 published.
 
+Each hook runs in its own process group. When a hook exits, or is stopped after
+its timeout (SIGTERM, then SIGKILL five seconds later), Crampon kills anything
+still running in that group, so the image can be unmounted cleanly. A process
+that leaves the group, for example with `setsid`, can still keep the image busy
+and fail the build.
+
 Build hooks may undo Crampon settings, so use them only when a built-in setting
 does not cover the requirement. They should not start background daemons.
 

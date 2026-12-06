@@ -53,10 +53,11 @@ repository model.
 ## A failed build left host resources
 
 The pinned backend handles normal failures and forwarded SIGINT/SIGTERM cleanup.
-A forced kill, kernel failure, or host crash can still interrupt cleanup. Inspect
-mount and NBD state carefully and detach only resources that can be positively
-identified as belonging to the failed build; Crampon never guesses and detaches
-global devices on its own.
+A second SIGINT or SIGTERM kills the backend at once instead of waiting up to 30
+seconds for it, which skips that cleanup. A forced kill, kernel failure, or host
+crash can also interrupt cleanup. Inspect mount and NBD state carefully and
+detach only resources that can be positively identified as belonging to the
+failed build; Crampon never guesses and detaches global devices on its own.
 
 ## Boot testing
 

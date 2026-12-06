@@ -6,6 +6,11 @@ timeout_seconds=${CRAMPON_BOOT_TIMEOUT:-120}
 qemu=${QEMU_SYSTEM_X86_64:-qemu-system-x86_64}
 ovmf_code=${OVMF_CODE:-/usr/share/edk2/ovmf/OVMF_CODE.fd}
 ovmf_vars=${OVMF_VARS:-/usr/share/edk2/ovmf/OVMF_VARS.fd}
+login_prompt='[A-Za-z0-9-]+ login:'
+case "$image" in
+    *.raw) format=raw ;;
+    *) format=qcow2 ;;
+esac
 
 for required in "$image" "$ovmf_code" "$ovmf_vars"; do
     if [[ ! -r "$required" ]]; then
@@ -26,20 +31,20 @@ cleanup() {
     rm -rf -- "$work"
 }
 trap cleanup EXIT
-cp --reflink=auto -- "$image" "$work/disk.qcow2"
+cp --reflink=auto -- "$image" "$work/disk.img"
 cp -- "$ovmf_vars" "$work/OVMF_VARS.fd"
 
 set +e
 timeout --signal=TERM --kill-after=10 "$timeout_seconds" \
     "$qemu" \
     -machine q35,accel=kvm:tcg \
-    -cpu host \
+    -cpu max \
     -smp 2 \
     -m 512M \
     -nodefaults \
     -drive "if=pflash,format=raw,unit=0,readonly=on,file=$ovmf_code" \
     -drive "if=pflash,format=raw,unit=1,file=$work/OVMF_VARS.fd" \
-    -drive "if=virtio,format=qcow2,file=$work/disk.qcow2" \
+    -drive "if=virtio,format=$format,file=$work/disk.img" \
     -device virtio-rng-pci \
     -chardev stdio,id=serial0,signal=off \
     -device isa-serial,chardev=serial0 \
@@ -48,7 +53,7 @@ timeout --signal=TERM --kill-after=10 "$timeout_seconds" \
     -no-reboot </dev/null >"$work/console.log" 2>&1 &
 vm_pid=$!
 while kill -0 "$vm_pid" 2>/dev/null; do
-    if grep -q 'alpine-minimal login:' "$work/console.log"; then
+    if grep -Eq "$login_prompt" "$work/console.log"; then
         kill "$vm_pid" 2>/dev/null || true
         break
     fi
@@ -59,12 +64,12 @@ status=$?
 vm_pid=
 set -e
 
-if ! grep -Eq 'Welcome to Alpine Linux|alpine-minimal login:' "$work/console.log"; then
+if ! grep -Eq "Welcome to Alpine Linux|$login_prompt" "$work/console.log"; then
     echo "boot test: Alpine did not reach userspace (QEMU status $status)" >&2
     tail -n 120 "$work/console.log" >&2
     exit 1
 fi
-if ! grep -q 'alpine-minimal login:' "$work/console.log"; then
+if ! grep -Eq "$login_prompt" "$work/console.log"; then
     echo "boot test: login prompt was not reached (QEMU status $status)" >&2
     tail -n 120 "$work/console.log" >&2
     exit 1

@@ -5,8 +5,7 @@ root := justfile_directory()
 dist := root / "dist"
 binary := "crampon"
 version := `git describe --tags --always --dirty 2>/dev/null || echo "dev"`
-backend_revision := `sed -n 's/^commit = "\(.*\)"/\1/p' third_party/alpine-make-vm-image/provenance.toml 2>/dev/null || echo "not-vendored"`
-ldflags := "-s -w -X main.version=" + version + " -X main.backendRevision=" + backend_revision
+ldflags := "-s -w -X main.version=" + version
 go_image := "docker.io/library/golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280"
 host_arch := if arch() == "aarch64" { "arm64" } else if arch() == "x86_64" { "amd64" } else { arch() }
 target_arch := env_var_or_default("ARCH", host_arch)
@@ -32,36 +31,36 @@ build-all:
 [group('dev')]
 build-local:
     mkdir -p {{ dist }}
-    CGO_ENABLED=0 GOCACHE=/tmp/crampon-gocache go build -trimpath -buildvcs=false -ldflags "{{ ldflags }}" -o {{ dist }}/{{ binary }} ./cmd/crampon
+    CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags "{{ ldflags }}" -o {{ dist }}/{{ binary }} ./cmd/crampon
 
 [group('dev')]
 [group('ci')]
 test:
-    GOCACHE=/tmp/crampon-gocache go test ./...
+    go test ./...
 
 [group('dev')]
 test-verbose:
-    GOCACHE=/tmp/crampon-gocache go test -v ./...
+    go test -v ./...
 
 [group('dev')]
 test-cov:
     mkdir -p {{ dist }}
-    GOCACHE=/tmp/crampon-gocache go test -coverprofile={{ dist }}/coverage.out ./...
+    go test -coverprofile={{ dist }}/coverage.out ./...
     go tool cover -func={{ dist }}/coverage.out
 
 [group('dev')]
 [group('ci')]
 vet:
-    GOCACHE=/tmp/crampon-gocache go vet ./...
+    go vet ./...
 
 [group('dev')]
 [group('ci')]
 lint:
-    GOTOOLCHAIN=go1.26.8 GOCACHE=/tmp/crampon-gocache go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.13.0 run ./...
+    GOTOOLCHAIN=go1.26.8 go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.13.0 run ./...
 
 [group('dev')]
 fmt:
-    GOTOOLCHAIN=go1.26.8 GOCACHE=/tmp/crampon-gocache go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.13.0 fmt ./...
+    GOTOOLCHAIN=go1.26.8 go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.13.0 fmt ./...
 
 [group('dev')]
 [group('ci')]
@@ -79,7 +78,7 @@ ci: check build
 deps-local-verify:
     cd third_party/alpine-make-vm-image && sha256sum --check SHA256SUMS
     sh -n third_party/alpine-make-vm-image/alpine-make-vm-image
-    GOCACHE=/tmp/crampon-gocache go test ./third_party/alpine-make-vm-image
+    go test ./third_party/alpine-make-vm-image
 
 [group('deps')]
 deps-verify:

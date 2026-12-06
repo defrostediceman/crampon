@@ -15,12 +15,12 @@ import (
 	buildrun "github.com/defrostediceman/crampon/internal/build"
 	"github.com/defrostediceman/crampon/internal/config"
 	"github.com/defrostediceman/crampon/internal/preflight"
+	upstream "github.com/defrostediceman/crampon/third_party/alpine-make-vm-image"
 )
 
-var (
-	version         = "devel"
-	backendRevision = "v0.13.4+crampon-v1-30008f99a5f6"
-)
+var version = "devel"
+
+const backendRevision = upstream.Tag + "+" + upstream.PatchID
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
@@ -64,11 +64,14 @@ func validate(args []string, stdout, stderr io.Writer) int {
 	}
 	cfg, err := config.Load(path)
 	if *jsonOutput {
-		result := config.JSONResult{Valid: err == nil}
+		result := config.JSONResult{Valid: err == nil, Diagnostics: []config.Diagnostic{}, DeferredChecks: []string{}}
 		if err != nil {
-			result.Diagnostics = []config.Diagnostic{{Severity: "error", Message: err.Error()}}
+			for _, e := range splitErrors(err) {
+				result.Diagnostics = append(result.Diagnostics, config.Diagnostic{Severity: "error", Message: e.Error()})
+			}
 		} else {
-			result.Effective = cfg.Summary()
+			summary := cfg.Summary()
+			result.Effective = &summary
 			result.DeferredChecks = config.DeferredChecks
 		}
 		enc := json.NewEncoder(stdout)
@@ -119,16 +122,25 @@ func build(args []string, stdout, stderr io.Writer) int {
 	defer cancel()
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
-	defer signal.Stop(signals)
+	// Stop delivery before closing, so the signal package never sends on a closed channel.
+	defer func() { signal.Stop(signals); close(signals) }()
 	var signalCode atomic.Int32
+	abort := make(chan struct{})
 	go func() {
-		sig := <-signals
+		sig, ok := <-signals
+		if !ok {
+			return
+		}
 		if value, ok := sig.(syscall.Signal); ok {
 			signalCode.Store(int32(128 + value))
 		}
 		cancel()
+		fmt.Fprintln(stderr, "interrupted: cleaning up (signal again to kill the backend now)")
+		if _, ok := <-signals; ok {
+			close(abort)
+		}
 	}()
-	if err := buildrun.Run(ctx, cfg, buildrun.Options{Version: version, Stdout: stderr, Stderr: stderr}); err != nil {
+	if err := buildrun.Run(ctx, cfg, buildrun.Options{Version: version, Stdout: stderr, Stderr: stderr, Abort: abort}); err != nil {
 		if errors.Is(err, context.Canceled) {
 			if code := signalCode.Load(); code != 0 {
 				return int(code)
@@ -138,6 +150,14 @@ func build(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// splitErrors returns the individual errors of an errors.Join result.
+func splitErrors(err error) []error {
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		return joined.Unwrap()
+	}
+	return []error{err}
 }
 
 func usage(w io.Writer) {

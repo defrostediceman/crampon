@@ -16,6 +16,7 @@ import (
 
 const (
 	Repository      = "https://github.com/alpinelinux/alpine-make-vm-image"
+	Tag             = "v0.13.4"
 	Commit          = "ab659ff532b0e27684a08d11df116b9f7665081a"
 	OriginalSHA256  = "c643b7f894e34575836c4835bd2ded6f27958ea5212c1295b4f82ccd0b670029"
 	EffectiveSHA256 = "7798cb5aeccbdb27786516b62ea8ebe9c089e0faf91040e09a7f074243129f05"
