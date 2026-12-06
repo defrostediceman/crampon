@@ -124,7 +124,7 @@ runs:
           # qemu-user-static where it exists (qemu-user-binfmt registers
           # dynamically linked emulators there), else qemu-user-binfmt, which
           # registers the now static qemu-user.
-          if [[ -n "$(apt-cache policy qemu-user-static | sed -n 's/^ *Candidate: //p' | grep -v '(none)')" ]]; then
+          if [[ -n "$(LC_ALL=C apt-cache policy qemu-user-static | sed -n 's/^ *Candidate: //p' | grep -v '(none)')" ]]; then
             packages+=(qemu-user-static)
           else
             packages+=(qemu-user-binfmt)
