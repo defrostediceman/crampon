@@ -184,3 +184,41 @@ required services.
 Build and first-boot scripts are configured through `[hooks]` and
 `[first_boot]`. See [hooks.md](hooks.md) for execution, timeout, failure, and
 retry behaviour.
+
+## Composing configurations
+
+A configuration can build on another with a top-level `extends`, naming a file
+relative to it and inside the configuration's directory tree:
+
+```toml
+# aarch64.toml
+extends = "full.toml"
+
+[image]
+name = "crampon-aarch64"
+arch = "aarch64"
+```
+
+The base is merged beneath the file that extends it, and a base may itself
+extend another (cycles are errors). Tables merge key by key, so
+`[image] arch` above keeps the base's other `[image]` settings. Every other
+value replaces the base's, including arrays and arrays of tables such as
+`[[files]]` and `[[users]]`: to add a file, repeat the base's list. Relative
+paths in every file are relative to the configuration being built.
+
+`crampon validate` and `crampon build` also take `--set table.key=value`,
+repeatable, applied after `extends`:
+
+```sh
+crampon build --set image.arch=aarch64 --set image.name=web-arm image.toml
+```
+
+The value is read as TOML (`true`, `1000`, `["curl", "jq"]`, `"quoted"`) and
+otherwise taken as a string, so `image.arch=aarch64` needs no quotes; quote a
+string that would otherwise read as another type (`'system.hostname="1"'`).
+Overrides go through the same strict validation as the file.
+
+`manifest.json` records the files read (`config_files`), the overrides
+(`config_overrides`) and `config_sha256`: the SHA-256 of the configuration
+file itself, or of the composed configuration when `extends` or `--set` was
+used.
