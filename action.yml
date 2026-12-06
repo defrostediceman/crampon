@@ -161,9 +161,4 @@ runs:
         CRAMPON_BOOT_ARCH: ${{ steps.config.outputs.arch }}
         CRAMPON_BOOT_EXPECT: ${{ inputs.boot-expect }}
         CRAMPON_BOOT_TIMEOUT: ${{ inputs.boot-timeout }}
-      run: |
-        case "$CRAMPON_BOOT_ARCH" in
-          x86_64) export OVMF_CODE=/usr/share/OVMF/OVMF_CODE_4M.fd OVMF_VARS=/usr/share/OVMF/OVMF_VARS_4M.fd ;;
-          aarch64) export OVMF_CODE=/usr/share/AAVMF/AAVMF_CODE.fd OVMF_VARS=/usr/share/AAVMF/AAVMF_VARS.fd ;;
-        esac
-        "$GITHUB_ACTION_PATH/tests/integration/boot.sh" "$IMAGE"
+      run: '"$GITHUB_ACTION_PATH/tests/integration/boot.sh" "$IMAGE"'

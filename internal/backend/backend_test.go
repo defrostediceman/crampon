@@ -145,16 +145,11 @@ func TestImageWritesFollowGuestSymlinks(t *testing.T) {
 
 func TestSerialGetty(t *testing.T) {
 	inittab := "tty1::respawn:/sbin/getty 38400 tty1\n#ttyS0::respawn:/sbin/getty -L 0 ttyS0 vt100\n"
-	got, err := serialGetty([]byte(inittab), "ttyS0")
-	if err != nil || !strings.Contains(string(got), "\nttyS0::respawn:/sbin/getty -L 0 ttyS0 vt100\n") {
-		t.Fatalf("ttyS0: %q %v", got, err)
+	if got := string(serialGetty([]byte(inittab), "ttyS0")); !strings.Contains(got, "\nttyS0::respawn:/sbin/getty -L 0 ttyS0 vt100\n") {
+		t.Fatalf("ttyS0: %q", got)
 	}
-	got, err = serialGetty([]byte(inittab), "ttyAMA0")
-	if err != nil || !strings.HasSuffix(string(got), "#ttyS0::respawn:/sbin/getty -L 0 ttyS0 vt100\nttyAMA0::respawn:/sbin/getty -L 0 ttyAMA0 vt100\n") {
-		t.Fatalf("ttyAMA0: %q %v", got, err)
-	}
-	if _, err := serialGetty([]byte("tty1::respawn:/sbin/getty 38400 tty1\n"), "ttyAMA0"); err == nil {
-		t.Fatal("want an error without a template line")
+	if got := string(serialGetty([]byte(inittab), "ttyAMA0")); !strings.HasSuffix(got, "#ttyS0::respawn:/sbin/getty -L 0 ttyS0 vt100\nttyAMA0::respawn:/sbin/getty -L 0 ttyAMA0 vt100\n") {
+		t.Fatalf("ttyAMA0: %q", got)
 	}
 }
 

@@ -418,27 +418,18 @@ func (b *builder) configureSystem() error {
 	if err != nil {
 		return err
 	}
-	inittab, err := serialGetty(data, port)
-	if err != nil {
-		return err
-	}
-	return b.writeFile("etc/inittab", inittab, 0o644)
+	return b.writeFile("etc/inittab", serialGetty(data, port), 0o644)
 }
 
 // serialGetty enables a getty on port in inittab: it uncomments the port's
-// line, as upstream does for ttyS0, or, when Alpine ships none (ttyAMA0),
-// adds a copy of the ttyS0 line for port.
-func serialGetty(inittab []byte, port string) ([]byte, error) {
+// line, as upstream does for ttyS0, or adds one when Alpine ships none
+// (ttyAMA0).
+func serialGetty(inittab []byte, port string) []byte {
 	line := regexp.MustCompile(`(?m)^[# ]*(` + regexp.QuoteMeta(port) + `:.*)$`)
 	if line.Match(inittab) {
-		return line.ReplaceAll(inittab, []byte("${1}")), nil
+		return line.ReplaceAll(inittab, []byte("${1}"))
 	}
-	template := regexp.MustCompile(`(?m)^[# ]*(` + serialPort + `:.*)$`).FindSubmatch(inittab)
-	if template == nil {
-		return nil, fmt.Errorf("inittab has no %s line to enable a getty on %s", serialPort, port)
-	}
-	added := strings.ReplaceAll(string(template[1]), serialPort, port)
-	return append(bytes.TrimRight(inittab, "\n"), []byte("\n"+added+"\n")...), nil
+	return append(bytes.TrimRight(inittab, "\n"), []byte("\n"+port+"::respawn:/sbin/getty -L 0 "+port+" vt100\n")...)
 }
 
 func (b *builder) enableServices() error {
