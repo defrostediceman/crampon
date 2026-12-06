@@ -1,26 +1,27 @@
-// Package build runs the pinned image backend and publishes verified artefacts.
+// Package build stages a configuration, runs the native image backend and
+// publishes verified artefacts.
 package build
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
 
 	"github.com/defrostediceman/crampon/internal/alpine"
+	"github.com/defrostediceman/crampon/internal/backend"
 	"github.com/defrostediceman/crampon/internal/config"
 	"github.com/defrostediceman/crampon/internal/manifest"
 	"github.com/defrostediceman/crampon/internal/staging"
@@ -31,9 +32,6 @@ type Options struct {
 	Version        string
 	Stdout, Stderr io.Writer
 	HTTPClient     *http.Client
-	// Abort, when closed after ctx is cancelled, kills the backend at once
-	// instead of waiting for it to clean up.
-	Abort <-chan struct{}
 }
 
 func Run(ctx context.Context, cfg *config.Config, opts Options) error {
@@ -43,14 +41,9 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 	if opts.Stderr == nil {
 		opts.Stderr = io.Discard
 	}
-	lock, err := acquireLock(ctx, opts.Stderr)
+	iso, err := backend.Detect()
 	if err != nil {
 		return err
-	}
-	defer func() { _ = unix.Flock(int(lock.Fd()), unix.LOCK_UN); _ = lock.Close() }()
-	// Preflight ran before the lock was held; another build may have published since.
-	if _, err := os.Lstat(cfg.Image.OutputDir); err == nil {
-		return fmt.Errorf("output directory already exists: %s", cfg.Image.OutputDir)
 	}
 	resolution, err := alpine.Resolve(ctx, opts.HTTPClient, cfg.Alpine.Mirror, cfg.Alpine.Branch, cfg.Image.Arch)
 	if err != nil {
@@ -71,7 +64,11 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 	if err != nil {
 		return err
 	}
-	defer func() { _ = os.RemoveAll(work) }()
+	defer func() {
+		if err := backend.RemoveAll(iso, work); err != nil {
+			fmt.Fprintf(opts.Stderr, "warning: could not remove work directory %s: %v\n", work, err)
+		}
+	}()
 	if err := os.Chmod(work, 0o700); err != nil {
 		return err
 	}
@@ -79,31 +76,57 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 	if err != nil {
 		return fmt.Errorf("stage inputs: %w", err)
 	}
-	backendDir := filepath.Join(work, "backend")
-	if err := os.Mkdir(backendDir, 0o700); err != nil {
+	inputs := filepath.Join(work, "backend")
+	keysDir := filepath.Join(inputs, "keys")
+	if err := upstream.WriteKeys(keysDir); err != nil {
 		return err
 	}
-	backendPath, keysDir, err := upstream.Materialize(backendDir)
+	apkTools, err := upstream.APKToolsFor(backend.HostArch())
 	if err != nil {
 		return err
 	}
-	apkPath := filepath.Join(backendDir, "apk.static")
-	if err := downloadVerified(ctx, opts.HTTPClient, upstream.APKToolsURL, upstream.APKToolsSHA256, apkPath); err != nil {
+	// The image tools come from the same mirror and branch as the guest.
+	toolsRepos := filepath.Join(inputs, "tools-repositories")
+	mirror := strings.TrimSuffix(cfg.Alpine.Mirror, "/")
+	repos := fmt.Sprintf("%s/%s/main\n%s/%s/community\n", mirror, resolution.Branch, mirror, resolution.Branch)
+	if err := os.WriteFile(toolsRepos, []byte(repos), 0o600); err != nil {
+		return err
+	}
+	apkPath := filepath.Join(inputs, "apk.static")
+	if err := downloadVerified(ctx, opts.HTTPClient, apkTools.URL, apkTools.SHA256, apkPath); err != nil {
 		return fmt.Errorf("APK bootstrap: %w", err)
 	}
-	if err := os.Chmod(apkPath, 0o700); err != nil {
+	if err := os.Chmod(apkPath, 0o755); err != nil {
 		return err
 	}
 	artefact := filepath.Join(work, "artefact")
 	if err := os.Mkdir(artefact, 0o700); err != nil {
 		return err
 	}
-	imageName := "disk." + cfg.Image.Format
-	imagePath := filepath.Join(artefact, imageName)
-	args := backendArgs(cfg, stage, keysDir, imagePath)
-	env := []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C", "LC_ALL=C", "HOME=/root", "INSTALL_HOST_PKGS=no", "APK=" + apkPath, "APK_OPTS=--no-progress", "CRAMPON_ESP_SIZE=512M", "CRAMPON_KERNEL_PACKAGE=" + kernelPackage(cfg)}
-	fmt.Fprintln(opts.Stderr, "starting pinned alpine-make-vm-image backend")
-	if err := runBackend(ctx, opts.Abort, backendPath, args, env, opts.Stdout, opts.Stderr); err != nil {
+	imagePath := filepath.Join(artefact, "disk."+cfg.Image.Format)
+	size, _ := config.ParseSize(cfg.Image.Size)
+	fmt.Fprintf(opts.Stderr, "building image (%s)\n", iso)
+	err = backend.Run(ctx, iso, backend.Options{
+		Work:              work,
+		Output:            imagePath,
+		Format:            cfg.Image.Format,
+		Size:              size,
+		ESPSize:           espSize,
+		Arch:              cfg.Image.Arch,
+		APK:               apkPath,
+		KeysDir:           keysDir,
+		Repositories:      stage.Repositories,
+		ToolsRepositories: toolsRepos,
+		KernelFlavour:     cfg.Kernel.Flavour,
+		KernelPackage:     kernelPackage(cfg),
+		KernelArgs:        cfg.KernelArgs(),
+		InitfsFeatures:    cfg.Kernel.InitramfsFeatures,
+		SerialConsole:     cfg.Boot.SerialConsole,
+		Packages:          cfg.EffectivePackages(),
+		SkeletonDir:       stage.Skeleton,
+		Script:            stage.GuestScript,
+	}, backend.RunOptions{Stderr: opts.Stderr})
+	if err != nil {
 		return err
 	}
 	if err := verifyImage(imagePath, cfg); err != nil {
@@ -120,7 +143,14 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 	if err := verifyInventory(cfg, packages); err != nil {
 		return err
 	}
-	doc, err := manifest.New(opts.Version, cfg, resolution, stage.Inputs, packages, report, imagePath, manifest.Backend{Repository: upstream.Repository, Commit: upstream.Commit, OriginalSHA256: upstream.OriginalSHA256, EffectiveSHA256: upstream.EffectiveSHA256, PatchID: upstream.PatchID, APKToolsVersion: upstream.APKToolsVersion, APKToolsSHA256: upstream.APKToolsSHA256, TrustMaterialID: upstream.TrustMaterialID()})
+	doc, err := manifest.New(opts.Version, cfg, resolution, stage.Inputs, packages, report, imagePath, manifest.Backend{
+		Name:            "crampon-native",
+		Isolation:       iso.String(),
+		Reference:       manifest.Reference{Repository: upstream.Repository, Tag: upstream.Tag, Commit: upstream.Commit, SHA256: upstream.SHA256},
+		APKToolsVersion: apkTools.Version,
+		APKToolsSHA256:  apkTools.SHA256,
+		TrustMaterialID: upstream.TrustMaterialID(),
+	})
 	if err != nil {
 		return err
 	}
@@ -136,6 +166,9 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 	fmt.Fprintf(opts.Stderr, "published %s\n", cfg.Image.OutputDir)
 	return nil
 }
+
+// espSize is the EFI system partition size; it holds the kernel and initramfs.
+const espSize = 512 << 20
 
 func verifyInventory(cfg *config.Config, installed []string) error {
 	names, exact := make(map[string]bool, len(installed)), make(map[string]bool, len(installed))
@@ -169,60 +202,12 @@ func packageName(entry string) string {
 	return entry[:version]
 }
 
-func backendArgs(c *config.Config, s *staging.Result, keysDir, image string) []string {
-	size, _ := config.ParseSize(c.Image.Size)
-	args := []string{"--arch", c.Image.Arch, "--boot-mode", "UEFI", "--image-format", c.Image.Format, "--image-size", strconv.FormatUint(size, 10), "--rootfs", "ext4", "--kernel-flavor", c.Kernel.Flavour, "--repositories-file", s.Repositories, "--keys-dir", keysDir, "--fs-skel-dir", s.Skeleton, "--script-chroot"}
-	for _, f := range c.Kernel.InitramfsFeatures {
-		args = append(args, "--initfs-features", f)
-	}
-	if c.Boot.SerialConsole {
-		args = append(args, "--serial-console")
-	}
-	for _, p := range c.EffectivePackages() {
-		args = append(args, "--packages", p)
-	}
-	return append(args, "--", image, s.GuestScript)
-}
 func kernelPackage(c *config.Config) string {
 	p := "linux-" + c.Kernel.Flavour
 	if c.Kernel.Version != "latest" {
 		p += "=" + c.Kernel.Version
 	}
 	return p
-}
-
-func runBackend(ctx context.Context, abort <-chan struct{}, path string, args, env []string, stdout, stderr io.Writer) error {
-	cmd := exec.Command(path, args...)
-	cmd.Env = env
-	cmd.Stdout = stdout
-	cmd.Stderr = stderr
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-	select {
-	case err := <-done:
-		if err != nil {
-			return fmt.Errorf("backend failed: %w", err)
-		}
-		return nil
-	case <-ctx.Done():
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
-		select {
-		case <-done:
-			return ctx.Err()
-		case <-abort:
-			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-			<-done
-			return fmt.Errorf("backend killed before it finished cleaning up: %w", ctx.Err())
-		case <-time.After(30 * time.Second):
-			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-			<-done
-			return fmt.Errorf("backend did not clean up after cancellation: %w", ctx.Err())
-		}
-	}
 }
 
 func downloadVerified(ctx context.Context, client *http.Client, url, want, path string) error {
@@ -262,61 +247,45 @@ func downloadVerified(ctx context.Context, client *http.Client, url, want, path 
 	return nil
 }
 
+// verifyImage checks the image's format and virtual size from its header.
 func verifyImage(path string, c *config.Config) error {
-	info, err := os.Stat(path)
+	format, size, err := imageInfo(path)
 	if err != nil {
-		return err
-	}
-	if info.Size() == 0 {
-		return errors.New("backend produced an empty image")
-	}
-	out, err := exec.Command("qemu-img", "info", "--output=json", path).Output()
-	if err != nil {
-		return fmt.Errorf("qemu-img verify: %w", err)
-	}
-	var v struct {
-		Format      string `json:"format"`
-		VirtualSize uint64 `json:"virtual-size"`
-	}
-	if err := json.Unmarshal(out, &v); err != nil {
 		return err
 	}
 	want, _ := config.ParseSize(c.Image.Size)
-	if v.Format != c.Image.Format || v.VirtualSize != want {
-		return fmt.Errorf("image mismatch: format=%s size=%d, want %s %d", v.Format, v.VirtualSize, c.Image.Format, want)
+	if format != c.Image.Format || size != want {
+		return fmt.Errorf("image mismatch: format=%s size=%d, want %s %d", format, size, c.Image.Format, want)
 	}
 	return nil
 }
 
-func acquireLock(ctx context.Context, notice io.Writer) (*os.File, error) {
-	f, err := os.OpenFile("/run/lock/crampon.lock", os.O_CREATE|os.O_RDWR, 0o600)
+// qcow2Magic starts every qcow2 image; its header holds the virtual size, a
+// big-endian uint64, at byte 24.
+var qcow2Magic = []byte{'Q', 'F', 'I', 0xfb}
+
+// imageInfo reports an image's format (qcow2, or raw for anything else) and
+// virtual size.
+func imageInfo(path string) (string, uint64, error) {
+	f, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return "", 0, err
 	}
-	// Poll rather than block in flock so a cancelled context can stop the wait.
-	for waiting := false; ; {
-		err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB)
-		if err == nil {
-			return f, nil
-		}
-		if !errors.Is(err, unix.EWOULDBLOCK) && !errors.Is(err, unix.EINTR) {
-			_ = f.Close()
-			return nil, fmt.Errorf("acquire build lock: %w", err)
-		}
-		if !waiting {
-			fmt.Fprintln(notice, "waiting for another crampon build to finish")
-			waiting = true
-		}
-		select {
-		case <-ctx.Done():
-			_ = f.Close()
-			return nil, ctx.Err()
-		case <-time.After(250 * time.Millisecond):
-		}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return "", 0, err
 	}
+	if info.Size() == 0 {
+		return "", 0, errors.New("backend produced an empty image")
+	}
+	header := make([]byte, 32)
+	if _, err := io.ReadFull(f, header); err != nil || !bytes.Equal(header[:4], qcow2Magic) {
+		return "raw", uint64(info.Size()), nil
+	}
+	return "qcow2", binary.BigEndian.Uint64(header[24:32]), nil
 }
 
-// missingDirs lists dir and its ancestors that do not exist yet.
 func missingDirs(dir string) []string {
 	var missing []string
 	for {

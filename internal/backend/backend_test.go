@@ -1,0 +1,144 @@
+package backend
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+)
+
+func TestParseSubordinate(t *testing.T) {
+	data := "other:100000:65536\nlewis:200000:1000\nlewis:300000:65536\n1001:400000:70000\n"
+	if got, err := parseSubordinate(strings.NewReader(data), "/etc/subuid", "lewis", 1000); err != nil || got != 300000 {
+		t.Fatalf("by name: got %d, %v", got, err)
+	}
+	if got, err := parseSubordinate(strings.NewReader(data), "/etc/subgid", "nobody-here", 1001); err != nil || got != 400000 {
+		t.Fatalf("by uid: got %d, %v", got, err)
+	}
+	if _, err := parseSubordinate(strings.NewReader(data), "/etc/subuid", "missing", 5); err == nil {
+		t.Fatal("missing user was accepted")
+	}
+}
+
+func TestPartitionLayout(t *testing.T) {
+	if got := gptScript(512 << 20); got != "label: gpt\nname=efi,type=U,size=524288KiB,bootable\nname=system,type=L\n" {
+		t.Fatalf("gptScript = %q", got)
+	}
+	out := []byte(`{"partitiontable":{"label":"gpt","sectorsize":512,"partitions":[{"node":"d1","start":2048,"size":1048576},{"node":"d2","start":1050624,"size":3143647}]}}`)
+	layout, err := parseLayout(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := layout.PartitionTable.Partitions[1]; layout.PartitionTable.SectorSize != 512 || p.Start != 1050624 || p.Size != 3143647 {
+		t.Fatalf("unexpected layout: %+v", layout)
+	}
+	if _, err := parseLayout([]byte(`{"partitiontable":{"sectorsize":512,"partitions":[]}}`)); err == nil {
+		t.Fatal("empty partition table accepted")
+	}
+}
+
+func TestCopyIntoKeepsDiskSparse(t *testing.T) {
+	d := t.TempDir()
+	src, dst := filepath.Join(d, "src"), filepath.Join(d, "dst")
+	payload := make([]byte, 3<<20)
+	copy(payload[(2<<20)+5:], "data")
+	if err := os.WriteFile(src, payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := createSparse(dst, 8<<20); err != nil {
+		t.Fatal(err)
+	}
+	if err := copyInto(dst, 1<<20, src); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got[1<<20:(1<<20)+len(payload)], payload) {
+		t.Fatal("copied data differs")
+	}
+	var st syscall.Stat_t
+	if err := syscall.Stat(dst, &st); err != nil {
+		t.Fatal(err)
+	}
+	if st.Blocks*512 > 2<<20 {
+		t.Fatalf("zero blocks were written: %d bytes allocated", st.Blocks*512)
+	}
+}
+
+func TestInitfsFeaturesAndGRUBConfig(t *testing.T) {
+	if got := strings.Join(initfsFeatures([]string{"virtio", "scsi", "ext4"}), " "); got != "base ext4 scsi virtio" {
+		t.Fatalf("initfsFeatures = %q", got)
+	}
+	cfg := grubConfig("virt", "u-u-i-d", "modules=scsi,virtio console=ttyS0,115200")
+	for _, want := range []string{"linux /vmlinuz-virt root=UUID=u-u-i-d modules=scsi,virtio console=ttyS0,115200\n", "initrd /initramfs-virt\n"} {
+		if !strings.Contains(cfg, want) {
+			t.Fatalf("grub.cfg lacks %q:\n%s", want, cfg)
+		}
+	}
+}
+
+func TestUnescapeMountPath(t *testing.T) {
+	if got := unescapeMountPath(`/tmp/a\040b\134c`); got != `/tmp/a b\c` {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestImageWritesFollowGuestSymlinks(t *testing.T) {
+	d := t.TempDir()
+	root, err := os.OpenRoot(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	b := &builder{root: root, dir: d}
+	for _, dir := range []string{"run", "etc/crontabs", "var/spool/cron", "usr/bin"} {
+		if err := os.MkdirAll(filepath.Join(d, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// As in alpine-baselayout: a relative and an absolute directory symlink.
+	if err := os.Symlink("../run", filepath.Join(d, "var/run")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/etc/crontabs", filepath.Join(d, "var/spool/cron/crontabs")); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.writeFile("var/run/app.pid", []byte("1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.writeFile("var/spool/cron/crontabs/root", []byte("cron"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.writeFile("new/dir/file", []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for file, want := range map[string]string{"run/app.pid": "1", "etc/crontabs/root": "cron", "new/dir/file": "x"} {
+		if got, err := os.ReadFile(filepath.Join(d, file)); err != nil || string(got) != want {
+			t.Errorf("%s = %q, %v; want %q", file, got, err, want)
+		}
+	}
+	// Replacing a hard-linked file leaves the other link alone.
+	if err := os.WriteFile(filepath.Join(d, "usr/bin/a"), []byte("old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(filepath.Join(d, "usr/bin/a"), filepath.Join(d, "usr/bin/b")); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.writeFile("usr/bin/a", []byte("new"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(d, "usr/bin/b")); string(got) != "old" {
+		t.Fatalf("hard link was rewritten: %q", got)
+	}
+	// A symlink chain that loops is an error, not a hang.
+	if err := os.Symlink("loop", filepath.Join(d, "loop")); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.writeFile("loop/x", nil, 0o644); err == nil {
+		t.Fatal("symlink loop was accepted")
+	}
+}

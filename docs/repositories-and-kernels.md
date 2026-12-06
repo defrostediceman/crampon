@@ -46,8 +46,8 @@ for stable branches. Crampon generates final URLs from the HTTPS mirror,
 resolved branch, and repository names.
 
 Arbitrary third-party repository URLs and signing keys are not supported by the
-v1 schema. A trusted build hook can modify APK configuration when necessary,
-but Crampon cannot validate that approach. Direct support requires explicit
+configuration schema. A trusted build hook can modify APK configuration when
+necessary, but Crampon cannot validate that approach. Direct support requires explicit
 repository URLs, saved copies of trust keys, source details in the manifest,
 and conflict tests.
 
@@ -89,6 +89,6 @@ version is constrained during the initial APK installation and verified against
 the final package inventory; an unavailable combination fails rather than
 silently floating or mixing branches.
 
-Not every kernel family exists in every Alpine branch. Crampon v1 accepts all
+Not every kernel family exists in every Alpine branch. Crampon accepts all
 three variants, but the release has only been tested to boot Alpine v3.25 with
 `linux-virt`. Test other branch and flavour combinations in your environment.

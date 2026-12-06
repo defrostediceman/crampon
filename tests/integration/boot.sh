@@ -7,6 +7,9 @@ qemu=${QEMU_SYSTEM_X86_64:-qemu-system-x86_64}
 ovmf_code=${OVMF_CODE:-/usr/share/edk2/ovmf/OVMF_CODE.fd}
 ovmf_vars=${OVMF_VARS:-/usr/share/edk2/ovmf/OVMF_VARS.fd}
 login_prompt='[A-Za-z0-9-]+ login:'
+# Optional extended regex that must also appear on the console, e.g. a
+# first-boot script's output.
+expect=${CRAMPON_BOOT_EXPECT:-}
 case "$image" in
     *.raw) format=raw ;;
     *) format=qcow2 ;;
@@ -53,7 +56,7 @@ timeout --signal=TERM --kill-after=10 "$timeout_seconds" \
     -no-reboot </dev/null >"$work/console.log" 2>&1 &
 vm_pid=$!
 while kill -0 "$vm_pid" 2>/dev/null; do
-    if grep -Eq "$login_prompt" "$work/console.log"; then
+    if grep -Eq "$login_prompt" "$work/console.log" && { [[ -z "$expect" ]] || grep -Eq "$expect" "$work/console.log"; }; then
         kill "$vm_pid" 2>/dev/null || true
         break
     fi
@@ -71,6 +74,12 @@ if ! grep -Eq "Welcome to Alpine Linux|$login_prompt" "$work/console.log"; then
 fi
 if ! grep -Eq "$login_prompt" "$work/console.log"; then
     echo "boot test: login prompt was not reached (QEMU status $status)" >&2
+    tail -n 120 "$work/console.log" >&2
+    exit 1
+fi
+
+if [[ -n "$expect" ]] && ! grep -Eq "$expect" "$work/console.log"; then
+    echo "boot test: expected console output not found: $expect" >&2
     tail -n 120 "$work/console.log" >&2
     exit 1
 fi

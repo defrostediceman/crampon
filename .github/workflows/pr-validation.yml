@@ -32,6 +32,8 @@ jobs:
           just vet
       - name: Lint
         run: just lint
+      - name: Vulnerability check
+        run: go tool govulncheck ./...
       - name: Static build
         run: just build-local
       - name: Validate the minimal example

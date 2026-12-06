@@ -125,42 +125,15 @@ func snapshot(base, source, dest, kind string) (Input, error) {
 	return Input{Kind: kind, Source: source, Staged: dest, SHA256: hex.EncodeToString(h.Sum(nil))}, nil
 }
 
-// hookRunner runs a build hook in its own process group with a timeout. It
-// replaces busybox timeout, whose watchdog outlives the hook by up to a second
-// with its cwd and stdio inside the chroot; the backend unmounts the image as
-// soon as the guest script exits, and that watchdog made the unmount fail. Here
-// the watchdog is reaped before returning, and anything left in the hook's
-// process group is killed, so no process remains inside the image.
-const hookRunner = `crampon_run_hook() {
-	setsid /bin/sh "$2" &
-	hook=$!
-	(
-		trap 'kill "$timer" 2>/dev/null || true; wait "$timer" 2>/dev/null || true; exit 0' TERM
-		sleep "$1" &
-		timer=$!
-		wait "$timer"
-		echo "Crampon: $2 timed out after $1 seconds" >&2
-		kill -TERM -"$hook" 2>/dev/null || true
-		sleep 5
-		kill -KILL -"$hook" 2>/dev/null || true
-	) &
-	watch=$!
-	status=0
-	wait "$hook" || status=$?
-	kill -TERM "$watch" 2>/dev/null || true
-	wait "$watch" || true
-	kill -KILL -"$hook" 2>/dev/null || true
-	return "$status"
-}
-`
-
 func sh(v string) string { return "'" + strings.ReplaceAll(v, "'", "'\\''") + "'" }
 func renderGuestScript(c *config.Config) string {
 	var b strings.Builder
 	b.WriteString("#!/bin/sh\nset -eu\n")
 	for _, u := range c.Users {
 		password := rand.Text()
-		fmt.Fprintf(&b, "addgroup -g %d %s\nadduser -D -u %d -G %s -h %s -s %s %s\nprintf '%%s:%%s\\n' %s %s | chpasswd\n", u.GID, sh(u.Name), u.UID, sh(u.Name), sh(u.Home), sh(u.Shell), sh(u.Name), sh(u.Name), sh(password))
+		// busybox adduser -G also lists the user as a member of its own
+		// primary group; delgroup removes only that redundant membership.
+		fmt.Fprintf(&b, "addgroup -g %d %s\nadduser -D -u %d -G %s -h %s -s %s %s\ndelgroup %s %s\nprintf '%%s:%%s\\n' %s %s | chpasswd\n", u.GID, sh(u.Name), u.UID, sh(u.Name), sh(u.Home), sh(u.Shell), sh(u.Name), sh(u.Name), sh(u.Name), sh(u.Name), sh(password))
 		for _, dir := range homeDirs(c, u) {
 			fmt.Fprintf(&b, "chown %d:%d %s\n", u.UID, u.GID, sh(dir))
 		}
@@ -204,19 +177,15 @@ func renderGuestScript(c *config.Config) string {
 	if c.SSH.Enabled {
 		b.WriteString("rc-update add sshd default\n")
 	}
-	if len(c.Hooks.Build) > 0 {
-		b.WriteString(hookRunner)
-	}
 	for i := range c.Hooks.Build {
-		fmt.Fprintf(&b, "crampon_run_hook %d /mnt/build-%03d.sh || { echo 'Crampon: build hook %d failed or timed out' >&2; exit 1; }\n", c.Hooks.TimeoutSeconds, i, i)
+		// The backend kills anything a hook leaves running before it unmounts.
+		fmt.Fprintf(&b, "timeout -k 5 %d /bin/sh /mnt/build-%03d.sh || { echo 'Crampon: build hook %d failed or timed out' >&2; exit 1; }\n", c.Hooks.TimeoutSeconds, i, i)
 	}
-	b.WriteString("echo 'Crampon: configuring boot loader'\nroot_uuid=$(awk '$2 == \"/\" { sub(/^UUID=/, \"\", $1); print $1; exit }' /etc/fstab)\n[ -n \"$root_uuid\" ] || { echo 'Crampon: root UUID missing from /etc/fstab' >&2; exit 1; }\n")
-	serial := ""
-	if c.Boot.SerialConsole {
-		serial = " console=ttyS0,115200"
-	}
-	fmt.Fprintf(&b, "printf 'GRUB_TIMEOUT=1\\nGRUB_DISABLE_OS_PROBER=true\\nGRUB_CMDLINE_LINUX_DEFAULT=\"root=UUID=%%s modules=%s%s\"\\n' \"$root_uuid\" > /etc/default/grub\n", strings.Join(c.Kernel.InitramfsFeatures, ","), serial)
-	b.WriteString("grub-install --target=x86_64-efi --efi-directory=/boot --boot-directory=/boot --removable --no-nvram\necho 'Crampon: generating GRUB configuration'\ngrub-mkconfig -o /boot/grub/grub.cfg\nrm -f /boot/startup.nsh\n[ -s /boot/EFI/BOOT/BOOTX64.EFI ]\necho 'Crampon: recording guest metadata'\napk info -v > /mnt/packages.txt\nuname_kernel=$(ls /lib/modules | head -n1)\nprintf '{\"kernel_release\":\"%s\",\"root_uuid\":\"%s\"}\\n' \"$uname_kernel\" \"$root_uuid\" > /mnt/guest-report.json\nrm -f /etc/ssh/ssh_host_* /var/lib/dhcpcd/*.lease /var/lib/misc/random-seed\n")
+	// The backend installs GRUB with the same command line; grub-mkconfig in
+	// the running guest reads it from /etc/default/grub on kernel upgrades.
+	b.WriteString("root_uuid=$(awk '$2 == \"/\" { sub(/^UUID=/, \"\", $1); print $1; exit }' /etc/fstab)\n[ -n \"$root_uuid\" ] || { echo 'Crampon: root UUID missing from /etc/fstab' >&2; exit 1; }\n")
+	fmt.Fprintf(&b, "printf 'GRUB_TIMEOUT=1\\nGRUB_DISABLE_OS_PROBER=true\\nGRUB_CMDLINE_LINUX_DEFAULT=\"root=UUID=%%s %s\"\\n' \"$root_uuid\" > /etc/default/grub\n", c.KernelArgs())
+	b.WriteString("echo 'Crampon: recording guest metadata'\napk info -v > /mnt/packages.txt\nuname_kernel=$(ls /lib/modules | head -n1)\nprintf '{\"kernel_release\":\"%s\",\"root_uuid\":\"%s\"}\\n' \"$uname_kernel\" \"$root_uuid\" > /mnt/guest-report.json\nrm -f /etc/ssh/ssh_host_* /var/lib/dhcpcd/*.lease /var/lib/misc/random-seed\n")
 	return b.String()
 }
 

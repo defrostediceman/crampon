@@ -40,15 +40,24 @@ type Guest struct {
 	KernelRelease string `json:"kernel_release"`
 	RootUUID      string `json:"root_uuid"`
 }
+
+// Backend records the image backend and the upstream alpine-make-vm-image
+// revision it follows.
 type Backend struct {
-	Repository      string `json:"repository"`
-	Commit          string `json:"commit"`
-	OriginalSHA256  string `json:"original_sha256"`
-	EffectiveSHA256 string `json:"effective_sha256"`
-	PatchID         string `json:"patch_id"`
-	APKToolsVersion string `json:"apk_tools_version"`
-	APKToolsSHA256  string `json:"apk_tools_sha256"`
-	TrustMaterialID string `json:"trust_material_id"`
+	Name            string    `json:"name"`
+	Isolation       string    `json:"isolation"`
+	Reference       Reference `json:"reference"`
+	APKToolsVersion string    `json:"apk_tools_version"`
+	APKToolsSHA256  string    `json:"apk_tools_sha256"`
+	TrustMaterialID string    `json:"trust_material_id"`
+}
+
+// Reference identifies the vendored alpine-make-vm-image script.
+type Reference struct {
+	Repository string `json:"repository"`
+	Tag        string `json:"tag"`
+	Commit     string `json:"commit"`
+	SHA256     string `json:"sha256"`
 }
 type Image struct {
 	File          string `json:"file"`
@@ -81,7 +90,7 @@ func New(frontend string, cfg *config.Config, res alpine.Resolution, inputs []st
 	if err != nil {
 		return nil, err
 	}
-	return &Document{ManifestVersion: 1, FrontendVersion: frontend, SchemaVersion: cfg.SchemaVersion, BuiltAt: time.Now().UTC(), Backend: backend, Alpine: res, Effective: cfg.Summary(), ConfigSHA256: cfg.SourceSHA256, Inputs: inputs, Packages: packages, Guest: guest, Image: Image{File: filepath.Base(imagePath), Format: cfg.Image.Format, VirtualSize: virtual, AllocatedSize: allocated, SHA256: imageHash}, Checks: []string{"backend completed cleanup", "guest report parsed", "requested packages present", "image exists and is non-empty", "checksums generated"}, BootTested: false}, nil
+	return &Document{ManifestVersion: 2, FrontendVersion: frontend, SchemaVersion: cfg.SchemaVersion, BuiltAt: time.Now().UTC(), Backend: backend, Alpine: res, Effective: cfg.Summary(), ConfigSHA256: cfg.SourceSHA256, Inputs: inputs, Packages: packages, Guest: guest, Image: Image{File: filepath.Base(imagePath), Format: cfg.Image.Format, VirtualSize: virtual, AllocatedSize: allocated, SHA256: imageHash}, Checks: []string{"backend completed", "guest report parsed", "requested packages present", "image exists and is non-empty", "checksums generated"}, BootTested: false}, nil
 }
 
 func ReadGuestReport(path string) (Guest, error) {

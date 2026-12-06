@@ -1,23 +1,32 @@
 # Security model
 
 Configuration, declared files, and hook scripts are trusted build inputs. Build
-hooks run as guest root while the image is mounted; a chroot is an installation
-mechanism, not a boundary for hostile code. Run Crampon only on a trusted build
-host.
+hooks run as guest root in a chroot of the image's root file system; a chroot
+is an installation mechanism, not a boundary for hostile code. Run Crampon only
+on a trusted build host. A rootless build adds a user namespace, so guest root
+is the invoking user rather than host root, but this is still not a sandbox.
 
 The frontend limits unexpected input from the host by:
 
 - strictly validating TOML and local paths;
 - copying inputs into a private work directory;
-- using a backend pinned to an exact commit and checking its source hashes;
-- verifying the pinned APK bootstrap before execution;
+- verifying the APK bootstrap pinned by the vendored `alpine-make-vm-image`
+  reference, itself pinned to an exact commit and checked against its hashes;
 - supplying explicit Alpine signing keys and repository files;
+- running no image tools from the host: they are installed from Alpine,
+  checked with the same signing keys, into a separate root for each build;
 - passing only a defined set of environment variables to the backend;
-- retaining upstream mount and NBD cleanup;
+- never attaching or mounting the image: the build runs in private mount and
+  PID namespaces (and a user namespace when not root), so its mounts and
+  processes cannot outlive it;
+- writing into the image through `os.Root`, so symlinks in the image cannot
+  redirect writes to the host, and deleting nothing while anything is still
+  mounted beneath the build directory;
 - moving completed output into place only after verification, without
   overwriting an existing directory.
 
-The backend, container images, Go dependencies, and GitHub Actions are pinned.
+The backend reference, container images, Go dependencies, and GitHub Actions
+are pinned.
 Stable Alpine repositories are still moving package sets. `manifest.json`
 records what was built, but it is not a package lockfile and Crampon does not
 promise byte-for-byte reproducibility or offline builds.
@@ -27,6 +36,6 @@ first-boot completion markers, or retained random seed. SSH host identity is
 created by the running guest. Inline file contents, key files, and hook
 environments are not copied into ordinary Crampon logs.
 
-Version 1 does not support BIOS, Secure Boot, disk encryption, arbitrary
+Crampon does not support BIOS, Secure Boot, disk encryption, arbitrary
 partitions, physical-device targets, cross-architecture emulation, or
 third-party repository trust keys.

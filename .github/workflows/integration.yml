@@ -1,0 +1,41 @@
+name: Integration
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    name: build & boot (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: minimal
+            config: examples/minimal.toml
+            expect: ""
+          - name: full
+            config: tests/integration/full.toml
+            expect: CRAMPON-FIRST-BOOT-OK
+          - name: raw
+            config: tests/integration/raw.toml
+            expect: ""
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Build and boot with the repository's action
+        uses: ./
+        with:
+          version: source
+          config: ${{ matrix.config }}
+          boot-expect: ${{ matrix.expect }}

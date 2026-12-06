@@ -78,18 +78,22 @@ ci: check build
 deps-local-verify:
     cd third_party/alpine-make-vm-image && sha256sum --check SHA256SUMS
     sh -n third_party/alpine-make-vm-image/alpine-make-vm-image
-    go test ./third_party/alpine-make-vm-image
+    go test ./third_party/alpine-make-vm-image ./internal/backend
 
 [group('deps')]
 deps-verify:
     scripts/deps-verify.sh
 
 [group('deps')]
-deps-update-upstream tag="":
+deps-update-upstream tag="latest":
     scripts/deps-update-backend.sh {{ tag }}
 
 [group('integration')]
 image-build config=config:
+    {{ dist }}/{{ binary }} build {{ config }}
+
+[group('integration')]
+image-build-root config=config:
     sudo {{ dist }}/{{ binary }} build {{ config }}
 
 [group('integration')]

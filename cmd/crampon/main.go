@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"syscall"
 
+	"github.com/defrostediceman/crampon/internal/backend"
 	buildrun "github.com/defrostediceman/crampon/internal/build"
 	"github.com/defrostediceman/crampon/internal/config"
 	"github.com/defrostediceman/crampon/internal/preflight"
@@ -20,9 +21,15 @@ import (
 
 var version = "devel"
 
-const backendRevision = upstream.Tag + "+" + upstream.PatchID
+const backendRevision = "native, following alpine-make-vm-image " + upstream.Tag
 
-func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
+func main() {
+	// The image backend re-executes this binary inside its namespaces.
+	if len(os.Args) > 1 && os.Args[1] == backend.HelperCommand {
+		os.Exit(backend.HelperMain(os.Args[2:]))
+	}
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
@@ -121,11 +128,10 @@ func build(args []string, stdout, stderr io.Writer) int {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	signals := make(chan os.Signal, 1)
-	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
+	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	// Stop delivery before closing, so the signal package never sends on a closed channel.
 	defer func() { signal.Stop(signals); close(signals) }()
 	var signalCode atomic.Int32
-	abort := make(chan struct{})
 	go func() {
 		sig, ok := <-signals
 		if !ok {
@@ -134,13 +140,13 @@ func build(args []string, stdout, stderr io.Writer) int {
 		if value, ok := sig.(syscall.Signal); ok {
 			signalCode.Store(int32(128 + value))
 		}
+		// A second signal gets its default action and ends crampon at once;
+		// the backend notices crampon has gone and stops the build itself.
+		signal.Stop(signals)
 		cancel()
-		fmt.Fprintln(stderr, "interrupted: cleaning up (signal again to kill the backend now)")
-		if _, ok := <-signals; ok {
-			close(abort)
-		}
+		fmt.Fprintln(stderr, "interrupted: stopping the build (signal again to exit now)")
 	}()
-	if err := buildrun.Run(ctx, cfg, buildrun.Options{Version: version, Stdout: stderr, Stderr: stderr, Abort: abort}); err != nil {
+	if err := buildrun.Run(ctx, cfg, buildrun.Options{Version: version, Stdout: stderr, Stderr: stderr}); err != nil {
 		if errors.Is(err, context.Canceled) {
 			if code := signalCode.Load(); code != 0 {
 				return int(code)

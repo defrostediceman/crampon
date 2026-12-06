@@ -20,8 +20,40 @@ jobs:
           go-version-file: go.mod
           cache: true
       - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3
+      - name: Check before releasing
+        run: just check
       - run: just release
       - name: Publish immutable release assets
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${GITHUB_REF_NAME}" dist/crampon-linux-* dist/checksums.txt --verify-tag --generate-notes
+        run: |
+          # Every release starts as a pre-release; the promote job makes a final
+          # release (no "-rc" suffix) the latest once the smoke test passes.
+          gh release create "$GITHUB_REF_NAME" dist/crampon-linux-* dist/checksums.txt \
+            --verify-tag --generate-notes --prerelease
+
+  smoke:
+    name: smoke test the published release
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Build and boot with the release through the repository's action
+        uses: ./
+        with:
+          version: ${{ github.ref_name }}
+          config: examples/minimal.toml
+
+  promote:
+    name: promote a final release to latest
+    needs: smoke
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest

@@ -3,6 +3,7 @@ package upstream
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -10,12 +11,9 @@ func TestEmbeddedAssets(t *testing.T) {
 	if err := Verify(); err != nil {
 		t.Fatal(err)
 	}
-	script, keys, err := Materialize(t.TempDir())
-	if err != nil {
+	keys := t.TempDir()
+	if err := WriteKeys(keys); err != nil {
 		t.Fatal(err)
-	}
-	if info, err := os.Stat(script); err != nil || info.Mode().Perm() != 0o700 {
-		t.Fatalf("script mode: %v %v", info, err)
 	}
 	entries, err := os.ReadDir(keys)
 	if err != nil {
@@ -26,8 +24,24 @@ func TestEmbeddedAssets(t *testing.T) {
 	}
 	for _, e := range entries {
 		b, err := os.ReadFile(filepath.Join(keys, e.Name()))
-		if err != nil || len(b) < 100 {
+		if err != nil || !strings.HasPrefix(string(b), "-----BEGIN PUBLIC KEY-----\n") || len(b) < 400 {
 			t.Fatalf("bad key %s", e.Name())
 		}
+	}
+}
+
+func TestAPKToolsPin(t *testing.T) {
+	for _, arch := range []string{"x86_64", "aarch64"} {
+		apk, err := APKToolsFor(arch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if apk.Version == "" || len(apk.SHA256) != 64 || !strings.HasPrefix(apk.URL, "https://gitlab.alpinelinux.org/") ||
+			!strings.HasSuffix(apk.URL, "/v"+apk.Version+"/"+arch+"/apk.static") {
+			t.Fatalf("unexpected apk-tools pin: %+v", apk)
+		}
+	}
+	if _, err := APKToolsFor("riscv64"); err == nil {
+		t.Fatal("riscv64 has no upstream pin")
 	}
 }

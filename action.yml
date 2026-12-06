@@ -1,0 +1,130 @@
+name: Crampon build
+description: Build an Alpine Linux VM image from a Crampon TOML configuration, and optionally boot-test it, on an Ubuntu runner.
+author: defrostediceman
+branding:
+  icon: box
+  color: blue
+
+inputs:
+  config:
+    description: Path of the image configuration, relative to the workspace.
+    default: image.toml
+  version:
+    description: >-
+      Crampon release to use, for example v0.2.0. Defaults to the release the
+      action is referenced at (uses: defrostediceman/crampon@v0.2.0). Use
+      "source" to build Crampon from the action's own checkout instead.
+    default: ""
+  boot-test:
+    description: Boot the image under QEMU with fresh OVMF firmware and wait for the login prompt.
+    default: "true"
+  boot-expect:
+    description: Extended regular expression that must also appear on the serial console during the boot test.
+    default: ""
+  boot-timeout:
+    description: Seconds to wait for the boot test.
+    default: "300"
+  token:
+    description: Token used to download the Crampon release.
+    default: ${{ github.token }}
+
+outputs:
+  output-dir:
+    description: Directory holding the image, manifest.json and SHA256SUMS.
+    value: ${{ steps.build.outputs.output-dir }}
+  image:
+    description: Path of the disk image.
+    value: ${{ steps.build.outputs.image }}
+  manifest:
+    description: Path of manifest.json.
+    value: ${{ steps.build.outputs.manifest }}
+
+runs:
+  using: composite
+  steps:
+    - name: Select Crampon
+      id: select
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        ACTION_REF: ${{ github.action_ref }}
+      run: |
+        version=$VERSION
+        if [[ -z "$version" ]]; then
+          if [[ "$ACTION_REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then version=$ACTION_REF; else version=source; fi
+        fi
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+
+    - name: Install QEMU for the boot test
+      if: inputs.boot-test == 'true'
+      shell: bash
+      run: |
+        sudo apt-get update -qq
+        sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends qemu-system-x86 ovmf
+
+    - name: Set up Go
+      if: steps.select.outputs.version == 'source'
+      uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+      with:
+        go-version-file: ${{ github.action_path }}/go.mod
+        cache-dependency-path: ${{ github.action_path }}/go.sum
+
+    - name: Get Crampon
+      shell: bash
+      env:
+        VERSION: ${{ steps.select.outputs.version }}
+        GH_TOKEN: ${{ inputs.token }}
+      run: |
+        bin="$RUNNER_TEMP/crampon-bin"
+        mkdir -p "$bin"
+        if [[ "$VERSION" == source ]]; then
+          (cd "$GITHUB_ACTION_PATH" && CGO_ENABLED=0 go build -trimpath -buildvcs=false -o "$bin/crampon" ./cmd/crampon)
+        else
+          gh release download "$VERSION" --repo defrostediceman/crampon --dir "$bin" --pattern crampon-linux-amd64 --pattern checksums.txt
+          (cd "$bin" && sha256sum --check --ignore-missing checksums.txt && mv crampon-linux-amd64 crampon)
+        fi
+        chmod 0755 "$bin/crampon"
+        echo "$bin" >> "$GITHUB_PATH"
+        "$bin/crampon" --version
+
+    - name: Build image
+      id: build
+      shell: bash
+      env:
+        CONFIG: ${{ inputs.config }}
+      run: |
+        if ! summary=$(crampon validate --json "$CONFIG"); then
+          echo "$summary" | jq -r '.diagnostics[].message' >&2
+          exit 1
+        fi
+        output_dir=$(jq -r .effective.output_dir <<<"$summary")
+        format=$(jq -r .effective.format <<<"$summary")
+        # Ubuntu restricts unprivileged user namespaces, so build as root;
+        # Crampon hands the output back to the invoking user.
+        sudo "$(command -v crampon)" build "$CONFIG"
+        {
+          echo "output-dir=$output_dir"
+          echo "image=$output_dir/disk.$format"
+          echo "manifest=$output_dir/manifest.json"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Enable KVM
+      if: inputs.boot-test == 'true'
+      shell: bash
+      run: |
+        if [[ -e /dev/kvm ]]; then
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-crampon-kvm.rules >/dev/null
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+        fi
+
+    - name: Boot test
+      if: inputs.boot-test == 'true'
+      shell: bash
+      env:
+        IMAGE: ${{ steps.build.outputs.image }}
+        CRAMPON_BOOT_EXPECT: ${{ inputs.boot-expect }}
+        CRAMPON_BOOT_TIMEOUT: ${{ inputs.boot-timeout }}
+        OVMF_CODE: /usr/share/OVMF/OVMF_CODE_4M.fd
+        OVMF_VARS: /usr/share/OVMF/OVMF_VARS_4M.fd
+      run: '"$GITHUB_ACTION_PATH/tests/integration/boot.sh" "$IMAGE"'
