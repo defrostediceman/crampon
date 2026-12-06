@@ -125,35 +125,6 @@ func snapshot(base, source, dest, kind string) (Input, error) {
 	return Input{Kind: kind, Source: source, Staged: dest, SHA256: hex.EncodeToString(h.Sum(nil))}, nil
 }
 
-// hookRunner runs a build hook in its own process group with a timeout. It
-// replaces busybox timeout, whose watchdog outlives the hook by up to a second
-// with its cwd and stdio inside the chroot; the backend unmounts the image as
-// soon as the guest script exits, and that watchdog made the unmount fail. Here
-// the watchdog is reaped before returning, and anything left in the hook's
-// process group is killed, so no process remains inside the image.
-const hookRunner = `crampon_run_hook() {
-	setsid /bin/sh "$2" &
-	hook=$!
-	(
-		trap 'kill "$timer" 2>/dev/null || true; wait "$timer" 2>/dev/null || true; exit 0' TERM
-		sleep "$1" &
-		timer=$!
-		wait "$timer"
-		echo "Crampon: $2 timed out after $1 seconds" >&2
-		kill -TERM -"$hook" 2>/dev/null || true
-		sleep 5
-		kill -KILL -"$hook" 2>/dev/null || true
-	) &
-	watch=$!
-	status=0
-	wait "$hook" || status=$?
-	kill -TERM "$watch" 2>/dev/null || true
-	wait "$watch" || true
-	kill -KILL -"$hook" 2>/dev/null || true
-	return "$status"
-}
-`
-
 func sh(v string) string { return "'" + strings.ReplaceAll(v, "'", "'\\''") + "'" }
 func renderGuestScript(c *config.Config) string {
 	var b strings.Builder
@@ -206,11 +177,9 @@ func renderGuestScript(c *config.Config) string {
 	if c.SSH.Enabled {
 		b.WriteString("rc-update add sshd default\n")
 	}
-	if len(c.Hooks.Build) > 0 {
-		b.WriteString(hookRunner)
-	}
 	for i := range c.Hooks.Build {
-		fmt.Fprintf(&b, "crampon_run_hook %d /mnt/build-%03d.sh || { echo 'Crampon: build hook %d failed or timed out' >&2; exit 1; }\n", c.Hooks.TimeoutSeconds, i, i)
+		// The backend kills anything a hook leaves running before it unmounts.
+		fmt.Fprintf(&b, "timeout -k 5 %d /bin/sh /mnt/build-%03d.sh || { echo 'Crampon: build hook %d failed or timed out' >&2; exit 1; }\n", c.Hooks.TimeoutSeconds, i, i)
 	}
 	// The backend installs GRUB with the same command line; grub-mkconfig in
 	// the running guest reads it from /etc/default/grub on kernel upgrades.

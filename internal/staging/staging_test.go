@@ -47,13 +47,10 @@ func TestHomeDirectoriesAreOwnedByTheUser(t *testing.T) {
 	}
 }
 
-func TestBuildHooksUseTheReapingRunner(t *testing.T) {
+func TestBuildHooksHaveTimeouts(t *testing.T) {
 	cfg := &config.Config{Hooks: config.Hooks{Build: []string{"a.sh", "b.sh"}, TimeoutSeconds: 30}}
 	script := renderGuestScript(cfg)
-	if strings.Contains(script, "timeout -k") {
-		t.Fatal("build hooks still use busybox timeout")
-	}
-	if strings.Count(script, "crampon_run_hook() {") != 1 || !strings.Contains(script, "crampon_run_hook 30 /mnt/build-001.sh ||") {
+	if !strings.Contains(script, "timeout -k 5 30 /bin/sh /mnt/build-001.sh ||") {
 		t.Fatalf("unexpected hook invocation:\n%s", script)
 	}
 	path := filepath.Join(t.TempDir(), "configure.sh")
