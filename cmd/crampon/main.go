@@ -48,6 +48,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return validate(args[1:], stdout, stderr)
 	case "build":
 		return build(args[1:], stdout, stderr)
+	case "test":
+		return test(args[1:], stderr)
 	default:
 		fmt.Fprintf(stderr, "crampon: unknown command %q\n", args[0])
 		usage(stderr)
@@ -188,6 +190,49 @@ func setFlag(fs *flag.FlagSet) *[]string {
 	return &overrides
 }
 
+func test(args []string, stderr io.Writer) int {
+	fs := flag.NewFlagSet("test", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	expect := fs.String("expect", "", "extended regular expression that must also appear on the serial console")
+	timeout := fs.Int("timeout", 300, "seconds to wait for the boot")
+	cidata := fs.String("cidata", "", "directory with user-data and meta-data to attach as a NoCloud seed")
+	noCache := fs.Bool("no-cache", false, "do not reuse or keep downloaded packages")
+	overrides := setFlag(fs)
+	fs.Usage = func() {
+		fmt.Fprintln(stderr, "usage: crampon test [--no-cache] [--set table.key=value]... [--expect regex] [--timeout seconds] [--cidata dir] [config | output-dir]")
+	}
+	if err := fs.Parse(args); err != nil || fs.NArg() > 1 || *timeout <= 0 {
+		if err == nil {
+			fs.Usage()
+		}
+		return 2
+	}
+	target := "./image.toml"
+	if fs.NArg() == 1 {
+		target = fs.Arg(0)
+	}
+	t, err := buildrun.ResolveTestTarget(target, *overrides)
+	if err != nil {
+		fmt.Fprintf(stderr, "test: %v\n", err)
+		return 2
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	defer stop()
+	o := backend.TestOptions{Expect: *expect, Timeout: *timeout, CIDATA: *cidata}
+	if !*noCache {
+		o.Cache = packageCache(stderr)
+	}
+	err = buildrun.Test(ctx, t, o, nil, stderr)
+	if err != nil {
+		if ctx.Err() != nil {
+			return 130
+		}
+		fmt.Fprintf(stderr, "test failed: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
 // splitErrors returns the individual errors of an errors.Join result.
 func splitErrors(err error) []error {
 	if joined, ok := err.(interface{ Unwrap() []error }); ok {
@@ -202,8 +247,9 @@ func usage(w io.Writer) {
 Usage:
   crampon validate [--json] [--set table.key=value]... [config]
   crampon build [--no-cache] [--set table.key=value]... [config]
+  crampon test [--no-cache] [--set table.key=value]... [--expect regex] [--cidata dir] [config | output-dir]
   crampon --version
 
-Both commands default to ./image.toml. --set overrides a configuration value,
+Commands default to ./image.toml. --set overrides a configuration value,
 for example --set image.arch=aarch64; it may be repeated.`)
 }

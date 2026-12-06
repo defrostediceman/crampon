@@ -2,8 +2,8 @@
 
 The repository is also a GitHub Action. On an Ubuntu runner it gets Crampon,
 builds the image from your configuration (the build brings its own image
-tools), and by default boots it under QEMU with fresh OVMF firmware until the
-login prompt appears.
+tools), and by default boots it with `crampon test` until the login prompt
+appears.
 
 ```yaml
 jobs:
@@ -56,7 +56,8 @@ the action's own source.
   which is slower.
 - The action needs a runner with `sudo` without a password, such as
   `ubuntu-latest`, `ubuntu-24.04` or, for arm64, `ubuntu-24.04-arm`; `apt-get`
-  is used only to install QEMU and UEFI firmware.
+  is used only to install QEMU user-mode emulation for a cross-architecture
+  build.
 - An image is built natively when `image.arch` matches the runner. Otherwise
   the action installs QEMU user-mode emulation and builds through it, so an
   aarch64 image can be built on `ubuntu-latest`; it is faster on an arm64

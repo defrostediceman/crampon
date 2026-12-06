@@ -103,8 +103,8 @@ image-build-root config=config:
     sudo {{ dist }}/{{ binary }} build {{ config }}
 
 [group('integration')]
-boot-test image="dist/alpine-minimal/disk.qcow2":
-    tests/integration/boot.sh {{ image }}
+boot-test target=config:
+    {{ dist }}/{{ binary }} test {{ target }}
 
 [private]
 checksums:

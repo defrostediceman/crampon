@@ -82,27 +82,9 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 	if err != nil {
 		return fmt.Errorf("stage inputs: %w", err)
 	}
-	inputs := filepath.Join(work, "backend")
-	keysDir := filepath.Join(inputs, "keys")
-	if err := upstream.WriteKeys(keysDir); err != nil {
-		return err
-	}
-	apkTools, err := upstream.APKToolsFor(backend.HostArch())
-	if err != nil {
-		return err
-	}
 	// The image tools come from the same mirror and branch as the guest.
-	toolsRepos := filepath.Join(inputs, "tools-repositories")
-	mirror := strings.TrimSuffix(cfg.Alpine.Mirror, "/")
-	repos := fmt.Sprintf("%s/%s/main\n%s/%s/community\n", mirror, resolution.Branch, mirror, resolution.Branch)
-	if err := os.WriteFile(toolsRepos, []byte(repos), 0o600); err != nil {
-		return err
-	}
-	apkPath := filepath.Join(inputs, "apk.static")
-	if err := downloadVerified(ctx, opts.HTTPClient, apkTools.URL, apkTools.SHA256, apkPath); err != nil {
-		return fmt.Errorf("APK bootstrap: %w", err)
-	}
-	if err := os.Chmod(apkPath, 0o755); err != nil {
+	boot, err := bootstrap(ctx, opts.HTTPClient, filepath.Join(work, "backend"), cfg.Alpine.Mirror, resolution.Branch)
+	if err != nil {
 		return err
 	}
 	artefact := filepath.Join(work, "artefact")
@@ -119,10 +101,10 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 		Size:              size,
 		ESPSize:           espSize,
 		Arch:              cfg.Image.Arch,
-		APK:               apkPath,
-		KeysDir:           keysDir,
+		APK:               boot.apk,
+		KeysDir:           boot.keys,
 		Repositories:      stage.Repositories,
-		ToolsRepositories: toolsRepos,
+		ToolsRepositories: boot.repos,
 		ToolsCache:        cacheFor(opts, backend.HostArch(), opts.Stderr),
 		GuestCache:        cacheFor(opts, cfg.Image.Arch, opts.Stderr),
 		KernelFlavour:     cfg.Kernel.Flavour,
@@ -155,8 +137,8 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 		Name:            "crampon-native",
 		Isolation:       iso.String(),
 		Reference:       manifest.Reference{Repository: upstream.Repository, Tag: upstream.Tag, Commit: upstream.Commit, SHA256: upstream.SHA256},
-		APKToolsVersion: apkTools.Version,
-		APKToolsSHA256:  apkTools.SHA256,
+		APKToolsVersion: boot.tools.Version,
+		APKToolsSHA256:  boot.tools.SHA256,
 		TrustMaterialID: upstream.TrustMaterialID(),
 	})
 	if err != nil {
@@ -187,6 +169,36 @@ func cacheFor(opts Options, arch string, stderr io.Writer) string {
 		return ""
 	}
 	return dir
+}
+
+// apkBootstrap is what installing an Alpine root on this host needs.
+type apkBootstrap struct {
+	tools upstream.APKTools
+	apk   string // verified apk.static for this host
+	keys  string // Alpine signing keys
+	repos string // repositories file: main and community of mirror/branch
+}
+
+// bootstrap writes the Alpine keys and a main + community repositories file
+// into dir and downloads the pinned apk.static for this host, checking it.
+func bootstrap(ctx context.Context, client *http.Client, dir, mirror, branch string) (*apkBootstrap, error) {
+	b := &apkBootstrap{keys: filepath.Join(dir, "keys"), repos: filepath.Join(dir, "repositories"), apk: filepath.Join(dir, "apk.static")}
+	if err := upstream.WriteKeys(b.keys); err != nil {
+		return nil, err
+	}
+	var err error
+	if b.tools, err = upstream.APKToolsFor(backend.HostArch()); err != nil {
+		return nil, err
+	}
+	mirror = strings.TrimSuffix(mirror, "/")
+	repos := fmt.Sprintf("%s/%s/main\n%s/%s/community\n", mirror, branch, mirror, branch)
+	if err := os.WriteFile(b.repos, []byte(repos), 0o600); err != nil {
+		return nil, err
+	}
+	if err := downloadVerified(ctx, client, b.tools.URL, b.tools.SHA256, b.apk); err != nil {
+		return nil, fmt.Errorf("APK bootstrap: %w", err)
+	}
+	return b, os.Chmod(b.apk, 0o755)
 }
 
 // espSize is the EFI system partition size; it holds the kernel and initramfs.

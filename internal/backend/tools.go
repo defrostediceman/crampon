@@ -23,11 +23,14 @@ var toolPackages = []string{"busybox", "e2fsprogs", "dosfstools", "mtools", "sfd
 // toolsWork is where the work directory appears inside the tools root.
 const toolsWork = "/work"
 
-// installTools installs the image tools into their own Alpine root inside the
-// work directory, for the host's architecture, and prepares it for commands:
-// /proc, a private /dev, and the work directory bound at /work.
-func (b *builder) installTools() error {
-	dir := filepath.Join(b.o.Work, "tools")
+// installTools installs the image tools into their own Alpine root.
+func (b *builder) installTools() error { return b.installRoot("tools", toolPackages) }
+
+// installRoot installs packages into an Alpine root named name inside the
+// work directory, for the host's architecture, and prepares it for commands
+// (toolCmd): /proc, a private /dev, and the work directory bound at /work.
+func (b *builder) installRoot(name string, packages []string) error {
+	dir := filepath.Join(b.o.Work, name)
 	if err := os.MkdirAll(filepath.Join(dir, "etc/apk/keys"), 0o755); err != nil {
 		return err
 	}
@@ -42,7 +45,7 @@ func (b *builder) installTools() error {
 	if b.o.ToolsCache != "" {
 		args = append(args, "--cache-dir", b.o.ToolsCache)
 	}
-	args = append(append(args, "add", "--update-cache", "--initdb"), toolPackages...)
+	args = append(append(args, "add", "--update-cache", "--initdb"), packages...)
 	if err := b.run(b.o.APK, args...); err != nil {
 		return err
 	}
@@ -54,7 +57,7 @@ func (b *builder) installTools() error {
 			return err
 		}
 		if info, err := os.Lstat(p); err != nil || !info.IsDir() {
-			return fmt.Errorf("tools root /%s is not a directory", d)
+			return fmt.Errorf("%s root /%s is not a directory", name, d)
 		}
 	}
 	if err := unix.Mount("proc", filepath.Join(dir, "proc"), "proc", unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, ""); err != nil {

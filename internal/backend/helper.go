@@ -46,7 +46,14 @@ func helper(args []string) error {
 		if len(args) != 2 {
 			return errors.New("usage: build OPTIONS-FILE")
 		}
-		return helperBuild(args[1])
+		var o Options
+		return helperRun(args[1], &o, func(ctx context.Context) error { return build(ctx, &o, os.Stderr) })
+	case "test":
+		if len(args) != 2 {
+			return errors.New("usage: test OPTIONS-FILE")
+		}
+		var o TestOptions
+		return helperRun(args[1], &o, func(ctx context.Context) error { return bootTest(ctx, &o, os.Stderr) })
 	case "remove":
 		if len(args) != 2 || !filepath.IsAbs(args[1]) {
 			return errors.New("usage: remove ABSOLUTE-DIR")
@@ -57,7 +64,10 @@ func helper(args []string) error {
 	}
 }
 
-func helperBuild(optionsPath string) error {
+// helperRun prepares the helper (PID 1, umask, private mounts), reads its
+// JSON options into o and runs work with a context that ends on SIGTERM,
+// SIGINT or when the crampon process that started the helper exits.
+func helperRun(optionsPath string, o any, work func(context.Context) error) error {
 	if os.Getpid() != 1 {
 		return errors.New("the backend helper must run as PID 1 of its own PID namespace")
 	}
@@ -71,8 +81,7 @@ func helperBuild(optionsPath string) error {
 	if err != nil {
 		return err
 	}
-	var o Options
-	if err := json.Unmarshal(b, &o); err != nil {
+	if err := json.Unmarshal(b, o); err != nil {
 		return fmt.Errorf("read options: %w", err)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
@@ -80,16 +89,16 @@ func helperBuild(optionsPath string) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	// fd 3 reaches end-of-file when the crampon process that started this
-	// helper exits, however it exits; stop the build then.
+	// helper exits, however it exits; stop then.
 	alive := os.NewFile(3, "alive")
 	syscall.CloseOnExec(3)
 	go func() {
 		var b [1]byte
 		_, _ = alive.Read(b[:])
-		fmt.Fprintln(os.Stderr, "backend: crampon exited; stopping the build")
+		fmt.Fprintln(os.Stderr, "backend: crampon exited; stopping")
 		cancel()
 	}()
-	return build(ctx, &o, os.Stderr)
+	return work(ctx)
 }
 
 // killStrays kills every other process in this PID namespace (anything a
