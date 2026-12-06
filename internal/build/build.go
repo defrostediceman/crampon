@@ -250,24 +250,24 @@ func verifyOCI(path string) error {
 		if hdr.Typeflag != tar.TypeReg {
 			continue
 		}
+		// Keep the small files (layout, index, manifest, config) to read;
+		// the layer is only hashed.
+		h := sha256.New()
+		var data bytes.Buffer
+		w := io.Writer(h)
+		if hdr.Size <= 1<<20 {
+			w = io.MultiWriter(h, &data)
+		}
+		if _, err := io.Copy(w, tr); err != nil {
+			return err
+		}
+		files[hdr.Name] = data.Bytes()
 		if digest, ok := strings.CutPrefix(hdr.Name, "blobs/sha256/"); ok {
-			h := sha256.New()
-			var small bytes.Buffer
-			if _, err := io.Copy(io.MultiWriter(h, &limitedBuffer{&small, 1 << 20}), tr); err != nil {
-				return err
-			}
 			if hex.EncodeToString(h.Sum(nil)) != digest {
 				return fmt.Errorf("OCI image: blob %s does not match its digest", digest)
 			}
 			blobs[digest] = true
-			files[hdr.Name] = small.Bytes()
-			continue
 		}
-		data, err := io.ReadAll(io.LimitReader(tr, 1<<20))
-		if err != nil {
-			return err
-		}
-		files[hdr.Name] = data
 	}
 	if _, ok := files["oci-layout"]; !ok {
 		return errors.New("OCI image: oci-layout missing")
@@ -286,30 +286,16 @@ func verifyOCI(path string) error {
 	if err := json.Unmarshal(files["blobs/sha256/"+manifestDigest], &m); err != nil || !blobs[manifestDigest] {
 		return errors.New("OCI image: the index's manifest is missing")
 	}
-	for _, d := range append([]string{m.Config.Digest}, func() (l []string) {
-		for _, x := range m.Layers {
-			l = append(l, x.Digest)
-		}
-		return
-	}()...) {
+	referenced := []string{m.Config.Digest}
+	for _, l := range m.Layers {
+		referenced = append(referenced, l.Digest)
+	}
+	for _, d := range referenced {
 		if !blobs[strings.TrimPrefix(d, "sha256:")] {
 			return fmt.Errorf("OCI image: blob %s is missing", d)
 		}
 	}
 	return nil
-}
-
-// limitedBuffer keeps at most max bytes and discards the rest.
-type limitedBuffer struct {
-	buf *bytes.Buffer
-	max int
-}
-
-func (l *limitedBuffer) Write(p []byte) (int, error) {
-	if room := l.max - l.buf.Len(); room > 0 {
-		l.buf.Write(p[:min(room, len(p))])
-	}
-	return len(p), nil
 }
 
 func verifyInventory(cfg *config.Config, installed []string) error {

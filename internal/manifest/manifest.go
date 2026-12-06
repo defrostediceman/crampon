@@ -118,9 +118,6 @@ func ReadGuestReport(path string, bootable bool) (Guest, error) {
 	if bootable && (!valid(report.KernelRelease) || !valid(report.RootUUID)) {
 		return Guest{}, errors.New("guest report contains invalid kernel release or root UUID")
 	}
-	if !bootable && (report.KernelRelease != "" || report.RootUUID != "") {
-		return Guest{}, errors.New("a container image's guest report names a kernel or root UUID")
-	}
 	return report, nil
 }
 

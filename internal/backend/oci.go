@@ -2,6 +2,7 @@ package backend
 
 import (
 	"archive/tar"
+	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
@@ -48,9 +49,11 @@ type ociDescriptor struct {
 	Annotations map[string]string `json:"annotations,omitempty"`
 }
 
-// blob is a file in the image's blobs/sha256 directory.
+// blob is a file in the image's blobs/sha256 directory: inline data, or the
+// local file at path.
 type blob struct {
-	path   string // local file holding it
+	data   []byte
+	path   string
 	digest string // hex SHA-256
 	size   int64
 }
@@ -86,11 +89,11 @@ func (b *builder) writeOCI(dir, out string) error {
 	if platform[1] != "" {
 		config["variant"] = platform[1]
 	}
-	configBlob, err := b.jsonBlob("config.json", config)
+	configBlob, err := jsonBlob(config)
 	if err != nil {
 		return err
 	}
-	manifestBlob, err := b.jsonBlob("manifest.json", map[string]any{
+	manifestBlob, err := jsonBlob(map[string]any{
 		"schemaVersion": 2,
 		"mediaType":     mediaManifest,
 		"config":        ociDescriptor{MediaType: mediaConfig, Digest: "sha256:" + configBlob.digest, Size: configBlob.size},
@@ -124,24 +127,20 @@ func (b *builder) writeOCI(dir, out string) error {
 		{name: "oci-layout", data: []byte(`{"imageLayoutVersion":"1.0.0"}`)},
 		{name: "index.json", data: index},
 		{name: "manifest.json", data: docker},
-		{name: "blobs/sha256/" + configBlob.digest, file: configBlob.path},
-		{name: "blobs/sha256/" + manifestBlob.digest, file: manifestBlob.path},
+		{name: "blobs/sha256/" + configBlob.digest, data: configBlob.data},
+		{name: "blobs/sha256/" + manifestBlob.digest, data: manifestBlob.data},
 		{name: "blobs/sha256/" + layer.digest, file: layer.path},
 	})
 }
 
-// jsonBlob writes v as a blob file in the work directory.
-func (b *builder) jsonBlob(name string, v any) (*blob, error) {
+// jsonBlob encodes v as a blob.
+func jsonBlob(v any) (*blob, error) {
 	data, err := json.Marshal(v)
 	if err != nil {
 		return nil, err
 	}
-	p := filepath.Join(b.o.Work, "oci-"+name)
-	if err := os.WriteFile(p, data, 0o600); err != nil {
-		return nil, err
-	}
 	sum := sha256.Sum256(data)
-	return &blob{path: p, digest: hex.EncodeToString(sum[:]), size: int64(len(data))}, nil
+	return &blob{data: data, digest: hex.EncodeToString(sum[:]), size: int64(len(data))}, nil
 }
 
 // writeLayer writes dir as a gzipped tar layer and returns it with its
@@ -283,7 +282,7 @@ type archiveEntry struct {
 	file string
 }
 
-// writeArchive writes entries as a tar archive (directories implied).
+// writeArchive writes the image archive: the blobs directories, then entries.
 func writeArchive(out string, entries []archiveEntry) error {
 	f, err := os.OpenFile(out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
@@ -291,22 +290,14 @@ func writeArchive(out string, entries []archiveEntry) error {
 	}
 	defer f.Close()
 	tw := tar.NewWriter(f)
-	dirs := map[string]bool{}
 	now := time.Now().UTC()
-	for _, e := range entries {
-		for d := filepath.Dir(e.name); d != "." && !dirs[d]; d = filepath.Dir(d) {
-			dirs[d] = true
-		}
-	}
-	for _, d := range []string{"blobs", "blobs/sha256"} {
-		if dirs[d] {
-			if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeDir, Name: d + "/", Mode: 0o755, ModTime: now}); err != nil {
-				return err
-			}
+	for _, d := range []string{"blobs/", "blobs/sha256/"} {
+		if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeDir, Name: d, Mode: 0o755, ModTime: now}); err != nil {
+			return err
 		}
 	}
 	for _, e := range entries {
-		var r io.Reader = strings.NewReader(string(e.data))
+		var r io.Reader = bytes.NewReader(e.data)
 		size := int64(len(e.data))
 		if e.file != "" {
 			in, err := os.Open(e.file)
