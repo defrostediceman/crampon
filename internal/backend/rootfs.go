@@ -265,12 +265,14 @@ func (b *builder) mountpoint(name string) (string, error) {
 	return filepath.Join(b.dir, name), nil
 }
 
-func (b *builder) installBase() error {
-	repos, err := os.ReadFile(b.o.Repositories)
+// seedAPK gives a new root its repositories file and the Alpine signing
+// keys, writing each with write (path relative to the root).
+func (b *builder) seedAPK(repositories string, write func(name string, data []byte) error) error {
+	repos, err := os.ReadFile(repositories)
 	if err != nil {
 		return err
 	}
-	if err := b.writeFile("etc/apk/repositories", repos, 0o644); err != nil {
+	if err := write("etc/apk/repositories", repos); err != nil {
 		return err
 	}
 	keys, err := os.ReadDir(b.o.KeysDir)
@@ -282,9 +284,17 @@ func (b *builder) installBase() error {
 		if err != nil {
 			return err
 		}
-		if err := b.writeFile("etc/apk/keys/"+k.Name(), data, 0o644); err != nil {
+		if err := write("etc/apk/keys/"+k.Name(), data); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func (b *builder) installBase() error {
+	err := b.seedAPK(b.o.Repositories, func(name string, data []byte) error { return b.writeFile(name, data, 0o644) })
+	if err != nil {
+		return err
 	}
 	if err := b.apk("add", "--update-cache", "--initdb", basePackage); err != nil {
 		return err
@@ -408,27 +418,18 @@ func (b *builder) configureSystem() error {
 	if err != nil {
 		return err
 	}
-	inittab, err := serialGetty(data, port)
-	if err != nil {
-		return err
-	}
-	return b.writeFile("etc/inittab", inittab, 0o644)
+	return b.writeFile("etc/inittab", serialGetty(data, port), 0o644)
 }
 
 // serialGetty enables a getty on port in inittab: it uncomments the port's
-// line, as upstream does for ttyS0, or, when Alpine ships none (ttyAMA0),
-// adds a copy of the ttyS0 line for port.
-func serialGetty(inittab []byte, port string) ([]byte, error) {
+// line, as upstream does for ttyS0, or adds one when Alpine ships none
+// (ttyAMA0).
+func serialGetty(inittab []byte, port string) []byte {
 	line := regexp.MustCompile(`(?m)^[# ]*(` + regexp.QuoteMeta(port) + `:.*)$`)
 	if line.Match(inittab) {
-		return line.ReplaceAll(inittab, []byte("${1}")), nil
+		return line.ReplaceAll(inittab, []byte("${1}"))
 	}
-	template := regexp.MustCompile(`(?m)^[# ]*(` + serialPort + `:.*)$`).FindSubmatch(inittab)
-	if template == nil {
-		return nil, fmt.Errorf("inittab has no %s line to enable a getty on %s", serialPort, port)
-	}
-	added := strings.ReplaceAll(string(template[1]), serialPort, port)
-	return append(bytes.TrimRight(inittab, "\n"), []byte("\n"+added+"\n")...), nil
+	return append(bytes.TrimRight(inittab, "\n"), []byte("\n"+port+"::respawn:/sbin/getty -L 0 "+port+" vt100\n")...)
 }
 
 func (b *builder) enableServices() error {

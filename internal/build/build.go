@@ -42,9 +42,6 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 	if opts.Stderr == nil {
 		opts.Stderr = io.Discard
 	}
-	if err := backend.CheckArch(cfg.Image.Arch); err != nil {
-		return err
-	}
 	iso, err := backend.Detect()
 	if err != nil {
 		return err

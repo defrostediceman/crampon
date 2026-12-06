@@ -5,17 +5,21 @@ image=${1:-dist/alpine-minimal/disk.qcow2}
 timeout_seconds=${CRAMPON_BOOT_TIMEOUT:-120}
 # The image's architecture: x86_64 (q35, 16550 serial) or aarch64 (virt, PL011).
 arch=${CRAMPON_BOOT_ARCH:-x86_64}
+# first_file prints the first of its arguments that exists.
+first_file() { for f; do [[ -e "$f" ]] && { echo "$f"; return; }; done; echo "$1"; }
 case "$arch" in
     x86_64)
         qemu=${QEMU_SYSTEM:-qemu-system-x86_64}
-        ovmf_code=${OVMF_CODE:-/usr/share/edk2/ovmf/OVMF_CODE.fd}
-        ovmf_vars=${OVMF_VARS:-/usr/share/edk2/ovmf/OVMF_VARS.fd}
+        # Fedora, then Debian and Ubuntu.
+        ovmf_code=${OVMF_CODE:-$(first_file /usr/share/edk2/ovmf/OVMF_CODE.fd /usr/share/OVMF/OVMF_CODE_4M.fd)}
+        ovmf_vars=${OVMF_VARS:-$(first_file /usr/share/edk2/ovmf/OVMF_VARS.fd /usr/share/OVMF/OVMF_VARS_4M.fd)}
         machine=(-machine q35,accel=kvm:tcg -cpu max -chardev stdio,id=serial0,signal=off -device isa-serial,chardev=serial0)
         ;;
     aarch64)
         qemu=${QEMU_SYSTEM:-qemu-system-aarch64}
-        ovmf_code=${OVMF_CODE:-/usr/share/edk2/aarch64/QEMU_EFI-pflash.raw}
-        ovmf_vars=${OVMF_VARS:-/usr/share/edk2/aarch64/vars-template-pflash.raw}
+        # Fedora, Debian and Ubuntu, then Alpine.
+        ovmf_code=${OVMF_CODE:-$(first_file /usr/share/edk2/aarch64/QEMU_EFI-pflash.raw /usr/share/AAVMF/AAVMF_CODE.fd /usr/share/qemu/edk2-aarch64-code.fd)}
+        ovmf_vars=${OVMF_VARS:-$(first_file /usr/share/edk2/aarch64/vars-template-pflash.raw /usr/share/AAVMF/AAVMF_VARS.fd /usr/share/qemu/edk2-arm-vars.fd)}
         machine=(-machine virt,accel=kvm:tcg,gic-version=max -cpu max -chardev stdio,id=serial0,signal=off -serial chardev:serial0)
         ;;
     *) echo "boot test: unsupported architecture $arch" >&2; exit 2 ;;
