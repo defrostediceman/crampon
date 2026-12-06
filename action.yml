@@ -21,6 +21,11 @@ inputs:
   boot-expect:
     description: Extended regular expression that must also appear on the serial console during the boot test.
     default: ""
+  boot-cidata:
+    description: >-
+      Directory, relative to the workspace, holding user-data and meta-data to
+      attach as a NoCloud seed during the boot test, for images with cloud.init.
+    default: ""
   boot-timeout:
     description: Seconds to wait for the boot test.
     default: "300"
@@ -143,6 +148,7 @@ runs:
         OUTPUT_DIR: ${{ steps.build.outputs.output-dir }}
         EXPECT: ${{ inputs.boot-expect }}
         TIMEOUT: ${{ inputs.boot-timeout }}
+        CIDATA: ${{ inputs.boot-cidata }}
       # Crampon installs QEMU and UEFI firmware from Alpine; as root it can
       # use KVM where the runner has it.
-      run: sudo "$(command -v crampon)" test --expect "$EXPECT" --timeout "$TIMEOUT" "$OUTPUT_DIR"
+      run: sudo "$(command -v crampon)" test --expect "$EXPECT" --timeout "$TIMEOUT" --cidata "$CIDATA" "$OUTPUT_DIR"

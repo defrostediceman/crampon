@@ -35,6 +35,7 @@ the action's own source.
 | `version` | the action's tag | Crampon release, or `source` to build from the action's checkout. |
 | `boot-test` | `true` | Boot the image and wait for the serial login prompt. |
 | `boot-expect` | none | Extended regular expression that must also appear on the serial console, such as a first-boot script's output. |
+| `boot-cidata` | none | Directory, relative to the workspace, with `user-data` and `meta-data` attached as a NoCloud seed (a FAT disk labelled `cidata`) during the boot test, for images with `cloud.init`. |
 | `boot-timeout` | `300` | Seconds to wait for the boot test. |
 | `token` | `github.token` | Token used to download the Crampon release. |
 

@@ -39,6 +39,9 @@ var (
 // vdi for VirtualBox.
 var ImageFormats = []string{"qcow2", "raw", "vmdk", "vhdx", "vhd", "vdi"}
 
+// TinyCloudProviders are the clouds Alpine's tiny-cloud supports.
+var TinyCloudProviders = []string{"aws", "azure", "digitalocean", "gcp", "hetzner", "incus", "nocloud", "oci", "scaleway"}
+
 // Guest IDs are limited to the 65536 IDs a rootless build maps; ordinary users
 // also stay below nobody (65534).
 const (
@@ -85,6 +88,12 @@ func LoadWith(path string, overrides []string) (*Config, error) {
 func applyDefaults(c *Config) {
 	if c.Image.OutputDir == "" && c.Image.Name != "" {
 		c.Image.OutputDir = filepath.Join("dist", c.Image.Name)
+	}
+	if c.Cloud.Init == "" {
+		c.Cloud.Init = "none"
+	}
+	if c.Cloud.Init == "tiny-cloud" && len(c.Cloud.Providers) == 0 {
+		c.Cloud.Providers = append([]string(nil), TinyCloudProviders...)
 	}
 	if c.Image.Format == "" {
 		c.Image.Format = "qcow2"
@@ -190,6 +199,7 @@ func validate(c *Config) error {
 		add("alpine.mirror: must be an HTTPS base URL without credentials, query, or fragment")
 	}
 	validateRepositories(c, add)
+	validateCloud(c, add)
 	validatePackages(c, add)
 	if c.Kernel.Flavour != "virt" && c.Kernel.Flavour != "lts" && c.Kernel.Flavour != "stable" {
 		add("kernel.flavour: must be virt, lts, or stable")
@@ -257,6 +267,28 @@ func validateRepositories(c *Config, add func(string, ...any)) {
 	}
 	if c.System.GrowRoot && !seen["community"] {
 		add("system.grow_root: needs the community repository (cloud-utils-growpart)")
+	}
+}
+
+func validateCloud(c *Config, add func(string, ...any)) {
+	switch c.Cloud.Init {
+	case "none", "cloud-init":
+		if len(c.Cloud.Providers) > 0 {
+			add("cloud.providers: only for cloud.init = \"tiny-cloud\"")
+		}
+		if c.Cloud.Init == "cloud-init" && !slices.Contains(c.Alpine.Repositories, "community") {
+			add("cloud.init: cloud-init needs the community repository")
+		}
+	case "tiny-cloud":
+		seen := map[string]bool{}
+		for _, p := range c.Cloud.Providers {
+			if !slices.Contains(TinyCloudProviders, p) || seen[p] {
+				add("cloud.providers: %q is unknown or repeated; choose from %s", p, strings.Join(TinyCloudProviders, ", "))
+			}
+			seen[p] = true
+		}
+	default:
+		add("cloud.init: must be none, tiny-cloud or cloud-init")
 	}
 }
 
@@ -344,7 +376,8 @@ func validateUsers(c *Config, add func(string, ...any)) {
 			}
 		}
 	}
-	if c.SSH.Enabled && !keyed {
+	// A cloud image takes its keys from the instance metadata instead.
+	if c.SSH.Enabled && !keyed && c.Cloud.Init == "none" {
 		add("ssh.enabled: requires a non-root user with an authorised key")
 	}
 }
@@ -549,6 +582,15 @@ func (c *Config) EffectivePackages() []string {
 	add("grub", "grub-efi")
 	if c.System.GrowRoot {
 		add("cloud-utils-growpart", "e2fsprogs-extra")
+	}
+	switch c.Cloud.Init {
+	case "tiny-cloud":
+		add("tiny-cloud-openrc")
+		for _, p := range c.Cloud.Providers {
+			add("tiny-cloud-" + p)
+		}
+	case "cloud-init":
+		add("cloud-init")
 	}
 	if c.System.Timezone != "UTC" {
 		add("tzdata")

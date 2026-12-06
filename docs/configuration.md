@@ -180,6 +180,28 @@ default = ["qemu-guest-agent"]
 Networking, SSH, and first-boot configuration automatically enable their own
 required services.
 
+## Cloud initialisation
+
+`[cloud]` makes an image take its settings from cloud metadata at boot:
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `cloud.init` | `none` | `tiny-cloud`, Alpine's small shell implementation, or `cloud-init` (needs the `community` repository). |
+| `cloud.providers` | every provider | tiny-cloud only: which of `aws`, `azure`, `digitalocean`, `gcp`, `hetzner`, `incus`, `nocloud`, `oci` and `scaleway` to install. With more than one, tiny-cloud detects the cloud at boot. |
+
+```toml
+[cloud]
+init = "tiny-cloud"
+providers = ["aws", "nocloud"]
+```
+
+Both read the instance's hostname, SSH keys and user-data (tiny-cloud runs a
+user-data script or a subset of `#cloud-config`; cloud-init runs all of it).
+tiny-cloud adds keys for its `alpine` user. What the metadata sets can replace
+what the configuration set, such as the hostname or, with cloud-init,
+networking. With `cloud.init`, `ssh.enabled` no longer needs a user with an
+authorised key, since keys can come from the metadata.
+
 ## Hooks
 
 Build and first-boot scripts are configured through `[hooks]` and
