@@ -27,10 +27,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          flags=(--verify-tag --generate-notes)
-          # Release candidates (v0.2.0-rc.1) are pre-releases and never "Latest".
-          if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease); fi
-          gh release create "$GITHUB_REF_NAME" dist/crampon-linux-* dist/checksums.txt "${flags[@]}"
+          # Every release starts as a pre-release; the promote job makes a final
+          # release (no "-rc" suffix) the latest once the smoke test passes.
+          gh release create "$GITHUB_REF_NAME" dist/crampon-linux-* dist/checksums.txt \
+            --verify-tag --generate-notes --prerelease
 
   smoke:
     name: smoke test the published release
@@ -46,3 +46,14 @@ jobs:
         with:
           version: ${{ github.ref_name }}
           config: examples/minimal.toml
+
+  promote:
+    name: promote a final release to latest
+    needs: smoke
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest
