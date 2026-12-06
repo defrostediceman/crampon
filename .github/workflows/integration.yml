@@ -38,6 +38,10 @@ jobs:
             runner: ubuntu-latest
             config: tests/integration/vhdx.toml
             expect: "Growing the root file system"
+          - name: oci
+            runner: ubuntu-latest
+            config: tests/integration/oci.toml
+            expect: "^3\\."
           - name: tiny-cloud
             runner: ubuntu-latest
             config: tests/integration/tiny-cloud.toml

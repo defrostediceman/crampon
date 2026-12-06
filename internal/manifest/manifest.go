@@ -88,14 +88,19 @@ func New(frontend string, cfg *config.Config, res alpine.Resolution, inputs []st
 	if stat, ok := info.Sys().(*syscall.Stat_t); ok {
 		allocated = stat.Blocks * 512
 	}
-	virtual, err := config.ParseSize(cfg.Image.Size)
-	if err != nil {
-		return nil, err
+	var virtual uint64
+	if !cfg.IsContainer() {
+		if virtual, err = config.ParseSize(cfg.Image.Size); err != nil {
+			return nil, err
+		}
 	}
 	return &Document{ManifestVersion: 2, FrontendVersion: frontend, SchemaVersion: cfg.SchemaVersion, BuiltAt: time.Now().UTC(), Backend: backend, Alpine: res, Effective: cfg.Summary(), ConfigSHA256: cfg.SourceSHA256, ConfigFiles: cfg.SourceFiles, ConfigOverrides: cfg.Overrides, Inputs: inputs, Packages: packages, Guest: guest, Image: Image{File: filepath.Base(imagePath), Format: cfg.Image.Format, VirtualSize: virtual, AllocatedSize: allocated, SHA256: imageHash}, Checks: []string{"backend completed", "guest report parsed", "requested packages present", "image exists and is non-empty", "checksums generated"}, BootTested: false}, nil
 }
 
-func ReadGuestReport(path string) (Guest, error) {
+// ReadGuestReport reads the guest's report. A bootable image must report its
+// kernel release and root UUID; a container image (bootable false) has
+// neither.
+func ReadGuestReport(path string, bootable bool) (Guest, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return Guest{}, err
@@ -110,7 +115,7 @@ func ReadGuestReport(path string) (Guest, error) {
 	valid := func(value string) bool {
 		return value != "" && !strings.ContainsAny(value, "\x00\r\n\t \"\\")
 	}
-	if !valid(report.KernelRelease) || !valid(report.RootUUID) {
+	if bootable && (!valid(report.KernelRelease) || !valid(report.RootUUID)) {
 		return Guest{}, errors.New("guest report contains invalid kernel release or root UUID")
 	}
 	return report, nil

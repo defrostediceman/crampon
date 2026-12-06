@@ -137,7 +137,7 @@ runs:
         sudo "$(command -v crampon)" build "$CONFIG"
         {
           echo "output-dir=$OUTPUT_DIR"
-          echo "image=$OUTPUT_DIR/disk.$FORMAT"
+          echo "image=$OUTPUT_DIR/$(jq -r .image.file "$OUTPUT_DIR/manifest.json")"
           echo "manifest=$OUTPUT_DIR/manifest.json"
         } >> "$GITHUB_OUTPUT"
 
@@ -149,6 +149,22 @@ runs:
         EXPECT: ${{ inputs.boot-expect }}
         TIMEOUT: ${{ inputs.boot-timeout }}
         CIDATA: ${{ inputs.boot-cidata }}
-      # Crampon installs QEMU and UEFI firmware from Alpine; as root it can
-      # use KVM where the runner has it.
-      run: sudo "$(command -v crampon)" test --expect "$EXPECT" --timeout "$TIMEOUT" --cidata "$CIDATA" "$OUTPUT_DIR"
+        FORMAT: ${{ steps.config.outputs.format }}
+        IMAGE: ${{ steps.build.outputs.image }}
+      run: |
+        if [[ "$FORMAT" == oci ]]; then
+          # An OCI image is loaded into Docker and run: it must start and be
+          # Alpine. boot-expect is matched against what it prints.
+          ref=$(docker load -i "$IMAGE" | sed -n 's/^Loaded image: //p' | tail -n1)
+          [[ -n "$ref" ]] || { echo "docker load named no image" >&2; exit 1; }
+          out=$(docker run --rm --pull=never --network none --entrypoint /bin/sh "$ref" -c 'cat /etc/alpine-release')
+          echo "loaded $ref: Alpine $out"
+          if [[ -n "$EXPECT" ]] && ! grep -Eq "$EXPECT" <<<"$out"; then
+            echo "container output does not match $EXPECT" >&2
+            exit 1
+          fi
+          exit 0
+        fi
+        # Crampon installs QEMU and UEFI firmware from Alpine; as root it can
+        # use KVM where the runner has it.
+        sudo "$(command -v crampon)" test --expect "$EXPECT" --timeout "$TIMEOUT" --cidata "$CIDATA" "$OUTPUT_DIR"

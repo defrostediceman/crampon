@@ -1,7 +1,12 @@
 package backend
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
+	"context"
+	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -196,5 +201,82 @@ func TestMachineArgsAndTail(t *testing.T) {
 	}
 	if got := string(tail([]byte("a\nb\nc\n"), 2)); got != "b\nc" {
 		t.Fatalf("tail: %q", got)
+	}
+}
+
+func TestWriteOCIKeepsLinksAndOwners(t *testing.T) {
+	work := t.TempDir()
+	dir := filepath.Join(work, "rootfs")
+	if err := os.MkdirAll(filepath.Join(dir, "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "bin", "busybox"), []byte("bb"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(filepath.Join(dir, "bin", "busybox"), filepath.Join(dir, "bin", "sh")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/bin/busybox", filepath.Join(dir, "bin", "ls")); err != nil {
+		t.Fatal(err)
+	}
+	sock, err := net.Listen("unix", filepath.Join(dir, "bin", "socket"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sock.Close()
+	b := &builder{ctx: context.Background(), o: &Options{Work: work, Arch: "aarch64", Size: 1 << 20, Container: &ContainerOptions{Name: "t", Tag: "1", Cmd: []string{"/bin/sh"}}}, log: io.Discard}
+	if err := b.writeOCI(dir, filepath.Join(work, "image.tar")); err != nil {
+		t.Fatal(err)
+	}
+	layer, _, err := b.writeLayer(dir, filepath.Join(work, "check.tar.gz"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(layer.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]*tar.Header{}
+	tr := tar.NewReader(gz)
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		got[hdr.Name] = hdr
+	}
+	if h := got["bin/"]; h == nil || h.Typeflag != tar.TypeDir {
+		t.Fatalf("bin/ missing: %v", got)
+	}
+	if h := got["bin/sh"]; h == nil || h.Typeflag != tar.TypeLink || h.Linkname != "bin/busybox" {
+		t.Fatalf("bin/sh should be a hard link to bin/busybox: %+v", h)
+	}
+	if h := got["bin/ls"]; h == nil || h.Typeflag != tar.TypeSymlink || h.Linkname != "/bin/busybox" {
+		t.Fatalf("bin/ls should be a symlink: %+v", h)
+	}
+	if h := got["bin/busybox"]; h == nil || h.Uid != os.Getuid() || h.Uname != "" {
+		t.Fatalf("owner should be the numeric owner only: %+v", h)
+	}
+	if _, ok := got["bin/socket"]; ok {
+		t.Fatal("a socket must be left out")
+	}
+	b.o.Size = 1 // smaller than busybox (its hard link adds nothing)
+	if _, _, err := b.writeLayer(dir, filepath.Join(work, "small.tar.gz")); err == nil || !strings.Contains(err.Error(), "image.size") {
+		t.Fatalf("want the size cap, got %v", err)
+	}
+	b.o.Size = 1 << 20
+	if err := os.WriteFile(filepath.Join(dir, ".wh.etc"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := b.writeLayer(dir, filepath.Join(work, "wh.tar.gz")); err == nil || !strings.Contains(err.Error(), "whiteout") {
+		t.Fatalf("want the whiteout refusal, got %v", err)
 	}
 }

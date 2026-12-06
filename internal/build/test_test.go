@@ -1,8 +1,10 @@
 package build
 
 import (
+	"archive/tar"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -97,5 +99,57 @@ func TestCopySeedTakesOnlySeedFiles(t *testing.T) {
 	}
 	if _, err := copySeed(t.TempDir(), filepath.Join(t.TempDir(), "cidata")); err == nil {
 		t.Fatal("an empty seed directory must be rejected")
+	}
+}
+
+// ociArchive writes a minimal OCI archive; tamper changes the layer's bytes
+// after its digest is taken.
+func ociArchive(t *testing.T, tamper bool, manifests int) string {
+	t.Helper()
+	digest := func(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
+	layer := []byte("layer")
+	config := []byte(`{}`)
+	m := []byte(`{"config":{"digest":"sha256:` + digest(config) + `"},"layers":[{"digest":"sha256:` + digest(layer) + `"}]}`)
+	var entries []string
+	for i := 0; i < manifests; i++ {
+		entries = append(entries, `{"digest":"sha256:`+digest(m)+`"}`)
+	}
+	index := []byte(`{"manifests":[` + strings.Join(entries, ",") + `]}`)
+	files := map[string][]byte{
+		"oci-layout": []byte(`{"imageLayoutVersion":"1.0.0"}`), "index.json": index,
+		"blobs/sha256/" + digest(config): config, "blobs/sha256/" + digest(m): m, "blobs/sha256/" + digest(layer): layer,
+	}
+	if tamper {
+		files["blobs/sha256/"+digest(layer)] = []byte("other")
+	}
+	p := filepath.Join(t.TempDir(), "image.tar")
+	f, err := os.Create(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tw := tar.NewWriter(f)
+	for name, data := range files {
+		if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: name, Mode: 0o644, Size: int64(len(data))}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write(data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := errors.Join(tw.Close(), f.Close()); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestVerifyOCI(t *testing.T) {
+	if err := verifyOCI(ociArchive(t, false, 1)); err != nil {
+		t.Fatalf("a valid archive failed: %v", err)
+	}
+	if err := verifyOCI(ociArchive(t, true, 1)); err == nil {
+		t.Fatal("a tampered blob passed")
+	}
+	if err := verifyOCI(ociArchive(t, false, 0)); err == nil {
+		t.Fatal("an index without a manifest passed")
 	}
 }

@@ -16,7 +16,8 @@ and the copy must match the manifest's checksum. The test runs in the same priva
 namespaces as a build, rootless or as root, and in the container image.
 
 The image needs `boot.serial_console = true`: the test watches the serial
-console. An image for the host's architecture boots with KVM when `/dev/kvm`
+console. An OCI container image is not booted; run it with a container
+runtime. An image for the host's architecture boots with KVM when `/dev/kvm`
 is usable; anything else, such as an aarch64 image on x86_64, is emulated,
 which is slower but needs nothing extra.
 

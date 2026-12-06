@@ -67,6 +67,8 @@ func ResolveTestTarget(target string, overrides []string) (*TestTarget, error) {
 		return nil, fmt.Errorf("manifest.json: unknown image format %q", m.Effective.Format)
 	case !slices.Contains([]string{"x86_64", "aarch64"}, m.Effective.Architecture):
 		return nil, fmt.Errorf("manifest.json: unknown architecture %q", m.Effective.Architecture)
+	case m.Effective.Format == "oci":
+		return nil, errors.New("an OCI image is not booted: run it with podman, docker or another container runtime")
 	case len(m.Image.SHA256) != 64:
 		return nil, errors.New("manifest.json: no image checksum")
 	}

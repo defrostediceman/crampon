@@ -34,10 +34,14 @@ var (
 	reservedPaths   = []string{"/boot", "/dev", "/proc", "/run", "/sys", "/mnt", "/etc/apk", "/etc/passwd", "/etc/group", "/etc/shadow", "/etc/hostname", "/etc/network", "/etc/ssh", "/etc/localtime", "/etc/timezone", "/etc/alpine-release", "/etc/default/grub", "/etc/update-grub.conf", "/etc/init.d/crampon-first-boot", "/etc/init.d/crampon-growroot", "/usr/libexec/crampon", "/var/lib/crampon"}
 )
 
-// ImageFormats are the disk image formats Crampon writes: qcow2 and raw for
-// QEMU/KVM, vmdk for VMware, vhdx for Hyper-V, vhd (fixed size) for Azure and
-// vdi for VirtualBox.
-var ImageFormats = []string{"qcow2", "raw", "vmdk", "vhdx", "vhd", "vdi"}
+// ImageFormats are the image formats Crampon writes: qcow2 and raw for
+// QEMU/KVM, vmdk for VMware, vhdx for Hyper-V, vhd (fixed size) for Azure, vdi
+// for VirtualBox, and oci, a container image.
+var ImageFormats = []string{"qcow2", "raw", "vmdk", "vhdx", "vhd", "vdi", "oci"}
+
+// IsContainer reports whether the configuration builds an OCI container
+// image (a root file system without kernel, boot loader or disk).
+func (c *Config) IsContainer() bool { return c.Image.Format == "oci" }
 
 // TinyCloudProviders are the clouds Alpine's tiny-cloud supports.
 var TinyCloudProviders = []string{"aws", "azure", "digitalocean", "gcp", "hetzner", "incus", "nocloud", "oci", "scaleway"}
@@ -91,6 +95,14 @@ func applyDefaults(c *Config) {
 	}
 	if c.Cloud.Init == "" {
 		c.Cloud.Init = "none"
+	}
+	if c.IsContainer() {
+		if c.Container.Tag == "" {
+			c.Container.Tag = "latest"
+		}
+		if len(c.Container.Cmd) == 0 && len(c.Container.Entrypoint) == 0 {
+			c.Container.Cmd = []string{"/bin/sh"}
+		}
 	}
 	if c.Cloud.Init == "tiny-cloud" && len(c.Cloud.Providers) == 0 {
 		c.Cloud.Providers = append([]string(nil), TinyCloudProviders...)
@@ -200,6 +212,7 @@ func validate(c *Config) error {
 	}
 	validateRepositories(c, add)
 	validateCloud(c, add)
+	validateContainer(c, add)
 	validatePackages(c, add)
 	if c.Kernel.Flavour != "virt" && c.Kernel.Flavour != "lts" && c.Kernel.Flavour != "stable" {
 		add("kernel.flavour: must be virt, lts, or stable")
@@ -272,6 +285,52 @@ func validateRepositories(c *Config, add func(string, ...any)) {
 	}
 	if c.System.GrowRoot && !seen["community"] {
 		add("system.grow_root: needs the community repository (cloud-utils-growpart)")
+	}
+}
+
+var (
+	ociTagRE  = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
+	ociNameRE = regexp.MustCompile(`^[a-z0-9]+([._-][a-z0-9]+)*$`)
+	envRE     = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+	ociUserRE = regexp.MustCompile(`^[a-z_][a-z0-9_-]*\$?(:[a-z_][a-z0-9_-]*)?$|^[0-9]+(:[0-9]+)?$`)
+)
+
+// validateContainer checks [container], which only an OCI image has, and
+// rejects what only a bootable disk has.
+func validateContainer(c *Config, add func(string, ...any)) {
+	if !c.IsContainer() {
+		ct := c.Container
+		if ct.Tag != "" || ct.WorkingDir != "" || ct.User != "" || len(ct.Cmd)+len(ct.Entrypoint)+len(ct.Env) > 0 {
+			add("container: only for image.format = \"oci\"")
+		}
+		return
+	}
+	for name, set := range map[string]bool{
+		"boot.serial_console": c.Boot.SerialConsole,
+		"boot.virtio_console": c.Boot.VirtioConsole,
+		"system.grow_root":    c.System.GrowRoot,
+		"cloud.init":          c.Cloud.Init != "none",
+	} {
+		if set {
+			add("%s: an OCI image has no boot; remove it", name)
+		}
+	}
+	if !ociNameRE.MatchString(c.Image.Name) {
+		add("image.name: an OCI image name is lowercase letters, digits and . _ -")
+	}
+	if !ociTagRE.MatchString(c.Container.Tag) {
+		add("container.tag: %q is not a valid image tag", c.Container.Tag)
+	}
+	for _, e := range c.Container.Env {
+		if !envRE.MatchString(e) {
+			add("container.env: %q is not KEY=value", e)
+		}
+	}
+	if u := c.Container.User; u != "" && !ociUserRE.MatchString(u) {
+		add("container.user: %q is not a user, uid or user:group", u)
+	}
+	if c.Container.WorkingDir != "" && !cleanAbsolute(c.Container.WorkingDir) {
+		add("container.working_dir: must be a clean absolute path")
 	}
 }
 
@@ -597,7 +656,9 @@ func (c *Config) EffectivePackages() []string {
 			}
 		}
 	}
-	add("grub", "grub-efi")
+	if !c.IsContainer() {
+		add("grub", "grub-efi")
+	}
 	if c.System.GrowRoot {
 		add("cloud-utils-growpart", "e2fsprogs-extra")
 	}

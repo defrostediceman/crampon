@@ -73,25 +73,32 @@ func build(ctx context.Context, o *Options, log io.Writer) (err error) {
 	if b.rootUUID, err = newUUID(); err != nil {
 		return err
 	}
+	// A container image (o.Container) is the root file system alone: it
+	// skips the disk-only steps (image tools, kernel, boot loader, VM
+	// configuration such as fstab and OpenRC base services).
 	steps := []struct {
-		name string
-		run  func() error
+		name     string
+		run      func() error
+		diskOnly bool
 	}{
-		{"Installing image tools", b.installTools},
-		{"Installing base system", b.installBase},
-		{"Preparing chroot", b.prepareChroot},
-		{"Installing kernel " + o.KernelPackage, b.installKernel},
-		{"Installing and configuring mkinitfs", b.installMkinitfs},
-		{"Configuring system", b.configureSystem},
-		{"Enabling base system services", b.enableServices},
-		{"Installing additional packages", b.installPackages},
-		{"Copying content of the skeleton into image", b.copySkeleton},
-		{"Executing script in chroot", b.runScript},
-		{"Generating initramfs", b.generateInitramfs},
-		{"Installing GRUB", b.installGRUB},
-		{"Finishing root file system", b.finish},
+		{"Installing image tools", b.installTools, true},
+		{"Installing base system", b.installBase, false},
+		{"Preparing chroot", b.prepareChroot, false},
+		{"Installing kernel " + o.KernelPackage, b.installKernel, true},
+		{"Installing and configuring mkinitfs", b.installMkinitfs, true},
+		{"Configuring system", b.configureSystem, true},
+		{"Enabling base system services", b.enableServices, true},
+		{"Installing additional packages", b.installPackages, false},
+		{"Copying content of the skeleton into image", b.copySkeleton, false},
+		{"Executing script in chroot", b.runScript, false},
+		{"Generating initramfs", b.generateInitramfs, true},
+		{"Installing GRUB", b.installGRUB, true},
+		{"Finishing root file system", b.finish, false},
 	}
 	for _, s := range steps {
+		if s.diskOnly && o.Container != nil {
+			continue
+		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -105,6 +112,10 @@ func build(ctx context.Context, o *Options, log io.Writer) (err error) {
 	killStrays()
 	if err := unmountAll(dir); err != nil {
 		return err
+	}
+	if o.Container != nil {
+		fmt.Fprintf(log, "\n> Creating OCI image %s:%s\n", o.Container.Name, o.Container.Tag)
+		return b.writeOCI(dir, o.Output)
 	}
 	fmt.Fprintf(log, "\n> Creating %s disk image\n", o.Format)
 	return assemble(b, o, dir, b.rootUUID)
@@ -301,6 +312,9 @@ func (b *builder) installBase() error {
 	}
 	if err := b.apk("add", "--update-cache", "--initdb", basePackage); err != nil {
 		return err
+	}
+	if b.o.Container != nil {
+		return nil // file system tools for the disk's fsck
 	}
 	return b.apk(append([]string{"add"}, fsProgs...)...)
 }
