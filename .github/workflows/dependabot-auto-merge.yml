@@ -2,7 +2,8 @@ name: Dependabot auto-merge
 
 # Turns on auto-merge for Dependabot's patch and minor updates; they merge once
 # the required checks (unit tests, lint, and an image build and boot on
-# Ubuntu) pass. Major updates wait for a human.
+# Ubuntu) pass. Major updates wait for a human. Needs "Allow auto-merge" and
+# required status checks on main; without them this only warns.
 
 on: pull_request
 
@@ -21,4 +22,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.html_url }}
-        run: gh pr merge "$PR" --auto --squash
+        run: |
+          gh pr merge "$PR" --auto --squash \
+            || echo "::warning::auto-merge is unavailable: enable it and make the checks required on main"
