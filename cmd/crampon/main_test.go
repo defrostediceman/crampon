@@ -12,7 +12,7 @@ import (
 
 func TestValidateJSONReportsEachError(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "image.toml")
-	body := "schema_version = 1\n[image]\nname = \"test\"\nformat = \"vhd\"\n[alpine]\nbranch = \"nope\"\n"
+	body := "schema_version = 1\n[image]\nname = \"test\"\nformat = \"iso\"\n[alpine]\nbranch = \"nope\"\n"
 	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}

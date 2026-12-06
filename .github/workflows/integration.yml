@@ -34,6 +34,10 @@ jobs:
             runner: ubuntu-latest
             config: tests/integration/raw.toml
             expect: ""
+          - name: vhdx
+            runner: ubuntu-latest
+            config: tests/integration/vhdx.toml
+            expect: "Growing the root file system"
           - name: aarch64
             runner: ubuntu-24.04-arm
             config: tests/integration/aarch64.toml

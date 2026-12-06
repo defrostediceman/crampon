@@ -3,7 +3,6 @@ package build
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/binary"
 	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
@@ -115,31 +114,19 @@ func TestPublishNoReplace(t *testing.T) {
 	}
 }
 
-func TestImageInfo(t *testing.T) {
-	dir := t.TempDir()
-	qcow := make([]byte, 512)
-	copy(qcow, qcow2Magic)
-	binary.BigEndian.PutUint64(qcow[24:], 2<<30)
-	raw := make([]byte, 4096)
-	for name, tc := range map[string]struct {
-		data   []byte
-		format string
-		size   uint64
-	}{"a.qcow2": {qcow, "qcow2", 2 << 30}, "a.raw": {raw, "raw", 4096}} {
-		p := filepath.Join(dir, name)
-		if err := os.WriteFile(p, tc.data, 0o600); err != nil {
+func TestVerifyImage(t *testing.T) {
+	cfg := &config.Config{Image: config.Image{Format: "vhd", Size: "2GiB"}}
+	p := filepath.Join(t.TempDir(), "image-info.json")
+	for data, ok := range map[string]bool{
+		`{"format": "vpc", "virtual-size": 2147483648}`: true,
+		`{"format": "vpc", "virtual-size": 2147483136}`: false,
+		`{"format": "raw", "virtual-size": 2147483648}`: false,
+	} {
+		if err := os.WriteFile(p, []byte(data), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		format, size, err := imageInfo(p)
-		if err != nil || format != tc.format || size != tc.size {
-			t.Fatalf("%s: got %s %d %v, want %s %d", name, format, size, err, tc.format, tc.size)
+		if err := verifyImage(p, cfg); (err == nil) != ok {
+			t.Fatalf("%s: got %v", data, err)
 		}
-	}
-	empty := filepath.Join(dir, "empty")
-	if err := os.WriteFile(empty, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := imageInfo(empty); err == nil {
-		t.Fatal("an empty image must be rejected")
 	}
 }

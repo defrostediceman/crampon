@@ -47,6 +47,9 @@ type Boot struct {
 type System struct {
 	Hostname string `toml:"hostname" json:"hostname"`
 	Timezone string `toml:"timezone" json:"timezone"`
+	// GrowRoot grows the root partition and file system to fill the disk at
+	// every boot.
+	GrowRoot bool `toml:"grow_root" json:"grow_root"`
 }
 type Network struct {
 	Mode      string   `toml:"mode" json:"mode"`

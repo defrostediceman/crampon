@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -30,8 +31,13 @@ var (
 	// linux-pam, linux-headers) are ordinary packages.
 	kernelPackageRE = regexp.MustCompile(`^linux-(virt|lts|stable|edge|rpi[0-9]*)$`)
 	versionRE       = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9+_.~-]*-r[0-9]+$`)
-	reservedPaths   = []string{"/boot", "/dev", "/proc", "/run", "/sys", "/mnt", "/etc/apk", "/etc/passwd", "/etc/group", "/etc/shadow", "/etc/hostname", "/etc/network", "/etc/ssh", "/etc/localtime", "/etc/timezone", "/etc/alpine-release", "/etc/default/grub", "/etc/init.d/crampon-first-boot", "/usr/libexec/crampon", "/var/lib/crampon"}
+	reservedPaths   = []string{"/boot", "/dev", "/proc", "/run", "/sys", "/mnt", "/etc/apk", "/etc/passwd", "/etc/group", "/etc/shadow", "/etc/hostname", "/etc/network", "/etc/ssh", "/etc/localtime", "/etc/timezone", "/etc/alpine-release", "/etc/default/grub", "/etc/init.d/crampon-first-boot", "/etc/init.d/crampon-growroot", "/usr/libexec/crampon", "/var/lib/crampon"}
 )
+
+// ImageFormats are the disk image formats Crampon writes: qcow2 and raw for
+// QEMU/KVM, vmdk for VMware, vhdx for Hyper-V, vhd (fixed size) for Azure and
+// vdi for VirtualBox.
+var ImageFormats = []string{"qcow2", "raw", "vmdk", "vhdx", "vhd", "vdi"}
 
 // Guest IDs are limited to the 65536 IDs a rootless build maps; ordinary users
 // also stay below nobody (65534).
@@ -150,8 +156,8 @@ func validate(c *Config) error {
 	if !nameRE.MatchString(c.Image.Name) || c.Image.Name == "." || c.Image.Name == ".." {
 		add("image.name: must be filename-safe")
 	}
-	if c.Image.Format != "qcow2" && c.Image.Format != "raw" {
-		add("image.format: must be qcow2 or raw")
+	if !slices.Contains(ImageFormats, c.Image.Format) {
+		add("image.format: must be one of %s", strings.Join(ImageFormats, ", "))
 	}
 	if _, ok := serialPorts[c.Image.Arch]; !ok {
 		add("image.arch: must be x86_64 or aarch64")
@@ -162,6 +168,8 @@ func validate(c *Config) error {
 		add("image.size: must be at least 1GiB")
 	} else if n%512 != 0 {
 		add("image.size: must be a multiple of 512 bytes")
+	} else if c.Image.Format == "vhd" && n%(1<<20) != 0 {
+		add("image.size: a vhd image must be a multiple of 1MiB")
 	}
 	if c.Alpine.Branch != "latest-stable" && c.Alpine.Branch != "edge" && !branchRE.MatchString(c.Alpine.Branch) {
 		add("alpine.branch: expected v<major>.<minor>, latest-stable, or edge")
@@ -234,6 +242,9 @@ func validateRepositories(c *Config, add func(string, ...any)) {
 	}
 	if !seen["main"] {
 		add("alpine.repositories: main is required")
+	}
+	if c.System.GrowRoot && !seen["community"] {
+		add("system.grow_root: needs the community repository (cloud-utils-growpart)")
 	}
 }
 
@@ -524,6 +535,9 @@ func (c *Config) EffectivePackages() []string {
 		}
 	}
 	add("grub", "grub-efi")
+	if c.System.GrowRoot {
+		add("cloud-utils-growpart", "e2fsprogs-extra")
+	}
 	if c.System.Timezone != "UTC" {
 		add("tzdata")
 	}

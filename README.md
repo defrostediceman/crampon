@@ -23,7 +23,8 @@ container image runs builds under Podman or Docker; see
 
 A successful build produces a fresh artefact directory containing the disk
 image, `manifest.json`, and `SHA256SUMS`. Images use GPT, UEFI, GRUB, and an
-ext4 root filesystem.
+ext4 root filesystem, in qcow2, raw, vmdk, vhdx, vhd or vdi format, and can
+grow their root file system to fill the disk at boot.
 
 | Build host | Images |
 | --- | --- |

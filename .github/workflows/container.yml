@@ -27,12 +27,12 @@ jobs:
             runner: ubuntu-latest
             config: tests/integration/full.toml
             boot-arch: x86_64
-            qemu: qemu-system-x86 ovmf
+            qemu: qemu-system-x86 ovmf qemu-utils
           - arch: arm64
             runner: ubuntu-24.04-arm
             config: tests/integration/aarch64.toml
             boot-arch: aarch64
-            qemu: qemu-system-arm qemu-efi-aarch64
+            qemu: qemu-system-arm qemu-efi-aarch64 qemu-utils
     env:
       IMAGE: ${{ inputs.push && format('ghcr.io/{0}:{1}-{2}', github.repository, inputs.version, matrix.arch) || 'crampon:ci' }}
     steps:

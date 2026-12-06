@@ -3,12 +3,10 @@
 package build
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/binary"
 	"encoding/hex"
-	"errors"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -134,7 +132,7 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 	if err != nil {
 		return err
 	}
-	if err := verifyImage(imagePath, cfg); err != nil {
+	if err := verifyImage(filepath.Join(work, backend.ImageInfoFile), cfg); err != nil {
 		return err
 	}
 	report, err := manifest.ReadGuestReport(filepath.Join(stage.HookDir, "guest-report.json"))
@@ -252,43 +250,25 @@ func downloadVerified(ctx context.Context, client *http.Client, url, want, path 
 	return nil
 }
 
-// verifyImage checks the image's format and virtual size from its header.
-func verifyImage(path string, c *config.Config) error {
-	format, size, err := imageInfo(path)
+// verifyImage checks the image's format and virtual size as qemu-img in the
+// tools root reported them (backend.ImageInfoFile).
+func verifyImage(infoPath string, c *config.Config) error {
+	data, err := os.ReadFile(infoPath)
 	if err != nil {
-		return err
+		return fmt.Errorf("image info: %w", err)
+	}
+	var info struct {
+		Format      string `json:"format"`
+		VirtualSize uint64 `json:"virtual-size"`
+	}
+	if err := json.Unmarshal(data, &info); err != nil {
+		return fmt.Errorf("image info: %w", err)
 	}
 	want, _ := config.ParseSize(c.Image.Size)
-	if format != c.Image.Format || size != want {
-		return fmt.Errorf("image mismatch: format=%s size=%d, want %s %d", format, size, c.Image.Format, want)
+	if info.Format != backend.QemuFormat(c.Image.Format) || info.VirtualSize != want {
+		return fmt.Errorf("image mismatch: format=%s size=%d, want %s %d", info.Format, info.VirtualSize, backend.QemuFormat(c.Image.Format), want)
 	}
 	return nil
-}
-
-// qcow2Magic starts every qcow2 image; its header holds the virtual size, a
-// big-endian uint64, at byte 24.
-var qcow2Magic = []byte{'Q', 'F', 'I', 0xfb}
-
-// imageInfo reports an image's format (qcow2, or raw for anything else) and
-// virtual size.
-func imageInfo(path string) (string, uint64, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", 0, err
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return "", 0, err
-	}
-	if info.Size() == 0 {
-		return "", 0, errors.New("backend produced an empty image")
-	}
-	header := make([]byte, 32)
-	if _, err := io.ReadFull(f, header); err != nil || !bytes.Equal(header[:4], qcow2Magic) {
-		return "raw", uint64(info.Size()), nil
-	}
-	return "qcow2", binary.BigEndian.Uint64(header[24:32]), nil
 }
 
 func missingDirs(dir string) []string {
