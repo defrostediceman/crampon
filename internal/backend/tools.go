@@ -38,7 +38,11 @@ func (b *builder) installTools() error {
 	if err != nil {
 		return err
 	}
-	args := append([]string{"--no-progress", "--root", dir, "--arch", HostArch(), "add", "--update-cache", "--initdb"}, toolPackages...)
+	args := []string{"--no-progress", "--root", dir, "--arch", HostArch()}
+	if b.o.ToolsCache != "" {
+		args = append(args, "--cache-dir", b.o.ToolsCache)
+	}
+	args = append(append(args, "add", "--update-cache", "--initdb"), toolPackages...)
 	if err := b.run(b.o.APK, args...); err != nil {
 		return err
 	}

@@ -49,6 +49,13 @@ Alpine mirror and to `gitlab.alpinelinux.org`, which serves the pinned
 
 No kernel module, mount on the host, or block device is involved.
 
+Downloaded packages are kept between builds in `$XDG_CACHE_HOME/crampon/apk`
+(normally `~/.cache/crampon/apk`, or `/root/.cache/crampon/apk` under `sudo`),
+one directory per architecture, so rebuilds fetch only the package indexes.
+apk still checks every cached package against the signed index. Use
+`crampon build --no-cache` to neither use nor fill the cache, and delete the
+directory to empty it.
+
 A build runs either as root or rootless. Rootless builds need:
 
 - `newuidmap` and `newgidmap` (`uidmap` on Debian and Ubuntu, `shadow-utils`
