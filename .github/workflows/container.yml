@@ -63,7 +63,9 @@ jobs:
         id: build
         env:
           CONFIG: ${{ matrix.config }}
-        run: echo "output-dir=$(tests/integration/container.sh "$IMAGE" "$CONFIG")" >> "$GITHUB_OUTPUT"
+        run: |
+          dir=$(tests/integration/container.sh "$IMAGE" "$CONFIG")
+          echo "output-dir=$dir" >> "$GITHUB_OUTPUT"
       - name: Boot test
         env:
           QEMU: ${{ matrix.qemu }}

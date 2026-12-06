@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -92,7 +93,12 @@ var exitZero = map[uint16][]byte{
 // natively or through an emulator. The program is run from a memfd, so no
 // file system needs to allow execution.
 func runs(machine uint16) bool {
-	fd, err := unix.MemfdCreate("crampon-arch-probe", unix.MFD_CLOEXEC)
+	// vm.memfd_noexec=2 refuses to run a memfd created without MFD_EXEC;
+	// kernels before 6.3 reject the flag.
+	fd, err := unix.MemfdCreate("crampon-arch-probe", unix.MFD_CLOEXEC|unix.MFD_EXEC)
+	if errors.Is(err, unix.EINVAL) {
+		fd, err = unix.MemfdCreate("crampon-arch-probe", unix.MFD_CLOEXEC)
+	}
 	if err != nil {
 		return false
 	}

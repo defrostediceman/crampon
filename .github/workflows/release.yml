@@ -67,7 +67,8 @@ jobs:
 
   container-manifest:
     name: publish the multi-architecture container image
-    needs: container
+    # The image is tagged only once the release itself passed its smoke test.
+    needs: [container, smoke]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
