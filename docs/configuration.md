@@ -126,7 +126,7 @@ groups = ["wheel"]
 authorized_keys_files = ["./keys/operator.pub"]
 ```
 
-UIDs and GIDs must be at least 1000 and unique. `gid` defaults to the UID;
+UIDs and GIDs must be between 1000 and 65533 and unique. `gid` defaults to the UID;
 `home` and `shell` default to `/home/<name>` and `/bin/ash` and must be clean
 absolute guest paths. A user's home, and the directories created beneath it for
 `[[files]]` entries, are owned by that user. Enabling SSH requires at least
@@ -161,9 +161,10 @@ destination inside another file destination, a destination that would replace a
 managed directory or a user's home, special local inputs, source
 symlinks, traversal, and writes into managed paths such as `/boot`, `/etc/apk`,
 `/etc/ssh`, `/etc/default/grub`, `/dev`, `/proc`, `/run`, `/sys`, and `/mnt` are
-rejected, as is `/etc/resolv.conf` when `network.dns` is set. Symlinked directories in a source path are followed only while the real path
-stays inside the configuration directory. `uid` and `gid` must not be negative. Regular-file setuid,
-setgid, and sticky bits are not accepted.
+rejected, as is `/etc/resolv.conf` when `network.dns` is set. Symlinked
+directories in a source path are followed only while the real path stays
+inside the configuration directory. File `uid` and `gid` must be between 0 and
+65535. Regular-file setuid, setgid, and sticky bits are not accepted.
 
 ## Services
 

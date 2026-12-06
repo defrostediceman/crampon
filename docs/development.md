@@ -12,22 +12,32 @@ just check         # dependency integrity, tests, vet, and lint
 just build-local   # static host binary in dist/
 just ci            # CI contract
 just security      # pinned govulncheck
-just image-build   # privileged image build
+just image-build   # image build (rootless where the host allows it)
+just image-build-root # image build with sudo
 just boot-test     # fresh-OVMF UEFI boot test
 just release       # release binary and checksums
 ```
 
-Ordinary tests must not require root, attach NBD devices, or perform image
-builds. Privileged build, cancellation, and boot checks belong in disposable
-Linux builders. A mocked runner does not count as an image or boot test. Keep
-the published base unchanged and boot a copy.
+Ordinary tests must not require root or perform image builds. Image builds and
+boot tests run in the Integration workflow on Ubuntu (through the repository's
+own action) and locally with `just image-build` and `just boot-test`. A mocked
+runner does not count as an image or boot test. Keep the published base
+unchanged and boot a copy.
 
 ## Dependency management
 
-Go modules and tools are pinned in `go.mod`. OCI images use digest references,
-GitHub Actions use commit references, and Renovate tracks updates. The embedded
-backend records its tag, exact commit, original and patched hashes, patch ID,
-APK bootstrap checksum, and signing-key identifier.
+Go modules and tools are pinned in `go.mod`, GitHub Actions use commit
+references, and OCI images use digest references. Dependabot proposes Go
+module and GitHub Actions updates weekly; its patch and minor updates merge
+automatically once the required checks pass.
+
+The native backend follows the vendored `alpine-make-vm-image` script, which
+also supplies the Alpine signing keys and the apk-tools bootstrap pin. The
+Upstream sync workflow checks for a new upstream release every Monday and, if
+there is one, opens a pull request updating the reference, dispatches the
+checks on it and enables auto-merge. If upstream changed something the backend
+copies, `TestFactsMatchUpstream` fails, the pull request title says the backend
+needs porting, and nothing merges until it is ported.
 
 Verify all external pins with:
 
@@ -36,20 +46,19 @@ just deps-local-verify
 just deps-verify
 ```
 
-## Updating the backend
+## Updating the backend reference
 
 ```sh
-just deps-update-upstream v0.13.5
+just deps-update-upstream          # latest release
+just deps-update-upstream v0.14.0  # a specific release
+go test ./third_party/... ./internal/backend/...
 ```
 
-The updater finds the exact commit to which an annotated tag points, downloads
-that commit, reapplies the checked-in patch, and refreshes the source records
-and hashes. It refuses the update if the patch no longer applies.
+The updater resolves the tag to its exact commit, downloads the script and
+licence, and refreshes `provenance.toml`, `embed.go` and `SHA256SUMS`. Each
+failure of `TestFactsMatchUpstream` names an upstream behaviour that changed:
+port it in `internal/backend` (`facts.go` holds the copied values), update
+the expectation, then run an image build and boot test.
 
-After the updater finishes:
-
-1. verify the upstream commit and original SHA-256;
-2. review or refresh the narrow adapter patch and effective SHA-256;
-3. review every host command and environment input used by the backend;
-4. run ordinary tests, the privileged image matrix, and UEFI boot tests;
-5. record the tested host tools, Alpine branch, kernel, GRUB, and OVMF versions.
+Auto-merge needs "Allow auto-merge" enabled for the repository and the checks
+marked as required on `main`.

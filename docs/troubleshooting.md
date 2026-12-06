@@ -1,30 +1,25 @@
 # Troubleshooting
 
-## Build must run as root
+## Rootless build is not possible
 
-`validate` is intentionally unprivileged, but image construction attaches an
-NBD device and mounts filesystems:
+Without root, Crampon builds in a user namespace. If the host cannot provide
+one, the build stops before downloading anything and says why: `newuidmap` or
+`newgidmap` missing, no subordinate ID range of 65536 for the user in
+`/etc/subuid` or `/etc/subgid`, or user namespaces disabled or restricted
+(Ubuntu 23.10 and later restrict them through AppArmor). Fix the cause, or
+build as root:
 
 ```sh
-crampon validate image.toml
 sudo crampon build image.toml
 ```
 
 Crampon does not invoke `sudo` itself.
 
-## NBD module is not loaded
-
-The host must expose the Linux NBD module before a build begins. Load and
-configure it according to the host distribution, then confirm that
-`/sys/module/nbd` and `/dev/nbd*` exist. Crampon deliberately does not change
-the set of loaded kernel modules.
-
 ## Missing host utilities
 
-Before building, Crampon reports every required command it cannot find. Install
-the distribution packages that provide QEMU image and NBD tools, disk tools,
-ext4 and FAT file-system tools, mount utilities, and rsync. See
-[installation.md](installation.md) for the command list.
+Before building, Crampon reports every required command it cannot find in
+`/usr/sbin`, `/usr/bin`, `/sbin` or `/bin`, and an `mkfs.ext4` too old to build
+from a directory. See [installation.md](installation.md) for the package list.
 
 ## Output directory already exists
 
@@ -50,14 +45,16 @@ Arbitrary repository URLs and signing keys are outside the v1 schema. See
 [repositories-and-kernels.md](repositories-and-kernels.md) for the supported
 repository model.
 
-## A failed build left host resources
+## A failed or interrupted build
 
-The pinned backend handles normal failures and forwarded SIGINT/SIGTERM cleanup.
-A second SIGINT or SIGTERM kills the backend at once instead of waiting up to 30
-seconds for it, which skips that cleanup. A forced kill, kernel failure, or host
-crash can also interrupt cleanup. Inspect mount and NBD state carefully and
-detach only resources that can be positively identified as belonging to the
-failed build; Crampon never guesses and detaches global devices on its own.
+A build never attaches or mounts the image on the host. Its processes and
+mounts live in private namespaces and end with the build, however it stops,
+so a failed or killed build cannot leave mounts or block devices behind.
+SIGINT or SIGTERM stops a build within moments; a second signal kills it at
+once. Crampon then removes its work directory (`.crampon-work-*` beside the
+output directory). Only if Crampon itself is killed with SIGKILL can that
+directory remain; a rootless build's directory may contain files owned by
+subordinate IDs, which `podman unshare rm -rf <dir>` or root can remove.
 
 ## Boot testing
 

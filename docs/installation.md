@@ -32,21 +32,38 @@ The resulting executable is `dist/crampon`.
 
 ## Image-build requirements
 
-Building an image requires root, a loaded Linux NBD module, and these host
-utilities:
+Building an image needs these host utilities, found in `/usr/sbin`, `/usr/bin`,
+`/sbin` or `/bin`:
 
-- a POSIX shell and common userland
-- `qemu-img` and `qemu-nbd`
-- `sfdisk`, `blkid`, and `blockdev`
-- mount and unmount utilities
-- `mkfs.ext4` and `mkfs.fat`
-- `rsync`
+- `qemu-img` (Debian and Ubuntu: `qemu-utils`)
+- `sfdisk` (`fdisk` on Debian and Ubuntu, `util-linux` elsewhere)
+- `mkfs.ext4` from e2fsprogs 1.43 or later
+- `mkfs.fat` (`dosfstools`) and `mcopy` (`mtools`)
 
-Crampon checks these requirements before downloading build inputs. It never
-loads the NBD module, installs host packages, or invokes `sudo` itself.
+No kernel module, mount, or block device is involved.
+
+A build runs either as root or rootless. Rootless builds need:
+
+- `newuidmap` and `newgidmap` (`uidmap` on Debian and Ubuntu, `shadow-utils`
+  elsewhere);
+- a range of at least 65536 subordinate user and group IDs for the user in
+  `/etc/subuid` and `/etc/subgid` (most distributions add one when the user
+  is created);
+- unprivileged user namespaces. Ubuntu 23.10 and later restrict them through
+  AppArmor (`kernel.apparmor_restrict_unprivileged_userns=1`); build with
+  `sudo` there, or allow them.
+
+Crampon checks all of this before downloading build inputs, and never
+installs host packages or invokes `sudo` itself.
 
 QEMU system emulation and OVMF firmware are required only for the integration
 boot test, not for ordinary image creation.
+
+On Debian or Ubuntu, everything including the boot test comes from:
+
+```sh
+sudo apt-get install qemu-utils fdisk e2fsprogs dosfstools mtools uidmap qemu-system-x86 ovmf
+```
 
 ## First build
 
@@ -55,9 +72,11 @@ Commands default to `./image.toml`, or accept one explicit configuration path:
 ```sh
 crampon validate examples/minimal.toml
 crampon validate --json examples/minimal.toml
-sudo crampon build examples/minimal.toml
+crampon build examples/minimal.toml
 ```
 
 Validation is offline, unprivileged, and does not change anything. A build
-repeats the same validation and then checks the host. Crampon refuses an
+repeats the same validation and then checks the host. Run as root (for
+example with `sudo`), a build hands the published output back to the invoking
+user. Crampon refuses an
 existing output directory and has no overwrite option.

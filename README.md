@@ -1,14 +1,22 @@
 # crampon
 
 Crampon builds Alpine Linux VM disk images from declarative TOML. It is a
-small, static Go frontend around a pinned `alpine-make-vm-image` backend. It
-provides strict validation, UEFI/GRUB boot configuration, safe output handling,
-and a record of how each image was built.
+single static Go binary with strict validation, UEFI/GRUB boot configuration,
+safe output handling, and a record of how each image was built.
+
+Its image backend follows [`alpine-make-vm-image`](https://github.com/alpinelinux/alpine-make-vm-image)
+step by step, but never attaches or mounts the image: the root file system is
+built in a directory inside private namespaces and the disk is assembled from
+it. Builds need no NBD module, run without root where the host allows user
+namespaces, and cannot leave mounts or block devices behind.
 
 ```sh
 crampon validate examples/minimal.toml
-sudo crampon build examples/minimal.toml
+crampon build examples/minimal.toml       # rootless, or with sudo
 ```
+
+In GitHub Actions, the repository's action builds and boot-tests an image on
+an Ubuntu runner; see [docs/github-action.md](docs/github-action.md).
 
 A successful build produces a fresh artefact directory containing the disk
 image, `manifest.json`, and `SHA256SUMS`. Version 1 targets Linux x86_64 hosts
@@ -22,6 +30,7 @@ and Alpine x86_64 guests using GPT, UEFI, GRUB, and an ext4 root filesystem.
 - [Build and first-boot hooks](docs/hooks.md)
 - [Security model](docs/security.md)
 - [Troubleshooting](docs/troubleshooting.md)
+- [GitHub Action](docs/github-action.md)
 - [Architecture](docs/architecture.md)
 - [Development and dependency updates](docs/development.md)
 
@@ -30,5 +39,6 @@ minimal, SSH, and retryable first-boot images.
 
 ## Licence
 
-Crampon is available under the MIT licence. The embedded backend retains its own
-MIT notice and source details under `third_party/alpine-make-vm-image/`.
+Crampon is available under the MIT licence. The vendored `alpine-make-vm-image`
+reference retains its own MIT notice and source details under
+`third_party/alpine-make-vm-image/`.
