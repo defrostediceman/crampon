@@ -32,7 +32,7 @@ var (
 	// linux-pam, linux-headers) are ordinary packages.
 	kernelPackageRE = regexp.MustCompile(`^linux-(virt|lts|stable|edge|rpi[0-9]*)$`)
 	versionRE       = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9+_.~-]*-r[0-9]+$`)
-	reservedPaths   = []string{"/boot", "/dev", "/proc", "/run", "/sys", "/mnt", "/etc/apk", "/etc/passwd", "/etc/group", "/etc/shadow", "/etc/hostname", "/etc/network", "/etc/ssh", "/etc/localtime", "/etc/timezone", "/etc/alpine-release", "/etc/default/grub", "/etc/update-grub.conf", "/etc/init.d/crampon-first-boot", "/etc/init.d/crampon-growroot", "/usr/libexec/crampon", "/var/lib/crampon"}
+	reservedPaths   = []string{"/boot", "/dev", "/proc", "/run", "/sys", "/mnt", "/etc/apk", "/etc/passwd", "/etc/group", "/etc/shadow", "/etc/hostname", "/etc/network", "/etc/ssh", "/etc/localtime", "/etc/timezone", "/etc/alpine-release", "/etc/default/grub", "/etc/update-grub.conf", "/etc/init.d/crampon-first-boot", "/etc/init.d/crampon-growroot", "/etc/init.d/crampon-credentials", "/usr/libexec/crampon", "/var/lib/crampon"}
 )
 
 // DefaultMirror is the Alpine mirror used unless alpine.mirror names another.
@@ -316,11 +316,12 @@ func validateContainer(c *Config, add func(string, ...any)) {
 		return
 	}
 	for name, set := range map[string]bool{
-		"boot.serial_console":    c.Boot.SerialConsole,
-		"boot.virtio_console":    c.Boot.VirtioConsole,
-		"boot.console_autologin": c.Boot.ConsoleAutologin,
-		"system.grow_root":       c.System.GrowRoot,
-		"cloud.init":             c.Cloud.Init != "none",
+		"boot.serial_console":       c.Boot.SerialConsole,
+		"boot.virtio_console":       c.Boot.VirtioConsole,
+		"boot.console_autologin":    c.Boot.ConsoleAutologin,
+		"system.grow_root":          c.System.GrowRoot,
+		"system.import_credentials": c.System.ImportCredentials,
+		"cloud.init":                c.Cloud.Init != "none",
 	} {
 		if set {
 			add("%s: an OCI image has no boot; remove it", name)

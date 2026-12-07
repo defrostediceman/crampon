@@ -22,6 +22,7 @@ serial_console = true
 hostname = "crampon-full"
 timezone = "Europe/London"
 grow_root = true
+import_credentials = true
 
 [network]
 mode = "static"
