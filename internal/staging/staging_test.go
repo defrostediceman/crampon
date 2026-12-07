@@ -142,3 +142,71 @@ func TestRootSSHKeysOnlyWithCredentials(t *testing.T) {
 		t.Fatal("import_credentials does not let root log in with the credential's keys")
 	}
 }
+
+func TestTmpfilesExtra(t *testing.T) {
+	dir := t.TempDir()
+	p := func(name string) string { return filepath.Join(dir, name) }
+	write := func(name, data string) {
+		if err := os.WriteFile(p(name), []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("kept", "old")
+	write("target", "target")
+	if err := os.Symlink(p("target"), p("link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(p("dir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	lines := []string{
+		"f+~ " + p("new/sub/file") + " 0640 root root - aGVsbG8K",
+		"f+ " + p("empty") + " 0600 root root -",
+		"f+~ " + p("link") + " 0644 root root - eA==",
+		"f~ " + p("kept") + " 0644 root root - bmV3",
+		"d " + p("d") + " 0755 root root -",
+		"f+ " + p("owned") + " 0644 nobody root -",
+		"f+~ " + p("bad") + " 0644 root root - !!!",
+		"f+ " + p("dir") + " 0644 root root -",
+		"f+ " + p("slash") + "/ 0644 root root -",
+		"f+ " + p("plain") + " 0755 root root - text with spaces",
+	}
+	// No final newline: the last line still counts.
+	write("tmpfiles.extra", strings.Join(lines, "\n"))
+	service := strings.TrimPrefix(credentialsService(&config.Config{}), "#!/sbin/openrc-run\n")
+	script := "ewarn() { echo \"$*\"; }\nchown() { :; }\n" + service + "\numask 022\ntmpfiles " + p("tmpfiles.extra") + "\n"
+	out, err := exec.Command("sh", "-c", script).CombinedOutput()
+	if err != nil {
+		t.Fatalf("tmpfiles failed: %v\n%s", err, out)
+	}
+	for _, want := range []string{"d is not supported", "owned: only root", "bad: not written", "dir: is a directory", "slash/: not a file path"} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("no warning %q in:\n%s", want, out)
+		}
+	}
+	check := func(name, content string, mode os.FileMode) {
+		t.Helper()
+		info, err := os.Lstat(p(name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, _ := os.ReadFile(p(name))
+		if !info.Mode().IsRegular() || info.Mode().Perm() != mode || string(got) != content {
+			t.Errorf("%s: %v %q", name, info.Mode(), got)
+		}
+	}
+	check("new/sub/file", "hello\n", 0o640)
+	check("empty", "", 0o600)
+	check("link", "x", 0o644)
+	check("target", "target", 0o644)
+	check("kept", "old", 0o644)
+	check("plain", "text with spaces", 0o755)
+	for _, name := range []string{"bad", "owned", "d", "slash"} {
+		if _, err := os.Lstat(p(name)); err == nil {
+			t.Errorf("%s was written", name)
+		}
+	}
+	if leftovers, _ := filepath.Glob(p(".crampon-*")); len(leftovers) > 0 {
+		t.Errorf("temporary files left: %v", leftovers)
+	}
+}

@@ -123,6 +123,7 @@ first-boot scripts and services can read them, and applies these:
 | --- | --- |
 | `system.hostname` | Hostname, unless the configuration sets `system.hostname` (as under systemd, an image's own hostname wins). |
 | `sysctl.extra` | Kernel settings, applied at boot. |
+| `tmpfiles.extra` | Files written at boot, as `systemd-tmpfiles` does: types `f` and `f+`, with `~` for base64 contents, owned by root. Other lines are logged and skipped. |
 | `ssh.authorized_keys.root`, `ssh.ephemeral-authorized_keys-all` | Keys that, and only these, log root in over SSH. |
 | `systemd.unit-dropin.serial-getty@PORT.service` | Logs root in on console `PORT` (spawnah's `console_autologin`); the contents are not read. |
 
