@@ -156,7 +156,7 @@ runs:
           trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
           run=(docker run --rm --init --pull=never --network none --name "$name")
           if [[ -z "$EXPECT" ]]; then
-            "${run[@]}" --entrypoint /bin/sh "$ref" -c 'cat /etc/alpine-release'
+            timeout -k 10 "$TIMEOUT" "${run[@]}" --entrypoint /bin/sh "$ref" -c 'cat /etc/alpine-release'
             exit 0
           fi
           out=$(timeout -k 10 "$TIMEOUT" "${run[@]}" "$ref" 2>&1) || true
