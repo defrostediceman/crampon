@@ -116,6 +116,7 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 		InitfsFeatures:    cfg.Kernel.InitramfsFeatures,
 		Consoles:          cfg.Consoles(),
 		ConsoleAutologin:  cfg.Boot.ConsoleAutologin,
+		ImportCredentials: cfg.System.ImportCredentials,
 		Packages:          cfg.EffectivePackages(),
 		SkeletonDir:       stage.Skeleton,
 		Script:            stage.GuestScript,

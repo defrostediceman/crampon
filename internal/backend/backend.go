@@ -47,6 +47,7 @@ type Options struct {
 	InitfsFeatures    []string          `json:"initfs_features"`
 	Consoles          []string          `json:"consoles"` // devices that get a getty
 	ConsoleAutologin  bool              `json:"console_autologin"`
+	ImportCredentials bool              `json:"import_credentials"`
 	Packages          []string          `json:"packages"`
 	SkeletonDir       string            `json:"skeleton_dir"`        // files copied into the image
 	Script            string            `json:"script"`              // run in the chroot

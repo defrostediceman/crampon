@@ -143,6 +143,7 @@ func applyDefaults(c *Config) {
 	}
 	if c.System.Hostname == "" && hostRE.MatchString(c.Image.Name) {
 		c.System.Hostname = c.Image.Name
+		c.System.HostnameDefault = true
 	}
 	if c.System.Timezone == "" {
 		c.System.Timezone = "UTC"
@@ -687,6 +688,9 @@ func (c *Config) EffectivePackages() []string {
 	}
 	if c.SSH.Enabled {
 		add("openssh-server")
+		if c.System.ImportCredentials {
+			add("socat", "setpriv")
+		}
 	}
 	return out
 }

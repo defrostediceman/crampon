@@ -113,16 +113,22 @@ version, initramfs features) are described in
 
 ### Hypervisor credentials
 
-`systemd-vmspawn` and spawnah pass settings to a VM as systemd
-credentials in its SMBIOS tables, which Alpine's OpenRC does not read. With
+`systemd-vmspawn` and spawnah pass settings to a VM as systemd credentials in
+its SMBIOS tables, which Alpine's OpenRC does not read. With
 `import_credentials`, a boot service copies them to
 `/run/credentials/@system/NAME` (root only, gone at shutdown), where
-first-boot scripts and services can read them, and applies two:
+first-boot scripts and services can read them, and applies these:
 
-- The `system.hostname` credential sets the hostname for that boot,
-  overriding the configured one.
-- `ssh.authorized_keys.root` lets those keys, and only those, log in as root
-  over SSH.
+| Credential | Effect |
+| --- | --- |
+| `system.hostname` | Hostname, unless the configuration sets `system.hostname` (as under systemd, an image's own hostname wins). |
+| `sysctl.extra` | Kernel settings, applied at boot. |
+| `ssh.authorized_keys.root`, `ssh.ephemeral-authorized_keys-all` | Keys that, and only these, log root in over SSH. |
+| `systemd.unit-dropin.serial-getty@PORT.service` | Logs root in on console `PORT` (spawnah's `console_autologin`); the contents are not read. |
+
+With SSH enabled, sshd also listens on vsock port 22, where `spawnah exec` and
+`systemd-ssh-proxy` connect, and `setpriv` is installed for commands run as
+another user.
 
 ## Networking
 

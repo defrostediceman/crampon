@@ -59,7 +59,9 @@ type Boot struct {
 }
 type System struct {
 	Hostname string `toml:"hostname" json:"hostname"`
-	Timezone string `toml:"timezone" json:"timezone"`
+	// HostnameDefault is set when Hostname is the image name, not configured.
+	HostnameDefault bool   `toml:"-" json:"-"`
+	Timezone        string `toml:"timezone" json:"timezone"`
 	// GrowRoot grows the root partition and file system to fill the disk at
 	// every boot.
 	GrowRoot bool `toml:"grow_root" json:"grow_root"`

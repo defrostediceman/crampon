@@ -19,7 +19,6 @@ flavour = "virt"
 serial_console = true
 
 [system]
-hostname = "crampon-full"
 timezone = "Europe/London"
 grow_root = true
 import_credentials = true

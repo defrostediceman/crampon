@@ -93,7 +93,10 @@ func Prepare(root string, cfg *config.Config, branch string) (*Result, error) {
 		services["crampon-growroot"] = growRootService
 	}
 	if cfg.System.ImportCredentials {
-		services["crampon-credentials"] = credentialsService
+		services["crampon-credentials"] = credentialsService(cfg)
+		if cfg.SSH.Enabled {
+			services["crampon-vsock-ssh"] = vsockSSHService
+		}
 	}
 	for name, body := range services {
 		if err := os.MkdirAll(filepath.Join(r.Skeleton, "etc", "init.d"), 0o755); err != nil {
@@ -166,7 +169,12 @@ func renderGuestScript(c *config.Config) string {
 		}
 		fmt.Fprintf(&b, "chown %d:%d %s/.ssh/authorized_keys\nchmod 0600 %s/.ssh/authorized_keys\n", u.UID, u.GID, sh(u.Home), sh(u.Home))
 	}
-	fmt.Fprintf(&b, "printf '%%s\\n' %s > /etc/hostname\n", sh(c.System.Hostname))
+	if c.System.ImportCredentials && c.System.HostnameDefault {
+		// The credentials service sets the hostname.
+		b.WriteString("rm -f /etc/hostname\n")
+	} else {
+		fmt.Fprintf(&b, "printf '%%s\\n' %s > /etc/hostname\n", sh(c.System.Hostname))
+	}
 	if c.System.Timezone != "UTC" {
 		fmt.Fprintf(&b, "ln -sf %s /etc/localtime\nprintf '%%s\\n' %s > /etc/timezone\n", sh("/usr/share/zoneinfo/"+c.System.Timezone), sh(c.System.Timezone))
 	}
@@ -174,7 +182,7 @@ func renderGuestScript(c *config.Config) string {
 	if c.SSH.Enabled {
 		fmt.Fprintf(&b, "cat > /etc/ssh/sshd_config.d/50-crampon.conf <<'EOF'\nPort %d\nPermitRootLogin no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\n", c.SSH.Port)
 		if c.System.ImportCredentials {
-			b.WriteString("Match User root\n\tPermitRootLogin prohibit-password\n\tAuthorizedKeysFile " + credentialsDir + "/ssh.authorized_keys.root\n")
+			b.WriteString("Match User root\n\tPermitRootLogin prohibit-password\n\tAuthorizedKeysFile " + credentialsDir + "/ssh.authorized_keys.root " + credentialsDir + "/ssh.ephemeral-authorized_keys-all\n")
 		}
 		b.WriteString("EOF\n")
 	}
@@ -201,6 +209,9 @@ func renderGuestScript(c *config.Config) string {
 	}
 	if c.System.ImportCredentials {
 		b.WriteString("rc-update add crampon-credentials boot\n")
+		if c.SSH.Enabled {
+			b.WriteString("rc-update add crampon-vsock-ssh default\n")
+		}
 	}
 	if !c.IsContainer() {
 		// The hypervisor's shutdown request is an ACPI power button press.
@@ -357,11 +368,12 @@ const credentialsDir = "/run/credentials/@system"
 
 // credentialsService imports the systemd credentials in SMBIOS type 11
 // ("io.systemd.credential:NAME=VALUE", or ".binary:" with base64).
-const credentialsService = `#!/sbin/openrc-run
+func credentialsService(c *config.Config) string {
+	return `#!/sbin/openrc-run
 description="Import the hypervisor's systemd credentials"
 
 depend() {
-	after hostname
+	after hostname sysctl
 	before net sshd crampon-first-boot
 }
 
@@ -387,7 +399,36 @@ start() {
 			printf '%s' "${s#*=}" | $decode > "$dir/$name" 2>/dev/null || rm -f "$dir/$name"
 		done
 	done
-	[ -s "$dir/system.hostname" ] && hostname "$(cat "$dir/system.hostname")"
+	if [ ! -s /etc/hostname ]; then
+		name=$(cat "$dir/system.hostname" 2>/dev/null)
+		hostname "${name:-` + c.System.Hostname + `}"
+	fi
+	[ -s "$dir/sysctl.extra" ] && sysctl -p "$dir/sysctl.extra" >/dev/null
 	eend 0
+}
+`
+}
+
+// vsockSSHService serves sshd on vsock port 22, where spawnah exec and
+// systemd-ssh-proxy connect; OpenSSH cannot listen on vsock itself.
+const vsockSSHService = `#!/sbin/openrc-run
+description="SSH on vsock port 22"
+command=/usr/bin/socat
+command_args="VSOCK-LISTEN:22,fork EXEC:'/usr/sbin/sshd -i'"
+command_background=yes
+pidfile=/run/$RC_SVCNAME.pid
+
+depend() {
+	need sshd
+}
+
+start() {
+	# 0x0013 is a virtio socket device.
+	if ! grep -qsx 0x0013 /sys/bus/virtio/devices/*/device; then
+		einfo "No vsock device"
+		return 0
+	fi
+	modprobe -q vmw_vsock_virtio_transport
+	default_start
 }
 `
