@@ -93,7 +93,8 @@ func TestCredentialsService(t *testing.T) {
 		t.Fatal(err)
 	}
 	creds := filepath.Join(dir, "creds")
-	service := strings.NewReplacer("/sys/firmware/dmi/entries", filepath.Join(dir, "dmi"), credentialsDir, creds).Replace(credentialsService)
+	cfg := &config.Config{System: config.System{Hostname: "image"}}
+	service := strings.NewReplacer("/sys/firmware/dmi/entries", filepath.Join(dir, "dmi"), credentialsDir, creds, "/etc/hostname", filepath.Join(dir, "etc-hostname")).Replace(credentialsService(cfg))
 	script := "ebegin() { :; }\neend() { :; }\nhostname() { echo \"$1\" > " + filepath.Join(dir, "hostname") + "; }\n" +
 		strings.TrimPrefix(service, "#!/sbin/openrc-run\n") + "\nstart\n"
 	if out, err := exec.Command("sh", "-c", script).CombinedOutput(); err != nil {
@@ -116,6 +117,19 @@ func TestCredentialsService(t *testing.T) {
 	if host, _ := os.ReadFile(filepath.Join(dir, "hostname")); string(host) != "from-host\n" {
 		t.Fatalf("hostname = %q", host)
 	}
+	// An image with its own /etc/hostname keeps it, as under systemd.
+	if err := os.WriteFile(filepath.Join(dir, "etc-hostname"), []byte("own\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dir, "hostname")); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("sh", "-c", script).CombinedOutput(); err != nil {
+		t.Fatalf("service failed: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "hostname")); err == nil {
+		t.Fatal("credential replaced the image's own hostname")
+	}
 }
 
 func TestRootSSHKeysOnlyWithCredentials(t *testing.T) {
@@ -124,7 +138,7 @@ func TestRootSSHKeysOnlyWithCredentials(t *testing.T) {
 		t.Fatal("root SSH keys enabled without import_credentials")
 	}
 	cfg.System.ImportCredentials = true
-	if !strings.Contains(renderGuestScript(cfg), "Match User root\n\tPermitRootLogin prohibit-password\n\tAuthorizedKeysFile "+credentialsDir+"/ssh.authorized_keys.root\n") {
+	if !strings.Contains(renderGuestScript(cfg), "Match User root\n\tPermitRootLogin prohibit-password\n\tAuthorizedKeysFile "+credentialsDir+"/ssh.authorized_keys.root "+credentialsDir+"/ssh.ephemeral-authorized_keys-all\n") {
 		t.Fatal("import_credentials does not let root log in with the credential's keys")
 	}
 }

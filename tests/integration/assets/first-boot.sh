@@ -18,6 +18,7 @@ rc-service acpid status >/dev/null 2>&1 || fail acpid
 # With import_credentials and no credentials passed, nothing changes.
 if [ -e /etc/init.d/crampon-credentials ]; then
 	rc-service crampon-credentials status >/dev/null 2>&1 || fail "credentials service"
-	[ "$(hostname)" = crampon-full ] || fail "hostname changed without a credential"
+	# The image name, set by the credentials service: there is no /etc/hostname.
+	[ "$(hostname)" = crampon-full ] && [ ! -e /etc/hostname ] || fail "default hostname"
 fi
 echo "CRAMPON-FIRST-BOOT-OK" > /dev/console

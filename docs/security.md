@@ -33,9 +33,9 @@ byte-for-byte reproducible.
   creates its own.
 - Root's password is locked (`*`) unless a build hook sets one, and SSH allows
   no root, password or keyboard-interactive logins, except root logins with
-  the keys of an `ssh.authorized_keys.root` credential under
-  `system.import_credentials`.
-- `boot.console_autologin` gives a root shell to anyone who reaches the
+  the hypervisor's key credentials under `system.import_credentials`.
+- `boot.console_autologin`, or spawnah's autologin credential under
+  `system.import_credentials`, gives a root shell to anyone who reaches the
   console, including `virsh console` and cloud providers' serial consoles.
 
 Inline file contents, keys and hook environments are not written to logs.

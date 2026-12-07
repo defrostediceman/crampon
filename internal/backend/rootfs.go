@@ -433,10 +433,22 @@ func (b *builder) configureSystem() error {
 		if err := b.appendFile("etc/securetty", port+"\n"); err != nil {
 			return err
 		}
-		inittab = serialGetty(inittab, port, b.o.ConsoleAutologin)
+		getty := ""
+		switch {
+		case b.o.ConsoleAutologin:
+			getty = "/sbin/getty -n -l /" + autologinPath + " -L 0 " + port + " vt100"
+		case b.o.ImportCredentials:
+			getty = "/" + gettyPath + " " + port
+		}
+		inittab = serialGetty(inittab, port, getty)
 	}
-	if b.o.ConsoleAutologin {
+	if b.o.ConsoleAutologin || b.o.ImportCredentials {
 		if err := b.writeFile(autologinPath, []byte("#!/bin/sh\nexec /bin/login -f root\n"), 0o755); err != nil {
+			return err
+		}
+	}
+	if b.o.ImportCredentials {
+		if err := b.writeFile(gettyPath, []byte(gettyScript), 0o755); err != nil {
 			return err
 		}
 	}
@@ -444,26 +456,37 @@ func (b *builder) configureSystem() error {
 }
 
 // autologinPath is the program the consoles' getty runs instead of
-// /bin/login with boot.console_autologin.
+// /bin/login to log root in.
 const autologinPath = "usr/libexec/crampon/autologin"
 
-// serialGetty enables a getty on port in inittab: it uncomments the port's
-// line, as upstream does for ttyS0, or adds one when Alpine ships none
-// (ttyAMA0, hvc0). With autologin the getty asks for no name and runs
-// autologinPath, which logs root in, in place of /bin/login.
-func serialGetty(inittab []byte, port string, autologin bool) []byte {
+// gettyPath runs the consoles' getty with system.import_credentials: it logs
+// root in when the hypervisor passed spawnah's console autologin credential
+// for the port.
+const gettyPath = "usr/libexec/crampon/getty"
+
+const gettyScript = `#!/bin/sh
+if [ -e "/run/credentials/@system/systemd.unit-dropin.serial-getty@$1.service" ]; then
+	exec /sbin/getty -n -l /` + autologinPath + ` -L 0 "$1" vt100
+fi
+exec /sbin/getty -L 0 "$1" vt100
+`
+
+// serialGetty sets port's getty in inittab to run getty, replacing its line
+// or adding one when Alpine ships none (ttyAMA0, hvc0). An empty getty
+// enables Alpine's own line, uncommenting it as upstream does for ttyS0.
+func serialGetty(inittab []byte, port, getty string) []byte {
 	line := regexp.MustCompile(`(?m)^[# ]*(` + regexp.QuoteMeta(port) + `:.*)$`)
-	if autologin {
-		entry := port + "::respawn:/sbin/getty -n -l /" + autologinPath + " -L 0 " + port + " vt100"
+	if getty == "" {
 		if line.Match(inittab) {
-			return line.ReplaceAllLiteral(inittab, []byte(entry))
+			return line.ReplaceAll(inittab, []byte("${1}"))
 		}
-		return append(bytes.TrimRight(inittab, "\n"), []byte("\n"+entry+"\n")...)
+		getty = "/sbin/getty -L 0 " + port + " vt100"
 	}
+	entry := port + "::respawn:" + getty
 	if line.Match(inittab) {
-		return line.ReplaceAll(inittab, []byte("${1}"))
+		return line.ReplaceAllLiteral(inittab, []byte(entry))
 	}
-	return append(bytes.TrimRight(inittab, "\n"), []byte("\n"+port+"::respawn:/sbin/getty -L 0 "+port+" vt100\n")...)
+	return append(bytes.TrimRight(inittab, "\n"), []byte("\n"+entry+"\n")...)
 }
 
 func (b *builder) enableServices() error {
