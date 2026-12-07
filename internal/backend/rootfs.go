@@ -20,11 +20,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// guestEnv is the environment of every command run in the guest chroot.
 var guestEnv = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C", "LC_ALL=C", "HOME=/root"}
 
 // devNodes are bound from the host into the chroot's private /dev.
-var devNodes = []string{"null", "zero", "full", "random", "urandom", "tty"}
+var devNodes = []string{"null", "zero", "full", "random", "urandom"}
 
 type builder struct {
 	ctx      context.Context
@@ -45,8 +44,8 @@ func build(ctx context.Context, o *Options, log io.Writer) (err error) {
 	if err != nil {
 		return err
 	}
-	rel, err := filepath.Rel(o.Work, o.Output)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
+	rel, ok := relWithin(o.Work, o.Output)
+	if !ok {
 		return fmt.Errorf("output %s is not in the work directory", o.Output)
 	}
 	o.Work, o.Output = work, filepath.Join(work, rel)
@@ -118,10 +117,9 @@ func build(ctx context.Context, o *Options, log io.Writer) (err error) {
 		return b.writeOCI(dir, o.Output)
 	}
 	fmt.Fprintf(log, "\n> Creating %s disk image\n", o.Format)
-	return assemble(b, o, dir, b.rootUUID)
+	return b.assemble()
 }
 
-// run runs a host command (the verified apk.static), logging its output.
 func (b *builder) run(name string, args ...string) error {
 	cmd := exec.CommandContext(b.ctx, name, args...)
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "LANG=C", "LC_ALL=C"}
@@ -132,19 +130,14 @@ func (b *builder) run(name string, args ...string) error {
 	return nil
 }
 
-// apk runs the verified apk.static against the root file system.
 func (b *builder) apk(args ...string) error {
-	full := []string{"--no-progress", "--root", b.dir}
-	if b.o.Arch != "" {
-		full = append(full, "--arch", b.o.Arch)
-	}
+	full := []string{"--no-progress", "--root", b.dir, "--arch", b.o.Arch}
 	if b.o.GuestCache != "" {
 		full = append(full, "--cache-dir", b.o.GuestCache)
 	}
 	return b.run(b.o.APK, append(full, args...)...)
 }
 
-// chroot runs a shell command inside the guest.
 func (b *builder) chroot(dir, script string) error {
 	cmd := exec.CommandContext(b.ctx, "/bin/sh", "-euc", script)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Chroot: b.dir}
@@ -314,8 +307,9 @@ func (b *builder) installBase() error {
 		return err
 	}
 	if b.o.Container != nil {
-		return nil // file system tools for the disk's fsck
+		return nil
 	}
+	// The disk's file systems need their fsck tools.
 	return b.apk(append([]string{"add"}, fsProgs...)...)
 }
 
@@ -577,12 +571,19 @@ func (b *builder) runScript() error {
 	if b.o.Script == "" {
 		return nil
 	}
+	// Nothing a package script left running may swap /mnt between the check
+	// and the mount.
+	killStrays()
 	mnt, err := b.mountpoint("mnt")
 	if err != nil {
 		return err
 	}
 	if err := unix.Mount(filepath.Dir(b.o.Script), mnt, "", unix.MS_BIND, ""); err != nil {
 		return fmt.Errorf("bind script directory: %w", err)
+	}
+	// The guest writes its report here, which crampon reads on the host.
+	if err := unix.Mount("", mnt, "", unix.MS_BIND|unix.MS_REMOUNT|unix.MS_NODEV|unix.MS_NOSUID, ""); err != nil {
+		return fmt.Errorf("remount script directory: %w", err)
 	}
 	runErr := b.chroot("/mnt", "./"+filepath.Base(b.o.Script))
 	// Processes the script left behind would keep /mnt busy.
@@ -641,6 +642,11 @@ func grubConfig(flavour, rootUUID, args string) string {
 }
 
 func (b *builder) finish() error {
+	// Nothing is deleted below while anything runs or is mounted in the image.
+	killStrays()
+	if err := unmountAll(b.dir); err != nil {
+		return err
+	}
 	if err := b.root.Remove(grubTriggerConf); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}

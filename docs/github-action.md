@@ -1,9 +1,7 @@
 # GitHub Action
 
-The repository is also a GitHub Action. On an Ubuntu runner it gets Crampon,
-builds the image from your configuration (the build brings its own image
-tools), and by default boots it with `crampon test` until the login prompt
-appears.
+The repository is a GitHub Action: on an Ubuntu runner it builds an image from
+your configuration and boot-tests it.
 
 ```yaml
 jobs:
@@ -21,48 +19,38 @@ jobs:
           path: ${{ steps.crampon.outputs.output-dir }}
 ```
 
-Pin the action to a release tag or commit. When it is referenced at a release
-tag (including a release candidate such as `v0.2.0-rc.1`), it downloads that
-Crampon release and checks it against the release's
-`checksums.txt`; at any other ref (a branch or commit) it builds Crampon from
-the action's own source.
+Pin it to a release tag or commit. At a release tag it downloads that release
+and checks it against its `checksums.txt`; at any other ref it builds Crampon
+from source.
 
 ## Inputs
 
 | Input | Default | Meaning |
 | --- | --- | --- |
-| `config` | `image.toml` | Image configuration, relative to the workspace. |
-| `version` | the action's tag | Crampon release, or `source` to build from the action's checkout. |
-| `boot-test` | `true` | Boot the image and wait for the serial login prompt; an OCI image is instead loaded into Docker and run, and `boot-expect` is matched against `/etc/alpine-release` from it. |
-| `boot-expect` | none | Extended regular expression that must also appear on the serial console, such as a first-boot script's output. |
-| `boot-cidata` | none | Directory, relative to the workspace, with `user-data` and `meta-data` attached as a NoCloud seed (a FAT disk labelled `cidata`) during the boot test, for images with `cloud.init`. |
-| `boot-timeout` | `300` | Seconds to wait for the boot test. |
-| `token` | `github.token` | Token used to download the Crampon release. |
+| `config` | `image.toml` | Configuration, relative to the workspace. |
+| `version` | the action's tag | Crampon release to use, or `source`. |
+| `boot-test` | `true` | Boot the image with `crampon test`. An OCI image is loaded into Docker and its command run instead. |
+| `boot-expect` | none | Must appear on the console, or in an OCI image's output. |
+| `boot-cidata` | none | NoCloud seed directory for the boot test (see [boot testing](testing.md)). |
+| `boot-timeout` | `300` | Seconds to wait. |
+| `token` | `github.token` | Token for downloading the release. |
 
 ## Outputs
 
 | Output | Meaning |
 | --- | --- |
-| `output-dir` | Directory holding the image, `manifest.json` and `SHA256SUMS`. |
-| `image` | Path of the disk image. |
+| `output-dir` | Directory with the image, `manifest.json` and `SHA256SUMS`. |
+| `image` | Path of the image. |
 | `manifest` | Path of `manifest.json`. |
 
 ## Notes
 
-- The image is built with `sudo`: Ubuntu restricts the unprivileged user
-  namespaces that rootless builds need. The output is handed back to the
-  runner user.
-- KVM is used for the boot test when the runner exposes `/dev/kvm`
-  (GitHub-hosted Linux runners do); otherwise QEMU falls back to emulation,
-  which is slower.
-- The action needs a runner with `sudo` without a password, such as
-  `ubuntu-latest`, `ubuntu-24.04` or, for arm64, `ubuntu-24.04-arm`; `apt-get`
-  is used only to install QEMU user-mode emulation for a cross-architecture
-  build.
-- An image is built natively when `image.arch` matches the runner. Otherwise
-  the action installs QEMU user-mode emulation and builds through it, so an
-  aarch64 image can be built on `ubuntu-latest`; it is faster on an arm64
-  runner.
+- It builds with `sudo`, as Ubuntu restricts the user namespaces rootless
+  builds need, and hands the output back to the runner user.
+- It needs passwordless `sudo`: `ubuntu-latest`, `ubuntu-24.04` or, for arm64,
+  `ubuntu-24.04-arm`. The boot test uses KVM where the runner has it.
+- An image for the other architecture is built through QEMU user-mode
+  emulation, which the action installs; an arm64 runner is faster for
+  aarch64.
 - While this repository is private, other repositories can use the action only
-  if repository settings allow access from them, and the default `token` can
-  download releases only in the same repository.
+  if its settings allow them, and `token` can download releases only here.

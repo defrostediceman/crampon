@@ -16,10 +16,10 @@ inputs:
       "source" to build Crampon from the action's own checkout instead.
     default: ""
   boot-test:
-    description: Boot the image under QEMU with fresh UEFI firmware and wait for the login prompt.
+    description: Boot the image with crampon test and wait for the login prompt; an OCI image is loaded into Docker and run instead.
     default: "true"
   boot-expect:
-    description: Extended regular expression that must also appear on the serial console during the boot test.
+    description: Regular expression that must appear on the serial console (Go syntax), or in an OCI image's output (grep -E syntax).
     default: ""
   boot-cidata:
     description: >-
@@ -38,7 +38,7 @@ outputs:
     description: Directory holding the image, manifest.json and SHA256SUMS.
     value: ${{ steps.build.outputs.output-dir }}
   image:
-    description: Path of the disk image.
+    description: Path of the image (a disk, or image.tar for an OCI image).
     value: ${{ steps.build.outputs.image }}
   manifest:
     description: Path of manifest.json.
@@ -101,7 +101,6 @@ runs:
           exit 1
         fi
         {
-          echo "arch=$(jq -r .effective.architecture <<<"$summary")"
           echo "output-dir=$(jq -r .effective.output_dir <<<"$summary")"
           echo "format=$(jq -r .effective.format <<<"$summary")"
           if [[ "$(jq -r .effective.architecture <<<"$summary")" == "$(uname -m)" ]]; then echo cross=false; else echo cross=true; fi
@@ -111,11 +110,7 @@ runs:
       if: steps.config.outputs.cross == 'true'
       shell: bash
       run: |
-        # The build runs the guest's programs through static QEMU user-mode
-        # emulators registered with binfmt_misc: qemu-user-static where it
-        # exists (qemu-user-binfmt registers dynamically linked emulators
-        # there), else qemu-user-binfmt, which registers the now static
-        # qemu-user.
+        # Static emulators: qemu-user-static, or qemu-user-binfmt where that is gone.
         sudo apt-get update -qq
         if [[ -n "$(LC_ALL=C apt-cache policy qemu-user-static | sed -n 's/^ *Candidate: //p' | grep -v '(none)')" ]]; then
           package=qemu-user-static
@@ -130,7 +125,6 @@ runs:
       env:
         CONFIG: ${{ inputs.config }}
         OUTPUT_DIR: ${{ steps.config.outputs.output-dir }}
-        FORMAT: ${{ steps.config.outputs.format }}
       run: |
         # Ubuntu restricts unprivileged user namespaces, so build as root;
         # Crampon hands the output back to the invoking user.
@@ -153,18 +147,21 @@ runs:
         IMAGE: ${{ steps.build.outputs.image }}
       run: |
         if [[ "$FORMAT" == oci ]]; then
-          # An OCI image is loaded into Docker and run: it must start and be
-          # Alpine. boot-expect is matched against what it prints.
+          # Load the image into Docker. Without boot-expect, check it runs a
+          # shell and is Alpine; with it, run the image's own command (killed
+          # after the timeout) and match what it prints.
           ref=$(docker load -i "$IMAGE" | sed -n 's/^Loaded image: //p' | tail -n1)
           [[ -n "$ref" ]] || { echo "docker load named no image" >&2; exit 1; }
-          out=$(docker run --rm --pull=never --network none --entrypoint /bin/sh "$ref" -c 'cat /etc/alpine-release')
-          echo "loaded $ref: Alpine $out"
-          if [[ -n "$EXPECT" ]] && ! grep -Eq "$EXPECT" <<<"$out"; then
-            echo "container output does not match $EXPECT" >&2
-            exit 1
+          name=crampon-smoke-$$
+          trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+          run=(docker run --rm --init --pull=never --network none --name "$name")
+          if [[ -z "$EXPECT" ]]; then
+            timeout -k 10 "$TIMEOUT" "${run[@]}" --entrypoint /bin/sh "$ref" -c 'cat /etc/alpine-release'
+            exit 0
           fi
+          out=$(timeout -k 10 "$TIMEOUT" "${run[@]}" "$ref" 2>&1) || true
+          printf '%s\n' "$out"
+          grep -Eq -e "$EXPECT" <<<"$out" || { echo "container output does not match $EXPECT" >&2; exit 1; }
           exit 0
         fi
-        # Crampon installs QEMU and UEFI firmware from Alpine; as root it can
-        # use KVM where the runner has it.
         sudo "$(command -v crampon)" test --expect "$EXPECT" --timeout "$TIMEOUT" --cidata "$CIDATA" "$OUTPUT_DIR"

@@ -1,15 +1,5 @@
-// Package backend builds a bootable UEFI Alpine disk image without attaching
-// or mounting it, following alpine-make-vm-image step by step (see facts.go).
-//
-// The root file system is installed into a directory by a helper process (this
-// executable re-run with HelperCommand) inside new mount and PID namespaces,
-// plus a user namespace when the build is not run as root. The partitions are
-// then built from that directory with mkfs.ext4 -d and mtools and written into
-// a GPT disk file; those tools are installed from Alpine into their own root
-// for each build (tools.go), so the host needs none of them. Nothing is attached or mounted on the host, every process
-// the build starts dies with its PID namespace, and every mount with its mount
-// namespace, so a failed or killed build leaves only files in its work
-// directory.
+// Package backend builds an Alpine image in a directory, inside private
+// namespaces, and assembles a disk or OCI image from it; see docs/architecture.md.
 package backend
 
 import (
@@ -38,42 +28,29 @@ const HelperCommand = "__crampon-backend"
 // every ordinary ID an Alpine guest uses, including nobody (65534).
 const guestIDs = 65536
 
-// Options describes one image build. The fields follow alpine-make-vm-image's
-// options where one exists.
+// Options describes one build, passed to the helper as JSON.
 type Options struct {
-	Work         string `json:"work"`         // private work directory; must exist
-	Output       string `json:"output"`       // image file to create, in Work
-	Format       string `json:"format"`       // --image-format: qcow2 or raw
-	Size         uint64 `json:"size"`         // --image-size in bytes
-	ESPSize      uint64 `json:"esp_size"`     // EFI system partition size in bytes
-	Arch         string `json:"arch"`         // --arch
-	APK          string `json:"apk"`          // APK: path of a verified apk.static
-	KeysDir      string `json:"keys_dir"`     // --keys-dir
-	Repositories string `json:"repositories"` // --repositories-file
-	// ToolsRepositories is the repositories file for the tools root; it must
-	// provide the image tools (main and community).
-	ToolsRepositories string `json:"tools_repositories"`
-	// ToolsCache and GuestCache are apk cache directories for the tools root
-	// and the guest; "" for none.
-	ToolsCache       string   `json:"tools_cache"`
-	GuestCache       string   `json:"guest_cache"`
-	KernelFlavour    string   `json:"kernel_flavour"`    // --kernel-flavor
-	KernelPackage    string   `json:"kernel_package"`    // APK constraint for the kernel package
-	KernelArgs       string   `json:"kernel_args"`       // kernel arguments after root=UUID=...
-	InitfsFeatures   []string `json:"initfs_features"`   // --initfs-features
-	Consoles         []string `json:"consoles"`          // devices that get a getty, such as ttyS0 (--serial-console) or hvc0
-	ConsoleAutologin bool     `json:"console_autologin"` // root is logged in on the consoles without a password
-	Packages         []string `json:"packages"`          // --packages
-	SkeletonDir      string   `json:"skeleton_dir"`      // --fs-skel-dir
-	Script           string   `json:"script"`            // <script>, run in the chroot (--script-chroot)
-	// Container, when set, makes the build an OCI image at Output instead of
-	// a disk: no kernel, boot loader or disk is built.
-	Container *ContainerOptions `json:"container,omitempty"`
-}
-
-// RunOptions controls how Run reports a build.
-type RunOptions struct {
-	Stderr io.Writer
+	Work              string            `json:"work"`   // private work directory; must exist
+	Output            string            `json:"output"` // image to create, in Work
+	Format            string            `json:"format"`
+	Size              uint64            `json:"size"` // bytes
+	Arch              string            `json:"arch"`
+	APK               string            `json:"apk"` // verified apk.static
+	KeysDir           string            `json:"keys_dir"`
+	Repositories      string            `json:"repositories"`       // the guest's repositories file
+	ToolsRepositories string            `json:"tools_repositories"` // main and community, for the tools root
+	ToolsCache        string            `json:"tools_cache"`        // apk cache directories; "" for none
+	GuestCache        string            `json:"guest_cache"`
+	KernelFlavour     string            `json:"kernel_flavour"`
+	KernelPackage     string            `json:"kernel_package"` // apk constraint, such as linux-virt=7.3.7-r1
+	KernelArgs        string            `json:"kernel_args"`    // after root=UUID=...
+	InitfsFeatures    []string          `json:"initfs_features"`
+	Consoles          []string          `json:"consoles"` // devices that get a getty
+	ConsoleAutologin  bool              `json:"console_autologin"`
+	Packages          []string          `json:"packages"`
+	SkeletonDir       string            `json:"skeleton_dir"`        // files copied into the image
+	Script            string            `json:"script"`              // run in the chroot
+	Container         *ContainerOptions `json:"container,omitempty"` // an OCI image instead of a disk
 }
 
 // Isolation describes how the build is isolated on this host.
@@ -158,19 +135,16 @@ func parseSubordinate(r io.Reader, path, name string, id int) (int, error) {
 }
 
 // Run builds the image described by o. It returns ctx.Err() when cancelled.
-func Run(ctx context.Context, iso Isolation, o Options, ro RunOptions) error {
+func Run(ctx context.Context, iso Isolation, o Options, log io.Writer) error {
 	if !filepath.IsAbs(o.Work) || !filepath.IsAbs(o.Output) {
 		return errors.New("backend: work and output paths must be absolute")
 	}
-	return runHelper(ctx, iso, "build", o.Work, o, ro)
+	return runHelper(ctx, iso, "build", o.Work, o, log)
 }
 
 // runHelper writes options as JSON into work and runs the helper command
 // with it, waiting for it to finish.
-func runHelper(ctx context.Context, iso Isolation, command, work string, options any, ro RunOptions) error {
-	if ro.Stderr == nil {
-		ro.Stderr = io.Discard
-	}
+func runHelper(ctx context.Context, iso Isolation, command, work string, options any, log io.Writer) error {
 	b, err := json.Marshal(options)
 	if err != nil {
 		return err
@@ -179,7 +153,7 @@ func runHelper(ctx context.Context, iso Isolation, command, work string, options
 	if err := os.WriteFile(optionsPath, b, 0o600); err != nil {
 		return err
 	}
-	cmd, alive, err := startHelper(iso, []string{command, optionsPath}, ro.Stderr)
+	cmd, alive, err := startHelper(iso, []string{command, optionsPath}, log)
 	if err != nil {
 		return err
 	}
@@ -225,7 +199,9 @@ func startHelper(iso Isolation, args []string, stderr io.Writer) (*exec.Cmd, *os
 		return nil, nil, err
 	}
 	defer aliveR.Close()
-	attr := &syscall.SysProcAttr{Cloneflags: syscall.CLONE_NEWNS | syscall.CLONE_NEWPID, Setpgid: true}
+	// A session of its own: build code gets no controlling terminal through
+	// which to type into the user's.
+	attr := &syscall.SysProcAttr{Cloneflags: syscall.CLONE_NEWNS | syscall.CLONE_NEWPID, Setsid: true}
 	argv := append([]string{HelperCommand}, args...)
 	extra := []*os.File{aliveR} // fd 3
 	var ready *os.File
@@ -254,8 +230,9 @@ func startHelper(iso Isolation, args []string, stderr io.Writer) (*exec.Cmd, *os
 		return nil, nil, err
 	}
 	cmd := exec.Command("/proc/self/exe", argv...)
-	cmd.Stdout = stderr
-	cmd.Stderr = stderr
+	// A pipe, not the terminal itself, so build code cannot type into it.
+	out := struct{ io.Writer }{stderr}
+	cmd.Stdout, cmd.Stderr = out, out
 	cmd.Env = []string{"PATH=" + searchPath(), "LANG=C", "LC_ALL=C", "HOME=/root", "TMPDIR=/tmp"}
 	cmd.SysProcAttr = attr
 	cmd.ExtraFiles = extra

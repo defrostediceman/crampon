@@ -1,5 +1,5 @@
-// Package build stages a configuration, runs the native image backend and
-// publishes verified artefacts.
+// Package build stages a configuration, runs the backend, and verifies and
+// publishes what it built.
 package build
 
 import (
@@ -18,7 +18,6 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -34,15 +33,11 @@ type Options struct {
 	Version string
 	// CacheDir keeps downloaded packages between builds, one directory per
 	// architecture; "" disables the cache.
-	CacheDir       string
-	Stdout, Stderr io.Writer
-	HTTPClient     *http.Client
+	CacheDir string
+	Stderr   io.Writer
 }
 
 func Run(ctx context.Context, cfg *config.Config, opts Options) error {
-	if opts.Stdout == nil {
-		opts.Stdout = io.Discard
-	}
 	if opts.Stderr == nil {
 		opts.Stderr = io.Discard
 	}
@@ -50,7 +45,7 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 	if err != nil {
 		return err
 	}
-	resolution, err := alpine.Resolve(ctx, opts.HTTPClient, cfg.Alpine.Mirror, cfg.Alpine.Branch, cfg.Image.Arch)
+	resolution, err := alpine.Resolve(ctx, cfg.Alpine.Mirror, cfg.Alpine.Branch, cfg.Image.Arch)
 	if err != nil {
 		return err
 	}
@@ -85,8 +80,7 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 	if err != nil {
 		return fmt.Errorf("stage inputs: %w", err)
 	}
-	// The image tools come from the same mirror and branch as the guest.
-	boot, err := bootstrap(ctx, opts.HTTPClient, filepath.Join(work, "backend"), cfg.Alpine.Mirror, resolution.Branch)
+	boot, err := bootstrap(ctx, filepath.Join(work, "backend"), cfg.Alpine.Mirror, resolution.Branch)
 	if err != nil {
 		return err
 	}
@@ -109,7 +103,6 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 		Output:            imagePath,
 		Format:            cfg.Image.Format,
 		Size:              size,
-		ESPSize:           espSize,
 		Arch:              cfg.Image.Arch,
 		APK:               boot.apk,
 		KeysDir:           boot.keys,
@@ -127,7 +120,7 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 		SkeletonDir:       stage.Skeleton,
 		Script:            stage.GuestScript,
 		Container:         container,
-	}, backend.RunOptions{Stderr: opts.Stderr})
+	}, opts.Stderr)
 	if err != nil {
 		return err
 	}
@@ -188,7 +181,6 @@ func cacheFor(opts Options, arch string, stderr io.Writer) string {
 	return dir
 }
 
-// apkBootstrap is what installing an Alpine root on this host needs.
 type apkBootstrap struct {
 	tools upstream.APKTools
 	apk   string // verified apk.static for this host
@@ -198,7 +190,7 @@ type apkBootstrap struct {
 
 // bootstrap writes the Alpine keys and a main + community repositories file
 // into dir and downloads the pinned apk.static for this host, checking it.
-func bootstrap(ctx context.Context, client *http.Client, dir, mirror, branch string) (*apkBootstrap, error) {
+func bootstrap(ctx context.Context, dir, mirror, branch string) (*apkBootstrap, error) {
 	b := &apkBootstrap{keys: filepath.Join(dir, "keys"), repos: filepath.Join(dir, "repositories"), apk: filepath.Join(dir, "apk.static")}
 	if err := upstream.WriteKeys(b.keys); err != nil {
 		return nil, err
@@ -212,16 +204,12 @@ func bootstrap(ctx context.Context, client *http.Client, dir, mirror, branch str
 	if err := os.WriteFile(b.repos, []byte(repos), 0o600); err != nil {
 		return nil, err
 	}
-	if err := downloadVerified(ctx, client, b.tools.URL, b.tools.SHA256, b.apk); err != nil {
+	if err := downloadVerified(ctx, b.tools.URL, b.tools.SHA256, b.apk); err != nil {
 		return nil, fmt.Errorf("APK bootstrap: %w", err)
 	}
 	return b, os.Chmod(b.apk, 0o755)
 }
 
-// espSize is the EFI system partition size; it holds the kernel and initramfs.
-const espSize = 512 << 20
-
-// ImageFile is the name of the image in the output directory.
 func ImageFile(cfg *config.Config) string {
 	if cfg.IsContainer() {
 		return "image.tar"
@@ -342,15 +330,12 @@ func kernelPackage(c *config.Config) string {
 	return p
 }
 
-func downloadVerified(ctx context.Context, client *http.Client, url, want, path string) error {
-	if client == nil {
-		client = &http.Client{Timeout: 60 * time.Second}
-	}
+func downloadVerified(ctx context.Context, url, want, path string) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
 	}
-	resp, err := client.Do(req)
+	resp, err := alpine.HTTPClient.Do(req)
 	if err != nil {
 		return err
 	}

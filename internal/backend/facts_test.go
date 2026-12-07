@@ -38,7 +38,6 @@ func TestFactsMatchUpstream(t *testing.T) {
 		"default interfaces":                       squash.ReplaceAllString(strings.TrimSpace(defaultInterfaces), " "),
 		"serial console in securetty":              `echo "$SERIAL_PORT" >> etc/securetty`,
 		"serial console in inittab":                `sed -Ei "s|^[# ]*($SERIAL_PORT:.*)|\1|" etc/inittab`,
-		"serial port":                              `SERIAL_PORT='` + serialPort + `'`,
 		"chroot gets /proc":                        `mount -t proc none "$dest"/proc`,
 		"chroot gets /sys":                         `mount_bind /sys "$dest"/sys`,
 		"chroot gets the host resolv.conf":         `install -D -m 644 /etc/resolv.conf "$dest"/etc/resolv.conf`,

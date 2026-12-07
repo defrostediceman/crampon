@@ -9,7 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -59,7 +59,7 @@ var (
 )
 
 // Test boots an image (see TestOptions). It returns ctx.Err() when cancelled.
-func Test(ctx context.Context, iso Isolation, o TestOptions, ro RunOptions) error {
+func Test(ctx context.Context, iso Isolation, o TestOptions, log io.Writer) error {
 	if !filepath.IsAbs(o.Work) || !filepath.IsAbs(o.Image) {
 		return errors.New("backend: work and image paths must be absolute")
 	}
@@ -72,7 +72,7 @@ func Test(ctx context.Context, iso Isolation, o TestOptions, ro RunOptions) erro
 	if _, err := regexp.Compile(o.Expect); err != nil {
 		return fmt.Errorf("expected console output: %w", err)
 	}
-	return runHelper(ctx, iso, "test", o.Work, o, ro)
+	return runHelper(ctx, iso, "test", o.Work, o, log)
 }
 
 // bootTest runs in the helper.
@@ -82,8 +82,8 @@ func bootTest(ctx context.Context, o *TestOptions, log io.Writer) (err error) {
 		return err
 	}
 	inWork := func(p string) (string, error) {
-		rel, err := filepath.Rel(o.Work, p)
-		if err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
+		rel, ok := relWithin(o.Work, p)
+		if !ok {
 			return "", fmt.Errorf("%s is not in the work directory", p)
 		}
 		return filepath.Join(work, rel), nil
@@ -92,7 +92,6 @@ func bootTest(ctx context.Context, o *TestOptions, log io.Writer) (err error) {
 	if err != nil {
 		return err
 	}
-	console := filepath.Join(work, "console.log")
 	b := &builder{ctx: ctx, o: &Options{Work: work, APK: o.APK, KeysDir: o.KeysDir, ToolsRepositories: o.Repositories, ToolsCache: o.Cache}, log: log}
 	defer func() {
 		killStrays()
@@ -118,8 +117,13 @@ func bootTest(ctx context.Context, o *TestOptions, log io.Writer) (err error) {
 		if err != nil {
 			return err
 		}
+		// QEMU reads the seed after it has become nobody, which cannot enter
+		// the private work directory, so it gets a readable copy in its root.
+		if err := copyReadable(dir, filepath.Join(b.tools, "cidata")); err != nil {
+			return err
+		}
 		// QEMU presents the directory, read-only, as a FAT disk labelled cidata.
-		seed = []string{"-blockdev", "driver=vvfat,node-name=cidata,dir=" + b.inTools(dir) + ",label=cidata,read-only=on", "-device", "virtio-blk-pci,drive=cidata"}
+		seed = []string{"-blockdev", "driver=vvfat,node-name=cidata,dir=/cidata,label=cidata,read-only=on", "-device", "virtio-blk-pci,drive=cidata"}
 	}
 	format := QemuFormat(o.Format)
 	if err := b.tool(nil, "qemu-img", "resize", "-q", "-f", format, b.inTools(image), "+"+growBy); err != nil {
@@ -142,14 +146,18 @@ func bootTest(ctx context.Context, o *TestOptions, log io.Writer) (err error) {
 		"-drive", "if=pflash,format=raw,unit=0,readonly=on,file="+fw[0],
 		"-drive", "if=pflash,format=raw,unit=1,file="+b.inTools(varsPath),
 		"-drive", "if=virtio,format="+format+",file="+b.inTools(image),
-		"-device", "virtio-rng-pci", "-display", "none", "-monitor", "none", "-no-reboot")
+		"-device", "virtio-rng-pci", "-display", "none", "-monitor", "none", "-no-reboot",
+		// Once set up, QEMU runs as nobody under its seccomp sandbox, so a
+		// device emulation bug the guest triggers does not get root.
+		"-sandbox", "on,obsolete=deny,spawn=deny,resourcecontrol=deny",
+		"-run-with", "user=65534:65534")
 	args = append(args, seed...)
 	accel := "emulation"
 	if kvm {
 		accel = "KVM"
 	}
 	fmt.Fprintf(log, "\n> Booting %s (%s, %s)\n", filepath.Base(o.Image), o.Arch, accel)
-	return b.boot(o, args, console)
+	return b.boot(o, args)
 }
 
 // passKVM binds /dev/kvm into the QEMU root when the image's architecture is
@@ -200,27 +208,21 @@ func serialDevice(arch string) []string {
 
 // boot runs QEMU until the console shows the login prompt and the expected
 // output, it exits, or the timeout passes.
-func (b *builder) boot(o *TestOptions, args []string, console string) error {
-	out, err := os.OpenFile(console, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
-	if err != nil {
-		return err
-	}
-	defer out.Close()
+func (b *builder) boot(o *TestOptions, args []string) error {
 	cmd, err := b.toolCmd(nil, "qemu-system-"+o.Arch, args...)
 	if err != nil {
 		return err
 	}
-	cmd.Stdout, cmd.Stderr = out, out
+	console := &consoleWatch{}
+	if o.Expect != "" {
+		console.expect = regexp.MustCompile(o.Expect)
+	}
+	cmd.Stdout, cmd.Stderr = console, console
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start QEMU: %w", err)
 	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
-	expect := regexp.MustCompile(o.Expect)
-	passed := func() bool {
-		data, _ := os.ReadFile(console)
-		return loginPrompt.Match(data) && (o.Expect == "" || expect.Match(data))
-	}
 	timeout := time.NewTimer(time.Duration(o.Timeout) * time.Second)
 	defer timeout.Stop()
 	tick := time.NewTicker(250 * time.Millisecond)
@@ -230,13 +232,13 @@ func (b *builder) boot(o *TestOptions, args []string, console string) error {
 	for reason == nil {
 		select {
 		case <-tick.C:
-			if passed() {
+			if console.passed() {
 				stop()
 				return b.bootPassed(console)
 			}
 		case exited := <-done:
 			// The guest may have printed everything just before it stopped.
-			if passed() {
+			if console.passed() {
 				return b.bootPassed(console)
 			}
 			reason = fmt.Errorf("QEMU exited (%v)", exited)
@@ -252,20 +254,71 @@ func (b *builder) boot(o *TestOptions, args []string, console string) error {
 	if o.Expect != "" {
 		want += " and " + o.Expect
 	}
-	data, _ := os.ReadFile(console)
-	fmt.Fprintf(b.log, "--- last console output ---\n%s\n---\n", tail(data, 120))
+	fmt.Fprintf(b.log, "--- last console output ---\n%s\n---\n", tail(console.last(), 120))
 	return fmt.Errorf("%s did not appear on the console: %w", want, reason)
 }
 
 // bootPassed reports a passed boot test with the guest's kernel version.
-func (b *builder) bootPassed(console string) error {
-	data, _ := os.ReadFile(console)
+func (b *builder) bootPassed(console *consoleWatch) error {
 	kernel := ""
-	if m := kernelVersion.FindSubmatch(data); m != nil {
+	if m := kernelVersion.FindSubmatch(console.first()); m != nil {
 		kernel = fmt.Sprintf(" (kernel %s)", m[1])
 	}
 	fmt.Fprintf(b.log, "boot test passed: UEFI fallback loader reached Alpine%s\n", kernel)
 	return nil
+}
+
+// consoleWatch receives QEMU's output and matches it as it arrives, keeping
+// only its start and a bounded tail, so a guest flooding its console costs
+// neither memory nor disk.
+type consoleWatch struct {
+	mu        sync.Mutex
+	expect    *regexp.Regexp
+	head, end []byte
+	login     bool // the login prompt (or root's shell) appeared
+	expected  bool // expect matched
+}
+
+const (
+	consoleHead = 64 << 10  // enough for the kernel's version line
+	consoleTail = 256 << 10 // the recent output that is matched and reported
+)
+
+func (c *consoleWatch) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if n := consoleHead - len(c.head); n > 0 {
+		c.head = append(c.head, p[:min(n, len(p))]...)
+	}
+	c.end = append(c.end, p...)
+	if !c.login {
+		c.login = loginPrompt.Match(c.end)
+	}
+	if !c.expected {
+		c.expected = c.expect == nil || c.expect.Match(c.end)
+	}
+	if len(c.end) > consoleTail {
+		c.end = append([]byte(nil), c.end[len(c.end)-consoleTail/2:]...)
+	}
+	return len(p), nil
+}
+
+func (c *consoleWatch) passed() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.login && c.expected
+}
+
+func (c *consoleWatch) first() []byte {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]byte(nil), c.head...)
+}
+
+func (c *consoleWatch) last() []byte {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]byte(nil), c.end...)
 }
 
 // tail returns the last n lines of data.
@@ -275,4 +328,29 @@ func tail(data []byte, n int) []byte {
 		lines = lines[len(lines)-n:]
 	}
 	return bytes.Join(lines, []byte("\n"))
+}
+
+// copyReadable copies the regular files of src into a new directory dst,
+// readable by any user.
+func copyReadable(src, dst string) error {
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		return err
+	}
+	if err := os.Mkdir(dst, 0o755); err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if !e.Type().IsRegular() {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(src, e.Name()))
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(dst, e.Name()), data, 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
 }

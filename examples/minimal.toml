@@ -5,42 +5,14 @@ name = "alpine-minimal"
 output_dir = "../dist/alpine-minimal"
 format = "qcow2"
 size = "2GiB"
-arch = "x86_64"
 
 [alpine]
 branch = "v3.25"
-mirror = "https://dl-cdn.alpinelinux.org/alpine"
 repositories = ["main", "community"]
 packages = ["qemu-guest-agent"]
 
-[kernel]
-flavour = "virt"
-version = "latest"
-initramfs_features = ["scsi", "virtio"]
-
 [boot]
-mode = "uefi"
-loader = "grub"
 serial_console = true
 
-[system]
-hostname = "alpine-minimal"
-timezone = "UTC"
-
-[network]
-mode = "dhcp"
-interface = "eth0"
-
-[ssh]
-enabled = false
-
-[[files]]
-destination = "/etc/motd"
-content = "Alpine image built with Crampon.\n"
-mode = "0644"
-uid = 0
-gid = 0
-
 [services]
-boot = []
 default = ["qemu-guest-agent"]

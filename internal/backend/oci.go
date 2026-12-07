@@ -146,7 +146,6 @@ func containerEnv(env []string) []string {
 	return append([]string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}, env...)
 }
 
-// jsonBlob encodes v as a blob.
 func jsonBlob(v any) (*blob, error) {
 	data, err := json.Marshal(v)
 	if err != nil {
@@ -169,7 +168,7 @@ func (b *builder) writeLayer(dir, path string) (*blob, string, error) {
 	gz := gzip.NewWriter(io.MultiWriter(f, compressed))
 	uncompressed := sha256.New()
 	tw := tar.NewWriter(io.MultiWriter(gz, uncompressed))
-	if err := walkLayer(b, dir, tw, int64(b.o.Size)); err != nil {
+	if err := b.walkLayer(dir, tw); err != nil {
 		return nil, "", err
 	}
 	if err := errors.Join(tw.Close(), gz.Close()); err != nil {
@@ -189,7 +188,8 @@ func sum(h hash.Hash) string { return hex.EncodeToString(h.Sum(nil)) }
 // file capabilities). Sockets are left out, as other image builders do. The
 // files' total size may not exceed limit (image.size), so a huge sparse file
 // fails the build rather than filling the disk.
-func walkLayer(b *builder, dir string, tw *tar.Writer, limit int64) error {
+func (b *builder) walkLayer(dir string, tw *tar.Writer) error {
+	limit := int64(b.o.Size)
 	links := map[[2]uint64]string{}
 	var total int64
 	return filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
@@ -326,7 +326,6 @@ type archiveEntry struct {
 	file string
 }
 
-// write adds the entry to tw.
 func (e archiveEntry) write(tw *tar.Writer, now time.Time) error {
 	var r io.Reader = bytes.NewReader(e.data)
 	size := int64(len(e.data))
@@ -349,7 +348,6 @@ func (e archiveEntry) write(tw *tar.Writer, now time.Time) error {
 	return err
 }
 
-// writeArchive writes the image archive: the blobs directories, then entries.
 func writeArchive(out string, entries []archiveEntry) error {
 	f, err := os.OpenFile(out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {

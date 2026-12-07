@@ -1,118 +1,65 @@
-set shell := ["bash", "-euc"]
-set dotenv-load := false
+set shell := ["bash", "-euo", "pipefail", "-c"]
 
-root := justfile_directory()
-dist := root / "dist"
-binary := "crampon"
-version := `git describe --tags --always --dirty 2>/dev/null || echo "dev"`
+version := `git describe --tags --always --dirty 2>/dev/null || echo dev`
 ldflags := "-s -w -X main.version=" + version
-go_image := "docker.io/library/golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280"
-host_arch := if arch() == "aarch64" { "arm64" } else if arch() == "x86_64" { "amd64" } else { arch() }
-target_arch := env_var_or_default("ARCH", host_arch)
-config := env_var_or_default("CONFIG", "examples/minimal.toml")
+golangci := "GOTOOLCHAIN=go1.26.8 go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.13.0"
+config := env("CONFIG", "examples/minimal.toml")
+arch := if arch() == "aarch64" { "arm64" } else { "amd64" }
 
-default: check build-local
+# List the recipes
+default:
+    @just --list --unsorted
 
-[private]
-run image +args:
-    podman run --rm -e CGO_ENABLED=0 -e GOTOOLCHAIN=go1.27.4 -e HOME=/tmp -v "{{ root }}:/src:z" -w /src {{ image }} {{ args }}
-
-[group('dev')]
-[group('ci')]
+# Build crampon for this host into dist/crampon
 build:
-    mkdir -p {{ dist }}
-    podman run --rm -e CGO_ENABLED=0 -e GOOS=linux -e GOARCH={{ target_arch }} -e GOTOOLCHAIN=go1.27.4 -e HOME=/tmp -v "{{ root }}:/src:z" -w /src {{ go_image }} go build -trimpath -buildvcs=false -ldflags "{{ ldflags }}" -o dist/{{ binary }}-linux-{{ target_arch }} ./cmd/crampon
+    CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags "{{ ldflags }}" -o dist/crampon ./cmd/crampon
 
-[group('dev')]
-[group('ci')]
-build-all:
-    ARCH=amd64 just build
-    ARCH=arm64 just build
-
-# Container image from the binary that `just build` made for target_arch.
-[group('dev')]
-container tag="crampon:dev":
-    podman build --build-arg TARGETARCH={{ target_arch }} --platform linux/{{ target_arch }} -t {{ tag }} .
-
-[group('dev')]
-build-local:
-    mkdir -p {{ dist }}
-    CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags "{{ ldflags }}" -o {{ dist }}/{{ binary }} ./cmd/crampon
-
-[group('dev')]
-[group('ci')]
-test:
-    go test ./...
-
-[group('dev')]
-test-verbose:
-    go test -v ./...
-
-[group('dev')]
-test-cov:
-    mkdir -p {{ dist }}
-    go test -coverprofile={{ dist }}/coverage.out ./...
-    go tool cover -func={{ dist }}/coverage.out
-
-[group('dev')]
-[group('ci')]
-vet:
+# Everything CI checks: the vendored reference, tests, vet and lint
+check: verify-upstream test
     go vet ./...
+    {{ golangci }} run ./...
 
-[group('dev')]
-[group('ci')]
-lint:
-    GOTOOLCHAIN=go1.26.8 go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.13.0 run ./...
+# Unit tests; extra arguments go to go test (just test -run Config -v)
+test *args:
+    go test {{ args }} ./...
 
-[group('dev')]
+# Format the code
 fmt:
-    GOTOOLCHAIN=go1.26.8 go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.13.0 fmt ./...
+    {{ golangci }} fmt ./...
 
-[group('dev')]
-[group('ci')]
-security:
-    just run {{ go_image }} go tool govulncheck ./...
+# Scan for known vulnerabilities
+vuln:
+    go tool govulncheck ./...
 
-[group('ci')]
-check: deps-local-verify test vet lint
+# Build an image from a configuration (rootless where the host allows it)
+image config=config: build
+    dist/crampon build {{ config }}
 
-[group('ci')]
-ci: check build
+# Boot the image a configuration built
+boot config=config: build
+    dist/crampon test {{ config }}
 
-[group('deps')]
-[group('ci')]
-deps-local-verify:
-    cd third_party/alpine-make-vm-image && sha256sum --check SHA256SUMS
-    sh -n third_party/alpine-make-vm-image/alpine-make-vm-image
-    go test ./third_party/alpine-make-vm-image ./internal/backend
+# Release binaries for amd64 and arm64, with checksums
+release:
+    for a in amd64 arm64; do CGO_ENABLED=0 GOOS=linux GOARCH=$a go build -trimpath -buildvcs=false -ldflags "{{ ldflags }}" -o dist/crampon-linux-$a ./cmd/crampon; done
+    cd dist && sha256sum crampon-linux-* > checksums.txt
 
-[group('deps')]
-deps-verify:
+# Container image crampon:dev for this host, with Podman
+container: release
+    podman build --build-arg TARGETARCH={{ arch }} -t crampon:dev .
+
+# Check the vendored alpine-make-vm-image against its recorded hashes
+verify-upstream:
+    cd third_party/alpine-make-vm-image && sha256sum --check --quiet SHA256SUMS
+
+# Check the vendored reference and its pins against upstream (network)
+verify-upstream-remote:
     scripts/deps-verify.sh
 
-[group('deps')]
-deps-update-upstream tag="latest":
+# Update the vendored alpine-make-vm-image (latest release, or a tag)
+update-upstream tag="latest":
     scripts/deps-update-backend.sh {{ tag }}
 
-[group('integration')]
-image-build config=config:
-    {{ dist }}/{{ binary }} build {{ config }}
-
-[group('integration')]
-image-build-root config=config:
-    sudo {{ dist }}/{{ binary }} build {{ config }}
-
-[group('integration')]
-boot-test target=config:
-    {{ dist }}/{{ binary }} test {{ target }}
-
-[private]
-checksums:
-    cd {{ dist }} && sha256sum {{ binary }}-linux-* > checksums.txt
-
-[group('ci')]
-release: build-all checksums
-
-[group('clean')]
+# Remove build output
 clean:
-    rm -rf {{ dist }}
+    rm -rf dist

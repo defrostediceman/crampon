@@ -28,7 +28,7 @@ build = ["assets/oci-hook.sh"]
 
 [container]
 tag = "test"
-cmd = ["/bin/sh", "-c", "echo CRAMPON-OCI-OK $(id -un) $(pwd) $GREETING"]
+cmd = ["/bin/sh", "-c", "echo CRAMPON-OCI-OK $(id -un) $(pwd) $GREETING $(cat /etc/crampon-hook)"]
 env = ["GREETING=hi"]
 working_dir = "/home/app"
 user = "app"

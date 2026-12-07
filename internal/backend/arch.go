@@ -18,7 +18,6 @@ import (
 // elfMachines are the ELF e_machine values of the architectures Crampon builds.
 var elfMachines = map[string]uint16{"x86_64": 0x3e, "aarch64": 0xb7}
 
-// binfmtDir is where the kernel lists registered binfmt_misc handlers.
 const binfmtDir = "/proc/sys/fs/binfmt_misc"
 
 // HostArch returns this host's Alpine architecture name, or "" if Crampon

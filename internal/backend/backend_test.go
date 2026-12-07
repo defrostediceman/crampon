@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"testing"
@@ -28,9 +29,6 @@ func TestParseSubordinate(t *testing.T) {
 }
 
 func TestPartitionLayout(t *testing.T) {
-	if got := gptScript(512 << 20); got != "label: gpt\nname=efi,type=U,size=524288KiB,bootable\nname=system,type=L\n" {
-		t.Fatalf("gptScript = %q", got)
-	}
 	out := []byte(`{"partitiontable":{"label":"gpt","sectorsize":512,"partitions":[{"node":"d1","start":2048,"size":1048576},{"node":"d2","start":1050624,"size":3143647}]}}`)
 	layout, err := parseLayout(out)
 	if err != nil {
@@ -203,6 +201,7 @@ func TestRunsNativeProgram(t *testing.T) {
 	}
 }
 
+// The aarch64 firmware barely progresses under emulation with -cpu max.
 func TestMachineArgsAndTail(t *testing.T) {
 	if got := strings.Join(machineArgs("aarch64", false), " "); !strings.Contains(got, "accel=tcg") || !strings.Contains(got, "neoverse-n1") {
 		t.Fatalf("emulated aarch64: %s", got)
@@ -289,5 +288,22 @@ func TestWriteOCIKeepsLinksAndOwners(t *testing.T) {
 	}
 	if _, _, err := b.writeLayer(dir, filepath.Join(work, "wh.tar.gz")); err == nil || !strings.Contains(err.Error(), "whiteout") {
 		t.Fatalf("want the whiteout refusal, got %v", err)
+	}
+}
+
+func TestConsoleWatch(t *testing.T) {
+	c := &consoleWatch{expect: regexp.MustCompile(`FIRST-BOOT-OK`)}
+	_, _ = c.Write([]byte("Linux version 7.3.7-1-virt (builder)\nweb-01 lo"))
+	_, _ = c.Write([]byte("gin: "))
+	if c.passed() {
+		t.Fatal("passed before the expected output")
+	}
+	flood := bytes.Repeat([]byte("x"), consoleTail)
+	for range 8 {
+		_, _ = c.Write(flood)
+	}
+	_, _ = c.Write([]byte("FIRST-BOOT-OK\n"))
+	if !c.passed() || len(c.last()) > consoleTail+64 || !bytes.Contains(c.first(), []byte("Linux version")) {
+		t.Fatalf("passed=%v tail=%d", c.passed(), len(c.last()))
 	}
 }

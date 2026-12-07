@@ -1,39 +1,32 @@
+# An image you log in to over SSH with a key. Put your public key in
+# assets/replace-me.pub (or point authorized_keys_files elsewhere) first.
 schema_version = 1
 
 [image]
 name = "alpine-ssh"
 output_dir = "../dist/alpine-ssh"
-format = "qcow2"
-size = "2GiB"
-arch = "x86_64"
 
 [alpine]
 branch = "v3.25"
 repositories = ["main", "community"]
-packages = ["qemu-guest-agent"]
-
-[kernel]
-flavour = "virt"
+packages = ["qemu-guest-agent", "doas"]
 
 [boot]
 serial_console = true
 
-[system]
-hostname = "alpine-ssh"
-
-[network]
-mode = "dhcp"
-interface = "eth0"
-
 [ssh]
 enabled = true
-port = 22
 
 [[users]]
 name = "operator"
 uid = 1000
 groups = ["wheel"]
-authorized_keys_files = ["./assets/replace-me.pub"] # Replace before building.
+authorized_keys_files = ["assets/replace-me.pub"]
+
+[[files]]
+destination = "/etc/doas.d/wheel.conf"
+content = "permit nopass :wheel\n"   # users log in with keys and have no usable password
+mode = "0400"
 
 [services]
 default = ["qemu-guest-agent"]

@@ -1,12 +1,7 @@
 name: Upstream sync
 
-# Keeps the vendored alpine-make-vm-image reference current. When upstream
-# tags a release, this opens a pull request updating the reference (and with
-# it the Alpine signing keys and apk-tools pin) and runs the checks on it.
-# Auto-merge is turned on only when TestFactsMatchUpstream passes and the
-# signing keys and apk-tools pin are unchanged; otherwise the PR title says
-# what needs a human. The job summary shows the upstream script diff, since
-# the facts test cannot see behaviour upstream adds.
+# Opens a pull request for each new alpine-make-vm-image release; it merges
+# itself only if nothing needs a human (see docs/development.md).
 
 on:
   schedule:

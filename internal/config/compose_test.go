@@ -50,7 +50,7 @@ func TestExtendsMergesTablesAndReplacesArrays(t *testing.T) {
 
 func TestOverrides(t *testing.T) {
 	cfg, err := LoadWith(writeConfig(t, minimal), []string{
-		"image.arch=aarch64", "boot.serial_console=true", `alpine.packages=["curl", "jq"]`, "system.hostname = web-1",
+		"image.arch=aarch64", "boot.serial_console=true", `alpine.packages=["curl", "jq"]`, "system.hostname = web-1", "image.size=2147483648",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -59,7 +59,10 @@ func TestOverrides(t *testing.T) {
 		!reflect.DeepEqual(cfg.Alpine.Packages, []string{"curl", "jq"}) {
 		t.Fatalf("overrides not applied: %+v %+v %+v %+v", cfg.Image, cfg.Boot, cfg.System, cfg.Alpine)
 	}
-	if len(cfg.Overrides) != 4 {
+	if cfg.Image.Size != "2147483648" {
+		t.Fatalf("a number for a text field should stay text: %q", cfg.Image.Size)
+	}
+	if len(cfg.Overrides) != 5 {
 		t.Fatalf("overrides not recorded: %v", cfg.Overrides)
 	}
 	for _, bad := range []string{"image.arch", "=x", "Image.arch=x", "image.name.x=y", "image.bogus=1"} {

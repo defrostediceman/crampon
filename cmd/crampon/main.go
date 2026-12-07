@@ -152,7 +152,7 @@ func build(args []string, stdout, stderr io.Writer) int {
 		cancel()
 		fmt.Fprintln(stderr, "interrupted: stopping the build (signal again to exit now)")
 	}()
-	opts := buildrun.Options{Version: version, Stdout: stderr, Stderr: stderr}
+	opts := buildrun.Options{Version: version, Stderr: stderr}
 	if !*noCache {
 		opts.CacheDir = packageCache(stderr)
 	}
@@ -193,7 +193,7 @@ func setFlag(fs *flag.FlagSet) *[]string {
 func test(args []string, stderr io.Writer) int {
 	fs := flag.NewFlagSet("test", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	expect := fs.String("expect", "", "extended regular expression that must also appear on the serial console")
+	expect := fs.String("expect", "", "regular expression that must also appear on the serial console")
 	timeout := fs.Int("timeout", 300, "seconds to wait for the boot")
 	cidata := fs.String("cidata", "", "directory with user-data and meta-data to attach as a NoCloud seed")
 	noCache := fs.Bool("no-cache", false, "do not reuse or keep downloaded packages")
@@ -222,7 +222,7 @@ func test(args []string, stderr io.Writer) int {
 	if !*noCache {
 		o.Cache = packageCache(stderr)
 	}
-	err = buildrun.Test(ctx, t, o, nil, stderr)
+	err = buildrun.Test(ctx, t, o, stderr)
 	if err != nil {
 		if ctx.Err() != nil {
 			return 130
@@ -247,7 +247,7 @@ func usage(w io.Writer) {
 Usage:
   crampon validate [--json] [--set table.key=value]... [config]
   crampon build [--no-cache] [--set table.key=value]... [config]
-  crampon test [--no-cache] [--set table.key=value]... [--expect regex] [--cidata dir] [config | output-dir]
+  crampon test [--no-cache] [--set table.key=value]... [--expect regex] [--timeout seconds] [--cidata dir] [config | output-dir]
   crampon --version
 
 Commands default to ./image.toml. --set overrides a configuration value,

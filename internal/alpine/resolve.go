@@ -27,7 +27,19 @@ type Resolution struct {
 
 var releaseVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
 
-func Resolve(ctx context.Context, client *http.Client, mirror, selector, arch string) (Resolution, error) {
+// HTTPClient fetches release metadata and apk.static: it refuses to be
+// redirected from HTTPS.
+var HTTPClient = &http.Client{Timeout: 60 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+	if req.URL.Scheme != "https" {
+		return errors.New("refusing HTTPS downgrade")
+	}
+	if len(via) >= 5 {
+		return errors.New("too many redirects")
+	}
+	return nil
+}}
+
+func Resolve(ctx context.Context, mirror, selector, arch string) (Resolution, error) {
 	now := time.Now().UTC()
 	if selector != "latest-stable" {
 		return Resolution{Requested: selector, Branch: selector, ResolvedAt: now}, nil
@@ -37,22 +49,11 @@ func Resolve(ctx context.Context, client *http.Client, mirror, selector, arch st
 	if err != nil || u.Scheme != "https" {
 		return Resolution{}, errors.New("latest-stable metadata URL is not HTTPS")
 	}
-	if client == nil {
-		client = &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if req.URL.Scheme != "https" {
-				return errors.New("refusing HTTPS downgrade")
-			}
-			if len(via) >= 5 {
-				return errors.New("too many redirects")
-			}
-			return nil
-		}}
-	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, metadataURL, nil)
 	if err != nil {
 		return Resolution{}, err
 	}
-	resp, err := client.Do(req)
+	resp, err := HTTPClient.Do(req)
 	if err != nil {
 		return Resolution{}, fmt.Errorf("fetch latest-stable metadata: %w", err)
 	}

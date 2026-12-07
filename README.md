@@ -1,59 +1,59 @@
 # crampon
 
-Crampon builds Alpine Linux VM disk images from declarative TOML. It is a
-single static Go binary with strict validation, UEFI/GRUB boot configuration,
-safe output handling, and a record of how each image was built.
-
-Its image backend follows [`alpine-make-vm-image`](https://github.com/alpinelinux/alpine-make-vm-image)
-step by step, but never attaches or mounts the image: the root file system is
-built in a directory inside private namespaces and the disk is assembled from
-it. Builds need no NBD module and no image tools on the host (they are
-installed from Alpine for each build), run without root where the host allows
-user namespaces, and cannot leave mounts or block devices behind.
+Crampon builds Alpine Linux images from one TOML file: bootable VM disks
+(qcow2, raw, vmdk, vhdx, vhd, vdi) or OCI container images.
 
 ```sh
-crampon validate examples/minimal.toml
-crampon build examples/minimal.toml       # rootless, or with sudo
-crampon test examples/minimal.toml        # boot it with QEMU from Alpine
+crampon build image.toml   # rootless, or with sudo
+crampon test image.toml    # boot it and wait for the login prompt
 ```
 
-In GitHub Actions, the repository's action builds and boot-tests an image on
-an Ubuntu runner; see [docs/github-action.md](docs/github-action.md). A
-container image runs builds under Podman or Docker; see
-[docs/container.md](docs/container.md).
+```toml
+schema_version = 1
 
-A successful build produces a fresh artefact directory containing the disk
-image, `manifest.json`, and `SHA256SUMS`. Images use GPT, UEFI, GRUB, and an
-ext4 root filesystem, in qcow2, raw, vmdk, vhdx, vhd or vdi format, and can
-grow their root file system to fill the disk at boot. The same configuration
-can instead produce an OCI container image (`image.format = "oci"`) for
-Podman, Docker and other container runtimes.
+[image]
+name = "web"
 
-| Build host | Images |
-| --- | --- |
-| Linux x86_64 | x86_64; aarch64 through QEMU user-mode emulation (binfmt_misc) |
-| Linux aarch64 | aarch64; x86_64 through QEMU user-mode emulation (binfmt_misc) |
-| macOS, Windows | through the [container image](docs/container.md) in a Linux VM (untested) or the GitHub Action |
+[alpine]
+branch = "v3.25"
+packages = ["nginx"]
+
+[boot]
+serial_console = true
+
+[services]
+default = ["nginx"]
+```
+
+- One static binary. The host needs no image tools, QEMU or loop devices:
+  everything is installed from Alpine, signature-checked, for each build.
+- Nothing is mounted on the host. Builds run in private namespaces, rootless
+  where the host allows it, and leave nothing behind.
+- x86_64 and aarch64, natively or cross-built.
+- Users, SSH keys, files, networking, services, build and first-boot hooks,
+  root growth, cloud-init or tiny-cloud.
+- Each image comes with a `manifest.json` recording how it was built.
+
+It follows [`alpine-make-vm-image`](https://github.com/alpinelinux/alpine-make-vm-image)
+step by step, without attaching or mounting the image.
 
 ## Documentation
 
-- [Installation and host requirements](docs/installation.md)
-- [Configuration reference](docs/configuration.md)
-- [Alpine repositories, releases, and kernels](docs/repositories-and-kernels.md)
-- [Build and first-boot hooks](docs/hooks.md)
-- [Security model](docs/security.md)
-- [Troubleshooting](docs/troubleshooting.md)
+- [Installation](docs/installation.md)
+- [Configuration](docs/configuration.md)
+- [Repositories and kernels](docs/repositories-and-kernels.md)
+- [Hooks](docs/hooks.md)
 - [Boot testing](docs/testing.md)
 - [GitHub Action](docs/github-action.md)
-- [Container image](docs/container.md)
+- [Running in a container](docs/container.md)
+- [Security](docs/security.md)
+- [Troubleshooting](docs/troubleshooting.md)
 - [Architecture](docs/architecture.md)
-- [Development and dependency updates](docs/development.md)
+- [Development](docs/development.md)
 
-Runnable configurations are available in [`examples/`](examples/), including
-minimal, SSH, and retryable first-boot images.
+More configurations are in [`examples/`](examples/).
 
 ## Licence
 
-Crampon is available under the MIT licence. The vendored `alpine-make-vm-image`
-reference retains its own MIT notice and source details under
+MIT. The vendored `alpine-make-vm-image` reference keeps its own MIT notice in
 `third_party/alpine-make-vm-image/`.
