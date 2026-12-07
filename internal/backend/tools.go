@@ -98,7 +98,9 @@ func (b *builder) toolCmd(env []string, name string, args ...string) (*exec.Cmd,
 		return nil, fmt.Errorf("%s is not in the tools root", name)
 	}
 	cmd := exec.CommandContext(b.ctx, bin, args...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Chroot: b.tools}
+	// No network: none of the tools needs it, and an image QEMU opens could
+	// otherwise name a network backing file (nbd://host:port).
+	cmd.SysProcAttr = &syscall.SysProcAttr{Chroot: b.tools, Cloneflags: syscall.CLONE_NEWNET}
 	cmd.Dir = "/"
 	cmd.Env = append(append([]string{}, guestEnv...), env...)
 	return cmd, nil

@@ -117,8 +117,13 @@ func bootTest(ctx context.Context, o *TestOptions, log io.Writer) (err error) {
 		if err != nil {
 			return err
 		}
+		// QEMU reads the seed after it has become nobody, which cannot enter
+		// the private work directory, so it gets a readable copy in its root.
+		if err := copyReadable(dir, filepath.Join(b.tools, "cidata")); err != nil {
+			return err
+		}
 		// QEMU presents the directory, read-only, as a FAT disk labelled cidata.
-		seed = []string{"-blockdev", "driver=vvfat,node-name=cidata,dir=" + b.inTools(dir) + ",label=cidata,read-only=on", "-device", "virtio-blk-pci,drive=cidata"}
+		seed = []string{"-blockdev", "driver=vvfat,node-name=cidata,dir=/cidata,label=cidata,read-only=on", "-device", "virtio-blk-pci,drive=cidata"}
 	}
 	format := QemuFormat(o.Format)
 	if err := b.tool(nil, "qemu-img", "resize", "-q", "-f", format, b.inTools(image), "+"+growBy); err != nil {
@@ -141,7 +146,11 @@ func bootTest(ctx context.Context, o *TestOptions, log io.Writer) (err error) {
 		"-drive", "if=pflash,format=raw,unit=0,readonly=on,file="+fw[0],
 		"-drive", "if=pflash,format=raw,unit=1,file="+b.inTools(varsPath),
 		"-drive", "if=virtio,format="+format+",file="+b.inTools(image),
-		"-device", "virtio-rng-pci", "-display", "none", "-monitor", "none", "-no-reboot")
+		"-device", "virtio-rng-pci", "-display", "none", "-monitor", "none", "-no-reboot",
+		// Once set up, QEMU runs as nobody under its seccomp sandbox, so a
+		// device emulation bug the guest triggers does not get root.
+		"-sandbox", "on,obsolete=deny,spawn=deny,resourcecontrol=deny",
+		"-run-with", "user=65534:65534")
 	args = append(args, seed...)
 	accel := "emulation"
 	if kvm {
@@ -282,8 +291,12 @@ func (c *consoleWatch) Write(p []byte) (int, error) {
 		c.head = append(c.head, p[:min(n, len(p))]...)
 	}
 	c.end = append(c.end, p...)
-	c.login = c.login || loginPrompt.Match(c.end)
-	c.expected = c.expected || c.expect == nil || c.expect.Match(c.end)
+	if !c.login {
+		c.login = loginPrompt.Match(c.end)
+	}
+	if !c.expected {
+		c.expected = c.expect == nil || c.expect.Match(c.end)
+	}
 	if len(c.end) > consoleTail {
 		c.end = append([]byte(nil), c.end[len(c.end)-consoleTail/2:]...)
 	}
@@ -315,4 +328,29 @@ func tail(data []byte, n int) []byte {
 		lines = lines[len(lines)-n:]
 	}
 	return bytes.Join(lines, []byte("\n"))
+}
+
+// copyReadable copies the regular files of src into a new directory dst,
+// readable by any user.
+func copyReadable(src, dst string) error {
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		return err
+	}
+	if err := os.Mkdir(dst, 0o755); err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if !e.Type().IsRegular() {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(src, e.Name()))
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(dst, e.Name()), data, 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
 }

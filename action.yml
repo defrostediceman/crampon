@@ -19,7 +19,7 @@ inputs:
     description: Boot the image with crampon test and wait for the login prompt; an OCI image is loaded into Docker and run instead.
     default: "true"
   boot-expect:
-    description: Regular expression that must appear on the serial console, or in an OCI image's output.
+    description: Regular expression that must appear on the serial console (Go syntax), or in an OCI image's output (grep -E syntax).
     default: ""
   boot-cidata:
     description: >-
@@ -152,14 +152,16 @@ runs:
           # after the timeout) and match what it prints.
           ref=$(docker load -i "$IMAGE" | sed -n 's/^Loaded image: //p' | tail -n1)
           [[ -n "$ref" ]] || { echo "docker load named no image" >&2; exit 1; }
-          run=(docker run --rm --init --pull=never --network none)
+          name=crampon-smoke-$$
+          trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+          run=(docker run --rm --init --pull=never --network none --name "$name")
           if [[ -z "$EXPECT" ]]; then
             "${run[@]}" --entrypoint /bin/sh "$ref" -c 'cat /etc/alpine-release'
             exit 0
           fi
           out=$(timeout -k 10 "$TIMEOUT" "${run[@]}" "$ref" 2>&1) || true
           printf '%s\n' "$out"
-          grep -Eq "$EXPECT" <<<"$out" || { echo "container output does not match $EXPECT" >&2; exit 1; }
+          grep -Eq -e "$EXPECT" <<<"$out" || { echo "container output does not match $EXPECT" >&2; exit 1; }
           exit 0
         fi
         sudo "$(command -v crampon)" test --expect "$EXPECT" --timeout "$TIMEOUT" --cidata "$CIDATA" "$OUTPUT_DIR"

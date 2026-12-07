@@ -230,8 +230,9 @@ func startHelper(iso Isolation, args []string, stderr io.Writer) (*exec.Cmd, *os
 		return nil, nil, err
 	}
 	cmd := exec.Command("/proc/self/exe", argv...)
-	cmd.Stdout = stderr
-	cmd.Stderr = stderr
+	// A pipe, not the terminal itself, so build code cannot type into it.
+	out := struct{ io.Writer }{stderr}
+	cmd.Stdout, cmd.Stderr = out, out
 	cmd.Env = []string{"PATH=" + searchPath(), "LANG=C", "LC_ALL=C", "HOME=/root", "TMPDIR=/tmp"}
 	cmd.SysProcAttr = attr
 	cmd.ExtraFiles = extra

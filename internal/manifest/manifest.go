@@ -188,6 +188,11 @@ func ReadPackages(path string) ([]string, error) {
 // readGuestFile reads a file the guest wrote: a regular file, not followed
 // through a symlink, opened without blocking (a FIFO), at most limit bytes.
 func readGuestFile(path string, limit int64) ([]byte, error) {
+	if info, err := os.Lstat(path); err != nil {
+		return nil, err
+	} else if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", filepath.Base(path))
+	}
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err

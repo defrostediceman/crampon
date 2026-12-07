@@ -581,6 +581,10 @@ func (b *builder) runScript() error {
 	if err := unix.Mount(filepath.Dir(b.o.Script), mnt, "", unix.MS_BIND, ""); err != nil {
 		return fmt.Errorf("bind script directory: %w", err)
 	}
+	// The guest writes its report here, which crampon reads on the host.
+	if err := unix.Mount("", mnt, "", unix.MS_BIND|unix.MS_REMOUNT|unix.MS_NODEV|unix.MS_NOSUID, ""); err != nil {
+		return fmt.Errorf("remount script directory: %w", err)
+	}
 	runErr := b.chroot("/mnt", "./"+filepath.Base(b.o.Script))
 	// Processes the script left behind would keep /mnt busy.
 	killStrays()
