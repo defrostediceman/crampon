@@ -47,6 +47,12 @@ var ImageFormats = []string{"qcow2", "raw", "vmdk", "vhdx", "vhd", "vdi", "oci"}
 // image (a root file system without kernel, boot loader or disk).
 func (c *Config) IsContainer() bool { return c.Image.Format == "oci" }
 
+// ImportsCredentials reports whether the image imports the hypervisor's
+// credentials (system.import_credentials).
+func (c *Config) ImportsCredentials() bool {
+	return c.System.ImportCredentials != nil && *c.System.ImportCredentials
+}
+
 // TinyCloudProviders are the clouds Alpine's tiny-cloud supports.
 var TinyCloudProviders = []string{"aws", "azure", "digitalocean", "gcp", "hetzner", "incus", "nocloud", "oci", "scaleway"}
 
@@ -99,6 +105,10 @@ func applyDefaults(c *Config) {
 	}
 	if c.Cloud.Init == "" {
 		c.Cloud.Init = "none"
+	}
+	if c.System.ImportCredentials == nil {
+		v := !c.IsContainer()
+		c.System.ImportCredentials = &v
 	}
 	if c.IsContainer() {
 		if c.Container.Tag == "" {
@@ -321,7 +331,7 @@ func validateContainer(c *Config, add func(string, ...any)) {
 		"boot.virtio_console":       c.Boot.VirtioConsole,
 		"boot.console_autologin":    c.Boot.ConsoleAutologin,
 		"system.grow_root":          c.System.GrowRoot,
-		"system.import_credentials": c.System.ImportCredentials,
+		"system.import_credentials": c.ImportsCredentials(),
 		"cloud.init":                c.Cloud.Init != "none",
 	} {
 		if set {
@@ -688,7 +698,7 @@ func (c *Config) EffectivePackages() []string {
 	}
 	if c.SSH.Enabled {
 		add("openssh-server")
-		if c.System.ImportCredentials {
+		if c.ImportsCredentials() {
 			add("socat", "setpriv")
 		}
 	}

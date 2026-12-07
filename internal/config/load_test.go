@@ -235,3 +235,21 @@ func TestSerialConsolePerArch(t *testing.T) {
 		}
 	}
 }
+
+func TestImportCredentialsDefault(t *testing.T) {
+	disk, err := Load(writeConfig(t, minimal))
+	if err != nil {
+		t.Fatal(err)
+	}
+	oci, err := Load(writeConfig(t, strings.Replace(minimal, `name = "test"`, "name = \"test\"\nformat = \"oci\"", 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	off, err := Load(writeConfig(t, strings.Replace(minimal, "[system]", "[system]\nimport_credentials = false", 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !disk.ImportsCredentials() || oci.ImportsCredentials() || off.ImportsCredentials() {
+		t.Fatalf("disk %v, oci %v, off %v", disk.ImportsCredentials(), oci.ImportsCredentials(), off.ImportsCredentials())
+	}
+}

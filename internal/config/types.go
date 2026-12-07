@@ -66,8 +66,9 @@ type System struct {
 	// every boot.
 	GrowRoot bool `toml:"grow_root" json:"grow_root"`
 	// ImportCredentials imports the systemd credentials a hypervisor passes
-	// in SMBIOS (systemd-vmspawn, spawnah) at every boot.
-	ImportCredentials bool `toml:"import_credentials" json:"import_credentials"`
+	// in SMBIOS (systemd-vmspawn, spawnah) at every boot; on by default for
+	// disk images.
+	ImportCredentials *bool `toml:"import_credentials" json:"import_credentials"`
 }
 type Network struct {
 	Mode      string   `toml:"mode" json:"mode"`

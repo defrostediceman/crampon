@@ -33,7 +33,8 @@ byte-for-byte reproducible.
   creates its own.
 - Root's password is locked (`*`) unless a build hook sets one, and SSH allows
   no root, password or keyboard-interactive logins, except root logins with
-  the hypervisor's key credentials under `system.import_credentials`.
+  the hypervisor's key credentials (`system.import_credentials`, on by default
+  for disk images).
 - `boot.console_autologin`, or spawnah's autologin credential under
   `system.import_credentials`, gives a root shell to anyone who reaches the
   console, including `virsh console` and cloud providers' serial consoles.

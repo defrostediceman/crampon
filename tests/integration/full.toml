@@ -21,7 +21,6 @@ serial_console = true
 [system]
 timezone = "Europe/London"
 grow_root = true
-import_credentials = true
 
 [network]
 mode = "static"
