@@ -15,7 +15,7 @@ if command -v growpart >/dev/null; then
 fi
 # The hypervisor's power button shuts the image down.
 rc-service acpid status >/dev/null 2>&1 || fail acpid
-# With import_credentials and no credentials passed, nothing changes.
+# With no credentials passed, nothing changes.
 if [ -e /etc/init.d/crampon-credentials ]; then
 	rc-service crampon-credentials status >/dev/null 2>&1 || fail "credentials service"
 	# The image name, set by the credentials service: there is no /etc/hostname.

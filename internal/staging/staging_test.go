@@ -137,7 +137,8 @@ func TestRootSSHKeysOnlyWithCredentials(t *testing.T) {
 	if strings.Contains(renderGuestScript(cfg), "Match User root") {
 		t.Fatal("root SSH keys enabled without import_credentials")
 	}
-	cfg.System.ImportCredentials = true
+	on := true
+	cfg.System.ImportCredentials = &on
 	if !strings.Contains(renderGuestScript(cfg), "Match User root\n\tPermitRootLogin prohibit-password\n\tAuthorizedKeysFile "+credentialsDir+"/ssh.authorized_keys.root "+credentialsDir+"/ssh.ephemeral-authorized_keys-all\n") {
 		t.Fatal("import_credentials does not let root log in with the credential's keys")
 	}

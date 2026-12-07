@@ -92,7 +92,7 @@ func Prepare(root string, cfg *config.Config, branch string) (*Result, error) {
 	if cfg.System.GrowRoot {
 		services["crampon-growroot"] = growRootService
 	}
-	if cfg.System.ImportCredentials {
+	if cfg.ImportsCredentials() {
 		services["crampon-credentials"] = credentialsService(cfg)
 		if cfg.SSH.Enabled {
 			services["crampon-vsock-ssh"] = vsockSSHService
@@ -169,7 +169,7 @@ func renderGuestScript(c *config.Config) string {
 		}
 		fmt.Fprintf(&b, "chown %d:%d %s/.ssh/authorized_keys\nchmod 0600 %s/.ssh/authorized_keys\n", u.UID, u.GID, sh(u.Home), sh(u.Home))
 	}
-	if c.System.ImportCredentials && c.System.HostnameDefault {
+	if c.ImportsCredentials() && c.System.HostnameDefault {
 		// The credentials service sets the hostname.
 		b.WriteString("rm -f /etc/hostname\n")
 	} else {
@@ -181,7 +181,7 @@ func renderGuestScript(c *config.Config) string {
 	b.WriteString(renderNetwork(c))
 	if c.SSH.Enabled {
 		fmt.Fprintf(&b, "cat > /etc/ssh/sshd_config.d/50-crampon.conf <<'EOF'\nPort %d\nPermitRootLogin no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\n", c.SSH.Port)
-		if c.System.ImportCredentials {
+		if c.ImportsCredentials() {
 			b.WriteString("Match User root\n\tPermitRootLogin prohibit-password\n\tAuthorizedKeysFile " + credentialsDir + "/ssh.authorized_keys.root " + credentialsDir + "/ssh.ephemeral-authorized_keys-all\n")
 		}
 		b.WriteString("EOF\n")
@@ -207,7 +207,7 @@ func renderGuestScript(c *config.Config) string {
 	if c.System.GrowRoot {
 		b.WriteString("rc-update add crampon-growroot boot\n")
 	}
-	if c.System.ImportCredentials {
+	if c.ImportsCredentials() {
 		b.WriteString("rc-update add crampon-credentials boot\n")
 		if c.SSH.Enabled {
 			b.WriteString("rc-update add crampon-vsock-ssh default\n")

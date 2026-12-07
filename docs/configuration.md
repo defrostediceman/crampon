@@ -109,15 +109,16 @@ version, initramfs features) are described in
 | `system.hostname` | the image name, when that is a valid hostname | Short hostname. |
 | `system.timezone` | `UTC` | IANA timezone, such as `Europe/London` (adds `tzdata`). |
 | `system.grow_root` | `false` | Grow the root partition and file system to the disk's size at every boot. Needs the `community` repository. |
-| `system.import_credentials` | `false` | Import the hypervisor's systemd credentials at every boot (see below). |
+| `system.import_credentials` | `true` (disk images) | Import the hypervisor's systemd credentials at every boot (see below). |
 
 ### Hypervisor credentials
 
 `systemd-vmspawn` and spawnah pass settings to a VM as systemd credentials in
-its SMBIOS tables, which Alpine's OpenRC does not read. With
-`import_credentials`, a boot service copies them to
-`/run/credentials/@system/NAME` (root only, gone at shutdown), where
-first-boot scripts and services can read them, and applies these:
+its SMBIOS tables, which Alpine's OpenRC does not read. A boot service in
+disk images copies them to `/run/credentials/@system/NAME` (root only, gone at
+shutdown), where first-boot scripts and services can read them, and applies
+these. Without credentials nothing is applied; `import_credentials = false`
+leaves the service, the vsock sshd and the console wrapper out.
 
 | Credential | Effect |
 | --- | --- |
