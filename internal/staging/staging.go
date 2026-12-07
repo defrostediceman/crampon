@@ -88,11 +88,18 @@ func Prepare(root string, cfg *config.Config, branch string) (*Result, error) {
 			return nil, err
 		}
 	}
+	services := map[string]string{}
 	if cfg.System.GrowRoot {
+		services["crampon-growroot"] = growRootService
+	}
+	if cfg.System.ImportCredentials {
+		services["crampon-credentials"] = credentialsService
+	}
+	for name, body := range services {
 		if err := os.MkdirAll(filepath.Join(r.Skeleton, "etc", "init.d"), 0o755); err != nil {
 			return nil, err
 		}
-		if err := os.WriteFile(filepath.Join(r.Skeleton, "etc", "init.d", "crampon-growroot"), []byte(growRootService), 0o755); err != nil {
+		if err := os.WriteFile(filepath.Join(r.Skeleton, "etc", "init.d", name), []byte(body), 0o755); err != nil {
 			return nil, err
 		}
 	}
@@ -165,7 +172,11 @@ func renderGuestScript(c *config.Config) string {
 	}
 	b.WriteString(renderNetwork(c))
 	if c.SSH.Enabled {
-		fmt.Fprintf(&b, "cat > /etc/ssh/sshd_config.d/50-crampon.conf <<'EOF'\nPort %d\nPermitRootLogin no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nEOF\n", c.SSH.Port)
+		fmt.Fprintf(&b, "cat > /etc/ssh/sshd_config.d/50-crampon.conf <<'EOF'\nPort %d\nPermitRootLogin no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\n", c.SSH.Port)
+		if c.System.ImportCredentials {
+			b.WriteString("Match User root\n\tPermitRootLogin prohibit-password\n\tAuthorizedKeysFile " + credentialsDir + "/ssh.authorized_keys.root\n")
+		}
+		b.WriteString("EOF\n")
 	}
 	if len(c.FirstBoot.Scripts) > 0 {
 		b.WriteString("chmod 0700 /usr/libexec/crampon/first-boot-runner /usr/libexec/crampon/first-boot-*.sh\nchmod 0755 /etc/init.d/crampon-first-boot\nrc-update add crampon-first-boot default\n")
@@ -187,6 +198,13 @@ func renderGuestScript(c *config.Config) string {
 	}
 	if c.System.GrowRoot {
 		b.WriteString("rc-update add crampon-growroot boot\n")
+	}
+	if c.System.ImportCredentials {
+		b.WriteString("rc-update add crampon-credentials boot\n")
+	}
+	if !c.IsContainer() {
+		// The hypervisor's shutdown request is an ACPI power button press.
+		b.WriteString("rc-update add acpid default\n")
 	}
 	switch c.Cloud.Init {
 	case "tiny-cloud":
@@ -332,5 +350,44 @@ start() {
 		*) eend 1 "$out"; return 1 ;;
 	esac
 	eend $?
+}
+`
+
+const credentialsDir = "/run/credentials/@system"
+
+// credentialsService imports the systemd credentials in SMBIOS type 11
+// ("io.systemd.credential:NAME=VALUE", or ".binary:" with base64).
+const credentialsService = `#!/sbin/openrc-run
+description="Import the hypervisor's systemd credentials"
+
+depend() {
+	after hostname
+	before net sshd crampon-first-boot
+}
+
+start() {
+	ebegin "Importing hypervisor credentials"
+	umask 077
+	dir=` + credentialsDir + `
+	rm -rf "$dir"
+	mkdir -p "$dir"
+	for raw in /sys/firmware/dmi/entries/11-*/raw; do
+		[ -r "$raw" ] || continue
+		# The strings follow the formatted area, whose length is the second byte.
+		len=$(od -An -j1 -N1 -tu1 "$raw" | tr -d ' ')
+		tail -c "+$((len + 1))" "$raw" | tr '\0' '\n' | while IFS= read -r s; do
+			case $s in
+				io.systemd.credential:*=*) decode=cat ;;
+				io.systemd.credential.binary:*=*) decode="base64 -d" ;;
+				*) continue ;;
+			esac
+			s=${s#*:}
+			name=${s%%=*}
+			case $name in ""|.|..|*[!A-Za-z0-9_.@-]*) continue ;; esac
+			printf '%s' "${s#*=}" | $decode > "$dir/$name" 2>/dev/null || rm -f "$dir/$name"
+		done
+	done
+	[ -s "$dir/system.hostname" ] && hostname "$(cat "$dir/system.hostname")"
+	eend 0
 }
 `

@@ -73,3 +73,58 @@ func TestShellLiteral(t *testing.T) {
 		t.Fatalf("literal changed: %q != %q", out, input)
 	}
 }
+
+func TestCredentialsService(t *testing.T) {
+	dir := t.TempDir()
+	entry := filepath.Join(dir, "dmi", "11-0")
+	if err := os.MkdirAll(entry, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Type 11 header: type, length 5, handle, string count; then the strings.
+	strs := []string{
+		"io.systemd.credential:system.hostname=from-host",
+		"io.systemd.credential.binary:ssh.authorized_keys.root=c3NoLWVkMjU1MTkgQUFBQSBrZXkK",
+		"io.systemd.credential:../escape=x",
+		"io.systemd.credential:a/b=x",
+		"other:string=x",
+	}
+	raw := append([]byte{11, 5, 0, 0, byte(len(strs))}, []byte(strings.Join(strs, "\x00")+"\x00\x00")...)
+	if err := os.WriteFile(filepath.Join(entry, "raw"), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	creds := filepath.Join(dir, "creds")
+	service := strings.NewReplacer("/sys/firmware/dmi/entries", filepath.Join(dir, "dmi"), credentialsDir, creds).Replace(credentialsService)
+	script := "ebegin() { :; }\neend() { :; }\nhostname() { echo \"$1\" > " + filepath.Join(dir, "hostname") + "; }\n" +
+		strings.TrimPrefix(service, "#!/sbin/openrc-run\n") + "\nstart\n"
+	if out, err := exec.Command("sh", "-c", script).CombinedOutput(); err != nil {
+		t.Fatalf("service failed: %v\n%s", err, out)
+	}
+	entries, err := os.ReadDir(creds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	if got := strings.Join(names, " "); got != "ssh.authorized_keys.root system.hostname" {
+		t.Fatalf("credentials = %q", got)
+	}
+	if key, _ := os.ReadFile(filepath.Join(creds, "ssh.authorized_keys.root")); string(key) != "ssh-ed25519 AAAA key\n" {
+		t.Fatalf("decoded key = %q", key)
+	}
+	if host, _ := os.ReadFile(filepath.Join(dir, "hostname")); string(host) != "from-host\n" {
+		t.Fatalf("hostname = %q", host)
+	}
+}
+
+func TestRootSSHKeysOnlyWithCredentials(t *testing.T) {
+	cfg := &config.Config{SSH: config.SSH{Enabled: true, Port: 22}}
+	if strings.Contains(renderGuestScript(cfg), "Match User root") {
+		t.Fatal("root SSH keys enabled without import_credentials")
+	}
+	cfg.System.ImportCredentials = true
+	if !strings.Contains(renderGuestScript(cfg), "Match User root\n\tPermitRootLogin prohibit-password\n\tAuthorizedKeysFile "+credentialsDir+"/ssh.authorized_keys.root\n") {
+		t.Fatal("import_credentials does not let root log in with the credential's keys")
+	}
+}

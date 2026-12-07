@@ -31,7 +31,7 @@ default = ["nginx"]
   where the host allows it, and leave nothing behind.
 - x86_64 and aarch64, natively or cross-built.
 - Users, SSH keys, files, networking, services, build and first-boot hooks,
-  root growth, cloud-init or tiny-cloud.
+  root growth, cloud-init or tiny-cloud, systemd-vmspawn credentials.
 - Each image comes with a `manifest.json` recording how it was built.
 
 It follows [`alpine-make-vm-image`](https://github.com/alpinelinux/alpine-make-vm-image)

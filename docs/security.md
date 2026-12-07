@@ -32,7 +32,9 @@ byte-for-byte reproducible.
 - No SSH host keys, DHCP leases, random seed or first-boot markers; the guest
   creates its own.
 - Root's password is locked (`*`) unless a build hook sets one, and SSH allows
-  no root, password or keyboard-interactive logins.
+  no root, password or keyboard-interactive logins, except root logins with
+  the keys of an `ssh.authorized_keys.root` credential under
+  `system.import_credentials`.
 - `boot.console_autologin` gives a root shell to anyone who reaches the
   console, including `virsh console` and cloud providers' serial consoles.
 

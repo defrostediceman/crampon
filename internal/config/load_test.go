@@ -139,6 +139,7 @@ func TestInvalidConfigurations(t *testing.T) {
 		"bios":                            strings.Replace(minimal, "[boot]", "[boot]\nmode = \"bios\"", 1),
 		"grow_root without community":     strings.Replace(minimal, "[system]", "[system]\ngrow_root = true", 1),
 		"oci with a serial console":       strings.Replace(strings.Replace(minimal, `name = "test"`, "name = \"test\"\nformat = \"oci\"", 1), "[boot]", "[boot]\nserial_console = true", 1),
+		"oci importing credentials":       strings.Replace(strings.Replace(minimal, `name = "test"`, "name = \"test\"\nformat = \"oci\"", 1), "[system]", "[system]\nimport_credentials = true", 1),
 		"container without oci":           minimal + "\n[container]\ntag = \"x\"\n",
 		"oci bad env":                     strings.Replace(minimal, `name = "test"`, "name = \"test\"\nformat = \"oci\"", 1) + "\n[container]\nenv = [\"no equals\"]\n",
 		"oci uppercase name":              strings.Replace(minimal, `name = "test"`, "name = \"Test\"\nformat = \"oci\"", 1),
