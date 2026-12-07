@@ -373,8 +373,52 @@ func credentialsService(c *config.Config) string {
 description="Import the hypervisor's systemd credentials"
 
 depend() {
-	after hostname sysctl
+	after localmount bootmisc hostname sysctl
 	before net sshd crampon-first-boot
+}
+
+# tmpfiles writes the files in a tmpfiles.d file as systemd-tmpfiles does,
+# for types f and f+ owned by root; it logs and skips other lines.
+tmpfiles() {
+	while read -r type path mode user group age arg || [ -n "$type" ]; do
+		case $type in
+			""|\#*) continue ;;
+			f|f+|f~|f+~) ;;
+			*) ewarn "tmpfiles.extra: $path: type $type is not supported"; continue ;;
+		esac
+		case $path in
+			*/) ewarn "tmpfiles.extra: $path: not a file path"; continue ;;
+			/*) ;;
+			*) ewarn "tmpfiles.extra: $path: not an absolute path"; continue ;;
+		esac
+		case $mode in
+			[0-7][0-7][0-7]|[0-7][0-7][0-7][0-7]) ;;
+			*) ewarn "tmpfiles.extra: $path: mode $mode is not supported"; continue ;;
+		esac
+		if [ "$user" != root ] || [ "$group" != root ]; then
+			ewarn "tmpfiles.extra: $path: only root ownership is supported"
+			continue
+		fi
+		case $type in f|f~) if [ -e "$path" ] || [ -L "$path" ]; then continue; fi ;; esac
+		if [ -d "$path" ] && [ ! -L "$path" ]; then
+			ewarn "tmpfiles.extra: $path: is a directory"
+			continue
+		fi
+		[ "$arg" != - ] || arg=
+		parent=${path%/*}
+		parent=${parent:-/}
+		if ! mkdir -p "$parent" || ! tmp=$(mktemp "$parent/.crampon-XXXXXX"); then
+			ewarn "tmpfiles.extra: $path: cannot create"
+			continue
+		fi
+		# A symlink is removed first: mv would move into its target directory.
+		if ! { case $type in *~) printf '%s' "$arg" | base64 -d 2>/dev/null ;; *) printf '%s' "$arg" ;; esac > "$tmp" &&
+			chown root:root "$tmp" && chmod "$mode" "$tmp" &&
+			{ [ ! -L "$path" ] || rm -f "$path"; } && mv -f "$tmp" "$path"; }; then
+			rm -f "$tmp"
+			ewarn "tmpfiles.extra: $path: not written"
+		fi
+	done < "$1"
 }
 
 start() {
@@ -403,6 +447,7 @@ start() {
 		name=$(cat "$dir/system.hostname" 2>/dev/null)
 		hostname "${name:-` + c.System.Hostname + `}"
 	fi
+	[ -s "$dir/tmpfiles.extra" ] && (umask 022 && tmpfiles "$dir/tmpfiles.extra")
 	[ -s "$dir/sysctl.extra" ] && sysctl -p "$dir/sysctl.extra" >/dev/null
 	eend 0
 }
