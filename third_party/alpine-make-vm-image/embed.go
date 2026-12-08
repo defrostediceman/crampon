@@ -15,7 +15,7 @@ import (
 	"strings"
 )
 
-// Provenance of the vendored script; scripts/deps-update-backend.sh keeps
+// Provenance of the vendored script; `just update-upstream` keeps
 // these in step with provenance.toml.
 const (
 	Repository = "https://github.com/alpinelinux/alpine-make-vm-image"

@@ -29,7 +29,7 @@ from source.
 | --- | --- | --- |
 | `config` | `image.toml` | Configuration, relative to the workspace. |
 | `version` | the action's tag | Crampon release to use, or `source`. |
-| `boot-test` | `true` | Boot the image with `crampon test`. An OCI image is loaded into Docker and its command run instead. |
+| `boot-test` | `true` | Test the image with `crampon test`. |
 | `boot-expect` | none | Must appear on the console, or in an OCI image's output. |
 | `boot-cidata` | none | NoCloud seed directory for the boot test (see [boot testing](testing.md)). |
 | `boot-timeout` | `300` | Seconds to wait. |

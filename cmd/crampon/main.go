@@ -193,7 +193,7 @@ func setFlag(fs *flag.FlagSet) *[]string {
 func test(args []string, stderr io.Writer) int {
 	fs := flag.NewFlagSet("test", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	expect := fs.String("expect", "", "regular expression that must also appear on the serial console")
+	expect := fs.String("expect", "", "regular expression that must also appear on the console, or in an OCI image's output")
 	timeout := fs.Int("timeout", 300, "seconds to wait for the boot")
 	cidata := fs.String("cidata", "", "directory with user-data and meta-data to attach as a NoCloud seed")
 	noCache := fs.Bool("no-cache", false, "do not reuse or keep downloaded packages")

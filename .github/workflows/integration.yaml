@@ -72,4 +72,4 @@ jobs:
           boot-timeout: "900"
 
   container:
-    uses: ./.github/workflows/container.yml
+    uses: ./.github/workflows/container.yaml

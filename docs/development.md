@@ -5,6 +5,7 @@ them):
 
 ```sh
 just check     # vendored reference, tests, vet and lint
+just ci        # everything the PR checks run
 just build     # dist/crampon
 just image     # build examples/minimal.toml (CONFIG=… or an argument for another)
 just boot      # boot it with crampon test
@@ -14,9 +15,9 @@ just release   # dist/crampon-linux-{amd64,arm64} and checksums.txt
 just container # crampon:dev, with Podman
 ```
 
-Unit tests need no root and build no images. Image builds and boot tests run
-in the Integration workflow, through the repository's own action, and locally
-with `just image` and `just boot`.
+Every CI step is one of these recipes. Unit tests need no root and build no
+images. Image builds and boot tests run in the Integration workflow, through
+the repository's own action, and locally with `just image` and `just boot`.
 
 ## Dependencies
 

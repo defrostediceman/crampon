@@ -153,3 +153,25 @@ func TestVerifyOCI(t *testing.T) {
 		t.Fatal("an index without a manifest passed")
 	}
 }
+
+func TestResolveTestTargetTakesOCI(t *testing.T) {
+	dir := t.TempDir()
+	writeManifest(t, dir, "image.tar", "oci", "x86_64")
+	if got, err := ResolveTestTarget(dir, nil); err != nil || got.Format != "oci" {
+		t.Fatalf("%+v %v", got, err)
+	}
+}
+
+func TestLoadedRef(t *testing.T) {
+	for out, want := range map[string]string{
+		"Getting image source signatures\nLoaded image: localhost/web:1.0\n": "localhost/web:1.0",
+		"Loaded image: web:1.0\n":              "web:1.0",
+		"Loaded image(s): localhost/web:1.0\n": "localhost/web:1.0",
+		"Loaded image ID: sha256:abc\n":        "sha256:abc",
+		"nothing\n":                            "",
+	} {
+		if got := loadedRef(out); got != want {
+			t.Errorf("%q: %q", out, got)
+		}
+	}
+}

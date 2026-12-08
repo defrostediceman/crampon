@@ -1,6 +1,6 @@
 # Reference copy of alpine-make-vm-image. Crampon does not run this script:
 # internal/backend follows it (see internal/backend/facts.go), and the signing
-# keys and apk-tools pin are read from it. scripts/deps-update-backend.sh
+# keys and apk-tools pin are read from it. `just update-upstream`
 # keeps this file, embed.go and SHA256SUMS in step.
 repository = "https://github.com/alpinelinux/alpine-make-vm-image"
 tag = "v0.13.4"

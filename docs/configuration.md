@@ -265,4 +265,4 @@ skopeo copy oci-archive:dist/web/image.tar docker://registry.example/web:1.0
   also from a rootless build. Sockets are left out.
 - Services, first-boot scripts, SSH and networking only take effect if the
   container runs OpenRC as its init (`systemd-nspawn --boot`, for example).
-- `crampon test` does not run container images.
+- `crampon test` runs them with Podman or Docker (see [boot testing](testing.md)).

@@ -13,7 +13,10 @@ package, and boots a copy of the image with fresh firmware variables, so the
 host needs neither and the image itself is never changed. It runs in private
 namespaces like a build, rootless or as root, and in the container image.
 
-- The image needs `boot.serial_console = true`. OCI images are not booted.
+- The image needs `boot.serial_console = true`.
+- An OCI image is loaded into Podman (or Docker) and run without a network:
+  its own command with `--expect`, otherwise a shell printing the Alpine
+  release.
 - The copy must match the checksum in `manifest.json`.
 - It is enlarged by 1 GiB first, so `system.grow_root` has room to grow
   (only qcow2 and raw can be resized; other formats boot at their size).
