@@ -272,11 +272,11 @@ func wait(ctx context.Context, cmd *exec.Cmd) error {
 	case <-ctx.Done():
 		_ = cmd.Process.Signal(syscall.SIGTERM)
 		select {
-		case <-done:
+		case <-done: //nolint:errcheck // stopped by the signal; ctx.Err says why
 			return ctx.Err()
 		case <-time.After(30 * time.Second):
 			_ = cmd.Process.Kill()
-			<-done
+			<-done //nolint:errcheck // killed
 			return fmt.Errorf("backend did not stop after cancellation: %w", ctx.Err())
 		}
 	}

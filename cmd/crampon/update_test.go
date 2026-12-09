@@ -75,3 +75,19 @@ func TestVerifyChecksumRejectsMismatch(t *testing.T) {
 		t.Fatal("mismatched checksum accepted")
 	}
 }
+
+func TestUpdateBinaryNeverDowngrades(t *testing.T) {
+	for _, latest := range []string{"v0.1.9", "v0.2.0-rc.3", "v0.2.0"} {
+		tag, changed, err := updateBinary(updateOptions{
+			Version:  "v0.2.0",
+			Latest:   func() (string, error) { return latest, nil },
+			Download: func(_, _, _ string) error { t.Fatal("downloaded"); return nil },
+		})
+		if err != nil || changed || tag != latest {
+			t.Fatalf("%s: tag %q, changed %v, err %v", latest, tag, changed, err)
+		}
+	}
+	if _, _, err := updateBinary(updateOptions{Version: "v0.1.0", Latest: func() (string, error) { return "v1.0.0/../x", nil }}); err == nil {
+		t.Fatal("invalid tag accepted")
+	}
+}

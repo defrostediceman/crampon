@@ -6,40 +6,29 @@ Windows, use [the container image](container.md) in a Linux VM, or the
 
 ## Release binary
 
-GitHub CLI can download the correct release, verify its build provenance and
-install it directly, without an installer script:
+Download the binary for your architecture and the checksums, check them and
+install the binary:
 
 ```sh
 (set -eu
- test "$(uname -s)" = Linux
  arch=$(uname -m | sed 's/^x86_64$/amd64/;s/^aarch64$/arm64/')
- tag=$(gh release view -R defrostediceman/crampon --json tagName -q .tagName)
- tmp=$(mktemp); trap 'rm -f "$tmp"' EXIT
- gh release download "$tag" -R defrostediceman/crampon \
-   -p "crampon-linux-$arch" -O "$tmp"
- gh attestation verify "$tmp" -R defrostediceman/crampon \
-   --signer-workflow defrostediceman/crampon/.github/workflows/release.yaml \
-   --source-ref "refs/tags/$tag"
- sudo install -m 0755 "$tmp" /usr/local/bin/crampon)
+ base=https://github.com/defrostediceman/crampon/releases/latest/download
+ tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+ cd "$tmp"
+ curl -fsSLO "$base/crampon-linux-$arch"
+ curl -fsSLO "$base/checksums.txt"
+ sha256sum --check --ignore-missing checksums.txt
+ install -D -m 0755 "crampon-linux-$arch" ~/.local/bin/crampon)
 ```
 
-This requires `gh auth login`; only the final `install` runs under `sudo`.
-Change the last path to choose another destination. The provenance check
-cryptographically verifies the downloaded binary's digest, release workflow
-and exact tag. To use checksum verification instead:
+This installs to `~/.local/bin` (make sure it is on your `PATH`), which needs
+no root and works where `/usr` is read-only. For every user, install to `/usr/local/bin` with `sudo` instead.
+`latest` is the newest final release; for a pre-release, replace
+`latest/download` with `download/<tag>`, such as `download/v0.2.0-rc.3`. To
+check the release's signatures and provenance as well, see
+[Verifying releases](verification.md).
 
-```sh
-arch=amd64   # or arm64
-curl -LO https://github.com/defrostediceman/crampon/releases/latest/download/crampon-linux-$arch
-curl -LO https://github.com/defrostediceman/crampon/releases/latest/download/checksums.txt
-sha256sum --check --ignore-missing checksums.txt
-sudo install -m 0755 crampon-linux-$arch /usr/local/bin/crampon
-```
-
-The binary is static and has no runtime dependencies. Releases also include
-keyless Sigstore signatures and signed build provenance; see
-[Verifying releases](verification.md) for verification that does not trust the
-checksum and binary merely because they came from the same download location.
+The binary is static and has no runtime dependencies.
 
 ## From source
 
@@ -57,11 +46,11 @@ just install /opt/crampon/bin
 crampon update
 ```
 
-The updater asks `gh` for the latest final GitHub release, downloads the binary
-for the current architecture, and checks its digest and provenance. It replaces
-a user-owned executable atomically; for a root-owned installation it asks
-`sudo` to install only the already-verified file. This lets `gh` run as the
-logged-in user and preserves the executable's mode. Run `gh auth login` first.
+It downloads the newest release for this architecture from GitHub, checks its
+checksum and that its Sigstore signature comes from Crampon's release workflow
+for that tag, and replaces the binary. A final release is updated to the next
+final release; a pre-release to the newest release of either kind. A
+root-owned binary is replaced with `sudo`, once it has been checked.
 
 ## Host requirements
 

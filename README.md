@@ -3,9 +3,7 @@
 Crampon builds Alpine Linux images from one TOML file: bootable VM disks
 (qcow2, raw, vmdk, vhdx, vhd, vdi) or OCI container images.
 
-```sh
-(set -eu; test "$(uname -s)" = Linux; arch=$(uname -m | sed 's/^x86_64$/amd64/;s/^aarch64$/arm64/'); tag=$(gh release view -R defrostediceman/crampon --json tagName -q .tagName); tmp=$(mktemp); trap 'rm -f "$tmp"' EXIT; gh release download "$tag" -R defrostediceman/crampon -p "crampon-linux-$arch" -O "$tmp"; gh attestation verify "$tmp" -R defrostediceman/crampon --signer-workflow defrostediceman/crampon/.github/workflows/release.yaml --source-ref "refs/tags/$tag"; sudo install -m 0755 "$tmp" /usr/local/bin/crampon)
-```
+[Install](docs/installation.md) the static binary, then:
 
 ```sh
 crampon build image.toml   # rootless, or with sudo

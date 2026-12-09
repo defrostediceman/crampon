@@ -17,7 +17,7 @@ Download the binary, checksums and their Sigstore bundles from the release:
 
 ```sh
 arch=amd64   # or arm64
-version=v0.2.0
+version=v0.2.0   # the release you are installing, such as v0.2.0-rc.3
 base="https://github.com/defrostediceman/crampon/releases/download/$version"
 curl -LO "$base/crampon-linux-$arch"
 curl -LO "$base/crampon-linux-$arch.sigstore.json"
@@ -57,7 +57,7 @@ gh attestation verify "crampon-linux-$arch" \
 Verify the image signature with Cosign:
 
 ```sh
-image=ghcr.io/defrostediceman/crampon:v0.2.0
+image=ghcr.io/defrostediceman/crampon:v0.2.0   # the release you are installing
 version=${image##*:}
 identity="https://github.com/defrostediceman/crampon/.github/workflows/release.yaml@refs/tags/$version"
 

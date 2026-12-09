@@ -15,6 +15,9 @@ provenance; see [Verifying releases](verification.md#container-image).
 
 ## Running a build
 
+The commands use `latest`; use a release tag instead to pin one, or to run a
+pre-release.
+
 Mount the directory that holds the configuration at `/work` and pass the
 configuration path relative to it. `image.output_dir` must also lie inside the
 mounted directory.
@@ -22,13 +25,13 @@ mounted directory.
 With rootless Podman (recommended):
 
 ```sh
-podman run --rm --privileged -v "$PWD:/work:z" ghcr.io/defrostediceman/crampon:v0.2.0 build image.toml
+podman run --rm --privileged -v "$PWD:/work:z" ghcr.io/defrostediceman/crampon:latest build image.toml
 ```
 
 With Docker:
 
 ```sh
-docker run --rm --privileged -v "$PWD:/work" ghcr.io/defrostediceman/crampon:v0.2.0 build image.toml
+docker run --rm --privileged -v "$PWD:/work" ghcr.io/defrostediceman/crampon:latest build image.toml
 ```
 
 To keep downloaded packages between container builds, mount a volume at the
@@ -37,7 +40,7 @@ cache directory, for example `-v crampon-cache:/root/.cache/crampon`.
 `validate` needs no extra privileges:
 
 ```sh
-podman run --rm -v "$PWD:/work:z" ghcr.io/defrostediceman/crampon:v0.2.0 validate image.toml
+podman run --rm -v "$PWD:/work:z" ghcr.io/defrostediceman/crampon:latest validate image.toml
 ```
 
 ## Why `--privileged`
@@ -54,7 +57,7 @@ does. These narrower options also work with rootless Podman:
 ```sh
 podman run --rm --cap-add SYS_ADMIN --security-opt seccomp=unconfined \
   --security-opt unmask=ALL --security-opt label=disable \
-  -v "$PWD:/work" ghcr.io/defrostediceman/crampon:v0.2.0 build image.toml
+  -v "$PWD:/work" ghcr.io/defrostediceman/crampon:latest build image.toml
 ```
 
 Under rootful Docker, `--privileged` is root on the host, as `sudo crampon`

@@ -3,7 +3,7 @@ set ignore-comments := true
 
 version := `git describe --tags --always --dirty 2>/dev/null || echo dev`
 ldflags := "-s -w -X main.version=" + version
-golangci := "GOTOOLCHAIN=go1.26.11 go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.13.0"
+golangci := "GOTOOLCHAIN=go1.27.4 go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0"
 config := env("CONFIG", "examples/minimal.toml")
 arch := if arch() == "aarch64" { "arm64" } else { "amd64" }
 runtime := env("CONTAINER_RUNTIME", "podman")
