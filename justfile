@@ -76,6 +76,33 @@ validate-version tag:
         done
     fi
 
+[group('release')]
+[positional-arguments]
+verify-tag tag commit: (validate-version tag)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tag=$1 commit=$2
+    object=$(gh api "repos/{{ repo }}/git/ref/tags/$tag" --jq 'select(.object.type == "tag") | .object.sha')
+    [[ -n $object ]] || { echo "::error::$tag is not an annotated tag"; exit 1; }
+    info=$(gh api "repos/{{ repo }}/git/tags/$object")
+    jq -e --arg tag "$tag" --arg commit "$commit" '.tag == $tag and .object.type == "commit" and .object.sha == $commit and .verification.verified == true' <<<"$info" >/dev/null \
+        || { echo "::error::$tag is not a verified signed tag for $commit ($(jq -r '.verification.reason // "unknown"' <<<"$info"))"; exit 1; }
+    git merge-base --is-ancestor "$commit" origin/main || { echo "::error::$tag is not on main"; exit 1; }
+
+[group('release')]
+install-cosign:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case {{ arch }} in
+        amd64) sum=318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6 ;;
+        arm64) sum=bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334 ;;
+    esac
+    tmp=$(mktemp)
+    trap 'rm -f -- "$tmp"' EXIT
+    curl -fsSLo "$tmp" https://github.com/sigstore/cosign/releases/download/v3.1.6/cosign-linux-{{ arch }}
+    echo "$sum  $tmp" | sha256sum --check --quiet
+    sudo install -m 0755 "$tmp" /usr/local/bin/cosign
+
 [group('dev')]
 container: release
     {{ runtime }} build -f Containerfile --build-arg TARGETARCH={{ arch }} -t crampon:dev .
@@ -122,8 +149,18 @@ container-push image:
 
 [group('release')]
 [positional-arguments]
+image-outputs image:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    digest=$({{ just_executable() }} container-digest "$1")
+    [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "no digest for $1" >&2; exit 1; }
+    echo "name=ghcr.io/{{ repo }}" >> "$GITHUB_OUTPUT"
+    echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+[group('release')]
+[positional-arguments]
 container-digest image:
-    @docker buildx imagetools inspect "$1" --raw | sha256sum | awk '{print "sha256:" $$1}'
+    @docker buildx imagetools inspect "$1" --raw | sha256sum | awk '{print "sha256:" $1}'
 
 [group('release')]
 [positional-arguments]
@@ -156,9 +193,14 @@ verify-release-signatures identity:
 
 [group('release')]
 [positional-arguments]
-publish tag:
-    test -f dist/crampon-linux-amd64.sigstore.json -a -f dist/crampon-linux-arm64.sigstore.json -a -f dist/checksums.txt.sigstore.json -a -f "dist/crampon-$1-provenance.sigstore.json"
-    gh release create "$1" dist/crampon-linux-amd64 dist/crampon-linux-amd64.sigstore.json dist/crampon-linux-arm64 dist/crampon-linux-arm64.sigstore.json dist/checksums.txt dist/checksums.txt.sigstore.json "dist/crampon-$1-provenance.sigstore.json" --verify-tag --generate-notes --prerelease
+publish tag commit provenance:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tag=$1 commit=$2
+    cp -- "$3" "dist/crampon-$tag-provenance.sigstore.json"
+    now=$(gh api "repos/{{ repo }}/commits/$tag" --jq .sha)
+    [[ $now == "$commit" ]] || { echo "::error::$tag now names $now, not the $commit that was built"; exit 1; }
+    gh release create "$tag" dist/crampon-linux-{amd64,arm64}{,.sigstore.json} dist/checksums.txt{,.sigstore.json} "dist/crampon-$tag-provenance.sigstore.json" --verify-tag --generate-notes --prerelease
 
 [group('release')]
 [positional-arguments]

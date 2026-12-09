@@ -26,27 +26,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq just golang-go
-      - name: Validate the signed SemVer tag
+      - uses: ./.github/actions/setup
+      - run: just verify-tag "$GITHUB_REF_NAME" "$GITHUB_SHA"
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-        run: |
-          just validate-version "$TAG"
-          tag_object=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq 'select(.object.type == "tag") | .object.sha')
-          [[ -n "$tag_object" ]] || { echo "::error::$TAG is not an annotated tag"; exit 1; }
-          tag=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_object")
-          jq -e --arg tag "$TAG" --arg commit "$GITHUB_SHA" \
-            '.tag == $tag and .object.type == "commit" and .object.sha == $commit and .verification.verified == true' \
-            <<<"$tag" >/dev/null || {
-              reason=$(jq -r '.verification.reason // "unknown"' <<<"$tag")
-              echo "::error::$TAG is not a GitHub-verified signed tag for $GITHUB_SHA ($reason)"
-              exit 1
-            }
-          git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
-            || { echo "::error::$TAG is not on main"; exit 1; }
       - run: just check
-      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - run: just install-cosign
       - run: just sign-release
       - run: just verify-release-signatures "https://github.com/$GITHUB_WORKFLOW_REF"
       - name: Attest release binaries
@@ -54,19 +39,10 @@ jobs:
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
           subject-checksums: dist/checksums.txt
-      - name: Keep the provenance bundle with the release
-        env:
-          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
-          TAG: ${{ github.ref_name }}
-        run: cp -- "$BUNDLE" "dist/crampon-$TAG-provenance.sigstore.json"
-      - name: Publish the unchanged tag
+      - run: just publish "$GITHUB_REF_NAME" "$GITHUB_SHA" "$BUNDLE"
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-        run: |
-          now=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
-          [[ "$now" == "$GITHUB_SHA" ]] || { echo "::error::$TAG now names $now, not the $GITHUB_SHA that was built"; exit 1; }
-          just publish "$TAG"
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
 
   smoke:
     name: smoke test the published release (${{ matrix.runner }})
@@ -113,16 +89,17 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq just
-      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - uses: ./.github/actions/setup
+      - run: just install-cosign
       - run: just container-manifest "$GITHUB_REF_NAME"
         env:
           GH_TOKEN: ${{ github.token }}
       - id: image
-        run: |
-          echo "name=ghcr.io/$GITHUB_REPOSITORY" >> "$GITHUB_OUTPUT"
-          echo "digest=$(just container-digest "ghcr.io/$GITHUB_REPOSITORY:$GITHUB_REF_NAME")" >> "$GITHUB_OUTPUT"
-      - run: just sign-container "${{ steps.image.outputs.name }}" "${{ steps.image.outputs.digest }}"
+        run: just image-outputs "ghcr.io/$GITHUB_REPOSITORY:$GITHUB_REF_NAME"
+      - run: just sign-container "$NAME" "$DIGEST"
+        env:
+          NAME: ${{ steps.image.outputs.name }}
+          DIGEST: ${{ steps.image.outputs.digest }}
       - name: Attest multi-architecture image
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
@@ -137,7 +114,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq just
+      - uses: ./.github/actions/setup
       - run: just promote "$GITHUB_REF_NAME"
         env:
           GH_TOKEN: ${{ github.token }}
