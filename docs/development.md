@@ -51,21 +51,19 @@ repository has once it is public.
 
 ## Releases
 
-A release is made from a signed annotated SemVer tag, without build metadata,
-on a commit that is on `main`. The local GPG or SSH signing key must be
-registered with GitHub so GitHub marks the tag verified:
+A release is made from an annotated SemVer tag, without build metadata, on a
+commit that is on `main`:
 
 ```sh
-git tag -s v0.1.0 -m v0.1.0
+git tag -a v0.1.0 -m v0.1.0
 git push origin v0.1.0
 ```
 
-Do not push the first release tag while the repository is private: GitHub
-artifact attestations on the Free plan are available only to public
-repositories. See GitHub's [artifact attestation documentation][attestations].
+Artifact attestations on GitHub Free need a public repository; see GitHub's
+[artifact attestation documentation][attestations].
 
 Pushing a `vX.Y.Z` or `vX.Y.Z-rc.N` tag runs the release workflow. It rejects
-unsigned, lightweight, non-SemVer, moved, or off-`main` tags before publishing.
+lightweight, non-SemVer, moved, or off-`main` tags before publishing.
 The workflow runs the checks; builds Linux binaries for amd64 and arm64; adds
 keyless Sigstore signatures and SLSA provenance; and smoke-tests the published
 binaries through the action. It also builds, boots, signs and attests a

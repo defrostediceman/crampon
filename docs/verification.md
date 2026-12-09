@@ -5,11 +5,7 @@ short-lived certificate from Sigstore using OpenID Connect; the certificate
 binds each signature to this repository's release workflow and the signature is
 recorded in Sigstore's transparency log.
 
-Release tags themselves are signed annotated Git tags. The maintainer's GPG or
-SSH signing key must be registered with GitHub, and the release workflow accepts
-only tags GitHub marks verified on a commit in `main`. Artifact attestations on
-GitHub Free require the repository to be public, so the first release tag must
-not be pushed before publication.
+The release workflow accepts only annotated SemVer tags on a commit in `main`.
 
 Release binaries also have signed SLSA build provenance. Container images have
 a Cosign signature and registry-hosted provenance for each architecture and the
