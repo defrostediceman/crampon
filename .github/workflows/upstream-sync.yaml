@@ -19,7 +19,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq just golang-go
+      - uses: ./.github/actions/setup
       - run: just upstream-sync
         env:
           GH_TOKEN: ${{ github.token }}

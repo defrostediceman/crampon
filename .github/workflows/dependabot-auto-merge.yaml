@@ -14,7 +14,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.base.sha }}
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq just
+      - uses: ./.github/actions/setup
       - run: just dependabot-merge "$PR"
         env:
           GH_TOKEN: ${{ github.token }}

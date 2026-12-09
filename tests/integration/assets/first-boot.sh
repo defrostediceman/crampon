@@ -18,7 +18,7 @@ rc-service acpid status >/dev/null 2>&1 || fail acpid
 # With no credentials passed, nothing changes.
 if [ -e /etc/init.d/crampon-credentials ]; then
 	rc-service crampon-credentials status >/dev/null 2>&1 || fail "credentials service"
-	# The image name, set by the credentials service: there is no /etc/hostname.
-	[ "$(hostname)" = crampon-full ] && [ ! -e /etc/hostname ] || fail "default hostname"
+	# Without system.hostname, the credentials service sets the image name.
+	if [ -e /etc/hostname ]; then [ "$(hostname)" = "$(cat /etc/hostname)" ]; else [ "$(hostname)" = crampon-full ]; fi || fail hostname
 fi
 echo "CRAMPON-FIRST-BOOT-OK" > /dev/console

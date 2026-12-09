@@ -1,0 +1,19 @@
+name: Setup
+description: Install just and Go.
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        JUST: "1.45.0"
+        JUST_X86_64: dc3f958aaf8c6506dd90426e9b03f86dd15e74a6467ee0e54929f750af3d9e49
+        JUST_AARCH64: e9d629d3903ea2b6b2bbcb569e69d62bc80b0e6adcce280094c8ffb6dbdf83d2
+      run: |
+        machine=$(uname -m)
+        sum=JUST_${machine^^}
+        archive=just-$JUST-$machine-unknown-linux-musl.tar.gz
+        curl -fsSLo "$RUNNER_TEMP/$archive" "https://github.com/casey/just/releases/download/$JUST/$archive"
+        echo "${!sum}  $RUNNER_TEMP/$archive" | sha256sum --check --quiet
+        sudo tar -xzf "$RUNNER_TEMP/$archive" -C /usr/local/bin just
+        command -v go >/dev/null || { sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq golang-go; }
