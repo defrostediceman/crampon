@@ -1,0 +1,8 @@
+/dist/
+/cosign.key
+/image.toml
+*.qcow2
+*.raw
+*.log
+/.superpowers/
+/docs/superpowers/

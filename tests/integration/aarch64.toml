@@ -1,0 +1,11 @@
+# The full integration configuration (full.toml) for aarch64. CI builds it
+# natively on an arm64 runner and cross-architecture on an x86_64 one.
+extends = "full.toml"
+
+[image]
+name = "crampon-aarch64"
+output_dir = "../../dist/crampon-aarch64"
+arch = "aarch64"
+
+[system]
+hostname = "crampon-aarch64"

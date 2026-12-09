@@ -1,0 +1,479 @@
+// Package staging snapshots trusted inputs and renders backend build assets.
+package staging
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+
+	"github.com/defrostediceman/crampon/internal/config"
+)
+
+type Input struct {
+	Kind   string `json:"kind"`
+	Source string `json:"source"`
+	Staged string `json:"-"`
+	SHA256 string `json:"sha256"`
+}
+type Result struct {
+	Root, Skeleton, HookDir, Repositories, GuestScript string
+	Inputs                                             []Input
+}
+
+func Prepare(root string, cfg *config.Config, branch string) (*Result, error) {
+	r := &Result{Root: root, Skeleton: filepath.Join(root, "skeleton"), HookDir: filepath.Join(root, "hook")}
+	for _, d := range []string{r.Skeleton, r.HookDir} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			return nil, err
+		}
+	}
+	for _, f := range cfg.Files {
+		dst := filepath.Join(r.Skeleton, filepath.FromSlash(strings.TrimPrefix(f.Destination, "/")))
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return nil, err
+		}
+		if f.Source != nil {
+			in, err := snapshot(cfg.SourceDir, *f.Source, dst, "file")
+			if err != nil {
+				return nil, err
+			}
+			r.Inputs = append(r.Inputs, in)
+		} else if err := os.WriteFile(dst, []byte(*f.Content), 0o600); err != nil {
+			return nil, err
+		}
+	}
+	for ui, u := range cfg.Users {
+		for ki, p := range u.AuthorizedKeysFiles {
+			dst := filepath.Join(r.HookDir, fmt.Sprintf("key-%d-%d", ui, ki))
+			in, err := snapshot(cfg.SourceDir, p, dst, "authorized_key")
+			if err != nil {
+				return nil, err
+			}
+			r.Inputs = append(r.Inputs, in)
+		}
+	}
+	for i, p := range cfg.Hooks.Build {
+		dst := filepath.Join(r.HookDir, fmt.Sprintf("build-%03d.sh", i))
+		in, err := snapshot(cfg.SourceDir, p, dst, "build_hook")
+		if err != nil {
+			return nil, err
+		}
+		r.Inputs = append(r.Inputs, in)
+		if err := os.Chmod(dst, 0o700); err != nil {
+			return nil, err
+		}
+	}
+	for i, p := range cfg.FirstBoot.Scripts {
+		dst := filepath.Join(r.Skeleton, "usr", "libexec", "crampon", fmt.Sprintf("first-boot-%03d.sh", i))
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return nil, err
+		}
+		in, err := snapshot(cfg.SourceDir, p, dst, "first_boot")
+		if err != nil {
+			return nil, err
+		}
+		r.Inputs = append(r.Inputs, in)
+		if err := os.Chmod(dst, 0o700); err != nil {
+			return nil, err
+		}
+	}
+	if len(cfg.FirstBoot.Scripts) > 0 {
+		if err := stageFirstBoot(r.Skeleton, cfg, r.Inputs); err != nil {
+			return nil, err
+		}
+	}
+	services := map[string]string{}
+	if cfg.System.GrowRoot {
+		services["crampon-growroot"] = growRootService
+	}
+	if cfg.ImportsCredentials() {
+		services["crampon-credentials"] = credentialsService(cfg)
+		if cfg.SSH.Enabled {
+			services["crampon-vsock-ssh"] = vsockSSHService
+		}
+	}
+	for name, body := range services {
+		if err := os.MkdirAll(filepath.Join(r.Skeleton, "etc", "init.d"), 0o755); err != nil {
+			return nil, err
+		}
+		if err := os.WriteFile(filepath.Join(r.Skeleton, "etc", "init.d", name), []byte(body), 0o755); err != nil {
+			return nil, err
+		}
+	}
+	r.Repositories = filepath.Join(root, "repositories")
+	var repos strings.Builder
+	for _, name := range cfg.Alpine.Repositories {
+		fmt.Fprintf(&repos, "%s/%s/%s\n", strings.TrimSuffix(cfg.Alpine.Mirror, "/"), branch, name)
+	}
+	if err := os.WriteFile(r.Repositories, []byte(repos.String()), 0o600); err != nil {
+		return nil, err
+	}
+	r.GuestScript = filepath.Join(r.HookDir, "configure.sh")
+	if err := os.WriteFile(r.GuestScript, []byte(renderGuestScript(cfg)), 0o700); err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
+func snapshot(base, source, dest, kind string) (Input, error) {
+	in, err := config.OpenInput(base, source)
+	if err != nil {
+		return Input{}, fmt.Errorf("snapshot: %w", err)
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return Input{}, err
+	}
+	h := sha256.New()
+	_, copyErr := io.Copy(io.MultiWriter(out, h), in)
+	closeErr := out.Close()
+	if copyErr != nil {
+		return Input{}, copyErr
+	}
+	if closeErr != nil {
+		return Input{}, closeErr
+	}
+	return Input{Kind: kind, Source: source, Staged: dest, SHA256: hex.EncodeToString(h.Sum(nil))}, nil
+}
+
+func sh(v string) string { return "'" + strings.ReplaceAll(v, "'", "'\\''") + "'" }
+func renderGuestScript(c *config.Config) string {
+	var b strings.Builder
+	b.WriteString("#!/bin/sh\nset -eu\n")
+	for _, u := range c.Users {
+		password := rand.Text()
+		// busybox adduser -G also lists the user as a member of its own
+		// primary group; delgroup removes only that redundant membership.
+		fmt.Fprintf(&b, "addgroup -g %d %s\nadduser -D -u %d -G %s -h %s -s %s %s\ndelgroup %s %s\nprintf '%%s:%%s\\n' %s %s | chpasswd\n", u.GID, sh(u.Name), u.UID, sh(u.Name), sh(u.Home), sh(u.Shell), sh(u.Name), sh(u.Name), sh(u.Name), sh(u.Name), sh(password))
+		for _, dir := range homeDirs(c, u) {
+			fmt.Fprintf(&b, "chown %d:%d %s\n", u.UID, u.GID, sh(dir))
+		}
+		for _, g := range u.Groups {
+			fmt.Fprintf(&b, "addgroup %s %s\n", sh(u.Name), sh(g))
+		}
+	}
+	for i, u := range c.Users {
+		if len(u.AuthorizedKeysFiles) == 0 {
+			continue
+		}
+		fmt.Fprintf(&b, "install -d -m 0700 -o %d -g %d %s/.ssh\n: > %s/.ssh/authorized_keys\n", u.UID, u.GID, sh(u.Home), sh(u.Home))
+		for k := range u.AuthorizedKeysFiles {
+			fmt.Fprintf(&b, "cat /mnt/key-%d-%d >> %s/.ssh/authorized_keys\nprintf '\\n' >> %s/.ssh/authorized_keys\n", i, k, sh(u.Home), sh(u.Home))
+		}
+		fmt.Fprintf(&b, "chown %d:%d %s/.ssh/authorized_keys\nchmod 0600 %s/.ssh/authorized_keys\n", u.UID, u.GID, sh(u.Home), sh(u.Home))
+	}
+	if c.ImportsCredentials() && c.System.HostnameDefault {
+		// The credentials service sets the hostname.
+		b.WriteString("rm -f /etc/hostname\n")
+	} else {
+		fmt.Fprintf(&b, "printf '%%s\\n' %s > /etc/hostname\n", sh(c.System.Hostname))
+	}
+	if c.System.Timezone != "UTC" {
+		fmt.Fprintf(&b, "ln -sf %s /etc/localtime\nprintf '%%s\\n' %s > /etc/timezone\n", sh("/usr/share/zoneinfo/"+c.System.Timezone), sh(c.System.Timezone))
+	}
+	b.WriteString(renderNetwork(c))
+	if c.SSH.Enabled {
+		fmt.Fprintf(&b, "cat > /etc/ssh/sshd_config.d/50-crampon.conf <<'EOF'\nPort %d\nPermitRootLogin no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\n", c.SSH.Port)
+		if c.ImportsCredentials() {
+			b.WriteString("Match User root\n\tPermitRootLogin prohibit-password\n\tAuthorizedKeysFile " + credentialsDir + "/ssh.authorized_keys.root " + credentialsDir + "/ssh.ephemeral-authorized_keys-all\n")
+		}
+		b.WriteString("EOF\n")
+	}
+	if len(c.FirstBoot.Scripts) > 0 {
+		b.WriteString("chmod 0700 /usr/libexec/crampon/first-boot-runner /usr/libexec/crampon/first-boot-*.sh\nchmod 0755 /etc/init.d/crampon-first-boot\nrc-update add crampon-first-boot default\n")
+	}
+	for _, f := range c.Files {
+		fmt.Fprintf(&b, "chown %d:%d %s\nchmod %s %s\n", f.UID, f.GID, sh(f.Destination), f.Mode, sh(f.Destination))
+	}
+	for _, s := range c.Services.Boot {
+		fmt.Fprintf(&b, "rc-update add %s boot\n", sh(s))
+	}
+	for _, s := range c.Services.Default {
+		fmt.Fprintf(&b, "rc-update add %s default\n", sh(s))
+	}
+	if c.Network.Mode != "none" {
+		b.WriteString("rc-update add networking boot\n")
+	}
+	if c.SSH.Enabled {
+		b.WriteString("rc-update add sshd default\n")
+	}
+	if c.System.GrowRoot {
+		b.WriteString("rc-update add crampon-growroot boot\n")
+	}
+	if c.ImportsCredentials() {
+		b.WriteString("rc-update add crampon-credentials boot\n")
+		if c.SSH.Enabled {
+			b.WriteString("rc-update add crampon-vsock-ssh default\n")
+		}
+	}
+	if !c.IsContainer() {
+		// The hypervisor's shutdown request is an ACPI power button press.
+		b.WriteString("rc-update add acpid default\n")
+	}
+	switch c.Cloud.Init {
+	case "tiny-cloud":
+		// Each provider package names itself in tiny-cloud.conf; with several,
+		// tiny-cloud detects the cloud at boot.
+		cloud := "auto"
+		if len(c.Cloud.Providers) == 1 {
+			cloud = c.Cloud.Providers[0]
+		}
+		fmt.Fprintf(&b, "sed -i '/^CLOUD=/d' /etc/tiny-cloud.conf\necho CLOUD=%s >> /etc/tiny-cloud.conf\ntiny-cloud --enable\n", cloud)
+	case "cloud-init":
+		b.WriteString("setup-cloud-init\n")
+	}
+	for i := range c.Hooks.Build {
+		// The backend kills anything a hook leaves running before it unmounts.
+		fmt.Fprintf(&b, "timeout -k 5 %d /bin/sh /mnt/build-%03d.sh || { echo 'Crampon: build hook %d failed or timed out' >&2; exit 1; }\n", c.Hooks.TimeoutSeconds, i, i)
+	}
+	b.WriteString(renderResolvConf(c))
+	// As in Alpine's own cloud and container images, root has no empty
+	// password: it is locked unless a build hook set one. Console autologin
+	// (boot.console_autologin) does not need it.
+	b.WriteString("sed -i 's/^root::/root:*:/' /etc/shadow\n")
+	if c.IsContainer() {
+		// A container image has no root partition, kernel or boot loader.
+		b.WriteString("root_uuid=\n")
+	} else {
+		// The backend installs GRUB with the same command line; grub-mkconfig
+		// in the running guest reads it from /etc/default/grub on kernel
+		// upgrades.
+		b.WriteString("root_uuid=$(awk '$2 == \"/\" { sub(/^UUID=/, \"\", $1); print $1; exit }' /etc/fstab)\n[ -n \"$root_uuid\" ] || { echo 'Crampon: root UUID missing from /etc/fstab' >&2; exit 1; }\n")
+		fmt.Fprintf(&b, "printf 'GRUB_TIMEOUT=1\\nGRUB_DISABLE_OS_PROBER=true\\nGRUB_CMDLINE_LINUX_DEFAULT=\"root=UUID=%%s %s\"\\n' \"$root_uuid\" > /etc/default/grub\n", c.KernelArgs())
+	}
+	b.WriteString("echo 'Crampon: recording guest metadata'\napk --no-network --repositories-file /dev/null info -v > /mnt/packages.txt\nuname_kernel=$(ls /lib/modules 2>/dev/null | head -n1)\nprintf '{\"kernel_release\":\"%s\",\"root_uuid\":\"%s\"}\\n' \"$uname_kernel\" \"$root_uuid\" > /mnt/guest-report.json\nrm -f /etc/ssh/ssh_host_* /var/lib/dhcpcd/*.lease /var/lib/misc/random-seed\n")
+	return b.String()
+}
+
+// homeDirs returns the user's home and every directory the skeleton creates
+// beneath it for configured files. The skeleton is copied in as root before
+// the user exists, so these would otherwise stay root-owned.
+func homeDirs(c *config.Config, u config.User) []string {
+	dirs, seen := []string{u.Home}, map[string]bool{u.Home: true}
+	for _, f := range c.Files {
+		if !strings.HasPrefix(f.Destination, u.Home+"/") {
+			continue
+		}
+		for d := path.Dir(f.Destination); !seen[d]; d = path.Dir(d) {
+			seen[d] = true
+			dirs = append(dirs, d)
+		}
+	}
+	return dirs
+}
+
+func renderNetwork(c *config.Config) string {
+	var b strings.Builder
+	b.WriteString("cat > /etc/network/interfaces <<'EOF'\nauto lo\niface lo inet loopback\n")
+	switch c.Network.Mode {
+	case "dhcp":
+		fmt.Fprintf(&b, "auto %s\niface %s inet dhcp\n", c.Network.Interface, c.Network.Interface)
+	case "static":
+		fmt.Fprintf(&b, "auto %s\niface %s inet static\n  address %s\n", c.Network.Interface, c.Network.Interface, c.Network.Address)
+		if c.Network.Gateway != "" {
+			fmt.Fprintf(&b, "  gateway %s\n", c.Network.Gateway)
+		}
+	}
+	b.WriteString("EOF\n")
+	return b.String()
+}
+
+// renderResolvConf writes the configured name servers. It runs after the
+// build hooks, which keep the build host's resolver until then: the image's
+// servers (such as 10.0.2.3 under QEMU) are rarely reachable during a build.
+func renderResolvConf(c *config.Config) string {
+	if c.Network.Mode != "static" || len(c.Network.DNS) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("cat > /etc/resolv.conf <<'EOF'\n")
+	for _, d := range c.Network.DNS {
+		fmt.Fprintf(&b, "nameserver %s\n", d)
+	}
+	b.WriteString("EOF\n")
+	return b.String()
+}
+
+func stageFirstBoot(root string, cfg *config.Config, inputs []Input) error {
+	libexec := filepath.Join(root, "usr", "libexec", "crampon")
+	initDir := filepath.Join(root, "etc", "init.d")
+	if err := os.MkdirAll(initDir, 0o755); err != nil {
+		return err
+	}
+	var runner strings.Builder
+	runner.WriteString("#!/bin/sh\nset -eu\nstate=/var/lib/crampon/first-boot\nlog=/var/log/crampon-first-boot.log\ninstall -d -m 0700 \"$state\"\ntouch \"$log\"\nchmod 0600 \"$log\"\n")
+	index := 0
+	for _, in := range inputs {
+		if in.Kind != "first_boot" {
+			continue
+		}
+		marker := fmt.Sprintf("%03d-%s", index, in.SHA256)
+		script := fmt.Sprintf("/usr/libexec/crampon/first-boot-%03d.sh", index)
+		fmt.Fprintf(&runner, "if [ ! -e \"$state/%s\" ]; then\n  if timeout -k 5 %d /bin/sh %s >>\"$log\" 2>&1; then\n    tmp=\"$state/.%s.$$\"\n    : > \"$tmp\"\n    mv \"$tmp\" \"$state/%s\"\n  else\n    echo 'first-boot script %d failed; retrying next boot' >>\"$log\"\n    exit 1\n  fi\nfi\n", marker, cfg.FirstBoot.TimeoutSeconds, sh(script), marker, marker, index)
+		index++
+	}
+	if err := os.WriteFile(filepath.Join(libexec, "first-boot-runner"), []byte(runner.String()), 0o700); err != nil {
+		return err
+	}
+	depend := "\tafter localmount\n"
+	if cfg.FirstBoot.NeedsNetwork {
+		depend = "\tneed net\n\tafter localmount\n"
+	}
+	service := "#!/sbin/openrc-run\nname=\"Crampon first boot\"\ncommand=/usr/libexec/crampon/first-boot-runner\ncommand_background=no\n\ndepend() {\n" + depend + "}\n"
+	return os.WriteFile(filepath.Join(initDir, "crampon-first-boot"), []byte(service), 0o755)
+}
+
+// growRootService grows the root partition to the end of its disk and the
+// ext4 file system to fill it, online, at every boot; growpart reports
+// NOCHANGE once there is nothing to grow.
+const growRootService = `#!/sbin/openrc-run
+description="Grow the root partition and file system to fill the disk"
+
+depend() {
+	need root
+	before localmount
+}
+
+start() {
+	ebegin "Growing the root file system"
+	# The device mounted at /, by its device number: a UUID could also
+	# match another attached copy of the image.
+	sys=$(readlink -f "/sys/dev/block/$(mountpoint -d /)")
+	name=$(basename "$sys")
+	root=/dev/$name
+	if [ ! -r "$sys/partition" ] || [ ! -b "$root" ]; then
+		eend 1 "cannot find the root partition"
+		return 1
+	fi
+	part=$(cat "$sys/partition")
+	disk=/dev/$(basename "$(dirname "$sys")")
+	out=$(growpart "$disk" "$part" 2>&1)
+	case $? in
+		0) resize2fs "$root" >/dev/null 2>&1 ;;
+		1) case "$out" in NOCHANGE*) ;; *) eend 1 "$out"; return 1 ;; esac ;;
+		*) eend 1 "$out"; return 1 ;;
+	esac
+	eend $?
+}
+`
+
+const credentialsDir = "/run/credentials/@system"
+
+// credentialsService imports the systemd credentials in SMBIOS type 11
+// ("io.systemd.credential:NAME=VALUE", or ".binary:" with base64).
+func credentialsService(c *config.Config) string {
+	return `#!/sbin/openrc-run
+description="Import the hypervisor's systemd credentials"
+
+depend() {
+	after localmount bootmisc hostname sysctl
+	before net sshd crampon-first-boot
+}
+
+# tmpfiles writes the files in a tmpfiles.d file as systemd-tmpfiles does,
+# for types f and f+ owned by root; it logs and skips other lines.
+tmpfiles() {
+	while read -r type path mode user group age arg || [ -n "$type" ]; do
+		case $type in
+			""|\#*) continue ;;
+			f|f+|f~|f+~) ;;
+			*) ewarn "tmpfiles.extra: $path: type $type is not supported"; continue ;;
+		esac
+		case $path in
+			*/) ewarn "tmpfiles.extra: $path: not a file path"; continue ;;
+			/*) ;;
+			*) ewarn "tmpfiles.extra: $path: not an absolute path"; continue ;;
+		esac
+		case $mode in
+			[0-7][0-7][0-7]|[0-7][0-7][0-7][0-7]) ;;
+			*) ewarn "tmpfiles.extra: $path: mode $mode is not supported"; continue ;;
+		esac
+		if [ "$user" != root ] || [ "$group" != root ]; then
+			ewarn "tmpfiles.extra: $path: only root ownership is supported"
+			continue
+		fi
+		case $type in f|f~) if [ -e "$path" ] || [ -L "$path" ]; then continue; fi ;; esac
+		if [ -d "$path" ] && [ ! -L "$path" ]; then
+			ewarn "tmpfiles.extra: $path: is a directory"
+			continue
+		fi
+		[ "$arg" != - ] || arg=
+		parent=${path%/*}
+		parent=${parent:-/}
+		if ! mkdir -p "$parent" || ! tmp=$(mktemp "$parent/.crampon-XXXXXX"); then
+			ewarn "tmpfiles.extra: $path: cannot create"
+			continue
+		fi
+		# A symlink is removed first: mv would move into its target directory.
+		if ! { case $type in *~) printf '%s' "$arg" | base64 -d 2>/dev/null ;; *) printf '%s' "$arg" ;; esac > "$tmp" &&
+			chown root:root "$tmp" && chmod "$mode" "$tmp" &&
+			{ [ ! -L "$path" ] || rm -f "$path"; } && mv -f "$tmp" "$path"; }; then
+			rm -f "$tmp"
+			ewarn "tmpfiles.extra: $path: not written"
+		fi
+	done < "$1"
+}
+
+start() {
+	ebegin "Importing hypervisor credentials"
+	umask 077
+	dir=` + credentialsDir + `
+	rm -rf "$dir"
+	mkdir -p "$dir"
+	for raw in /sys/firmware/dmi/entries/11-*/raw; do
+		[ -r "$raw" ] || continue
+		# The strings follow the formatted area, whose length is the second byte.
+		len=$(od -An -j1 -N1 -tu1 "$raw" | tr -d ' ')
+		tail -c "+$((len + 1))" "$raw" | tr '\0' '\n' | while IFS= read -r s; do
+			case $s in
+				io.systemd.credential:*=*) decode=cat ;;
+				io.systemd.credential.binary:*=*) decode="base64 -d" ;;
+				*) continue ;;
+			esac
+			s=${s#*:}
+			name=${s%%=*}
+			case $name in ""|.|..|*[!A-Za-z0-9_.@-]*) continue ;; esac
+			printf '%s' "${s#*=}" | $decode > "$dir/$name" 2>/dev/null || rm -f "$dir/$name"
+		done
+	done
+	if [ ! -s /etc/hostname ]; then
+		name=$(cat "$dir/system.hostname" 2>/dev/null)
+		hostname "${name:-` + c.System.Hostname + `}"
+	fi
+	[ -s "$dir/tmpfiles.extra" ] && (umask 022 && tmpfiles "$dir/tmpfiles.extra")
+	[ -s "$dir/sysctl.extra" ] && sysctl -p "$dir/sysctl.extra" >/dev/null
+	eend 0
+}
+`
+}
+
+// vsockSSHService serves sshd on vsock port 22, where spawnah exec and
+// systemd-ssh-proxy connect; OpenSSH cannot listen on vsock itself.
+const vsockSSHService = `#!/sbin/openrc-run
+description="SSH on vsock port 22"
+command=/usr/bin/socat
+command_args="VSOCK-LISTEN:22,fork EXEC:'/usr/sbin/sshd -i'"
+command_background=yes
+pidfile=/run/$RC_SVCNAME.pid
+
+depend() {
+	need sshd
+}
+
+start() {
+	# 0x0013 is a virtio socket device.
+	if ! grep -qsx 0x0013 /sys/bus/virtio/devices/*/device; then
+		einfo "No vsock device"
+		return 0
+	fi
+	modprobe -q vmw_vsock_virtio_transport
+	default_start
+}
+`

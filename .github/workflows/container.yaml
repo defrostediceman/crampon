@@ -1,0 +1,63 @@
+name: Container
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: A release tag, or "source" to build from this checkout.
+        type: string
+        default: source
+      push:
+        description: Push the tested image to ghcr.io as <version>-<arch>.
+        type: boolean
+        default: false
+
+env:
+  GOTOOLCHAIN: auto
+  CONTAINER_RUNTIME: docker
+
+jobs:
+  container:
+    name: container build & boot (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+            config: tests/integration/full.toml
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            config: tests/integration/aarch64.toml
+    env:
+      IMAGE: ${{ inputs.push && format('ghcr.io/{0}:{1}-{2}', github.repository, inputs.version, matrix.arch) || 'crampon:ci' }}
+      VERSION: ${{ inputs.version }}
+      ARCH: ${{ matrix.arch }}
+      CONFIG: ${{ matrix.config }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq just golang-go
+      - run: just container-image "$IMAGE" "$VERSION" "$ARCH"
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: just container-test "$IMAGE" "$CONFIG"
+      - if: inputs.push
+        id: push
+        run: just container-push "$IMAGE"
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - if: inputs.push
+        id: image
+        run: |
+          echo "name=ghcr.io/$GITHUB_REPOSITORY" >> "$GITHUB_OUTPUT"
+          echo "digest=$(just container-digest "$IMAGE")" >> "$GITHUB_OUTPUT"
+      - if: inputs.push
+        name: Attest architecture image
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-name: ${{ steps.image.outputs.name }}
+          subject-digest: ${{ steps.image.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false

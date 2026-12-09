@@ -1,0 +1,18 @@
+# Integration test configuration: an image initialised by tiny-cloud. The boot test
+# attaches tests/integration/cloud as a NoCloud seed, whose user-data script
+# prints CRAMPON-CLOUD-OK and the hostname it set.
+schema_version = 1
+
+[image]
+name = "crampon-tiny-cloud"
+output_dir = "../../dist/crampon-tiny-cloud"
+
+[alpine]
+branch = "v3.25"
+repositories = ["main", "community"]
+
+[boot]
+serial_console = true
+
+[cloud]
+init = "tiny-cloud"

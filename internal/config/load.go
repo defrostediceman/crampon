@@ -1,0 +1,706 @@
+// Package config loads and validates Crampon's versioned TOML schema.
+package config
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+	"unicode"
+
+	"github.com/pelletier/go-toml/v2"
+)
+
+var (
+	nameRE    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+	hostRE    = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`)
+	packageRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9+_.-]*(?:=[A-Za-z0-9][A-Za-z0-9+_.~-]*-r[0-9]+)?$`)
+	branchRE  = regexp.MustCompile(`^v[0-9]+\.[0-9]+$`)
+	// Alpine's kernel packages; other linux-* packages (linux-firmware-*,
+	// linux-pam, linux-headers) are ordinary packages.
+	kernelPackageRE = regexp.MustCompile(`^linux-(virt|lts|stable|edge|rpi[0-9]*)$`)
+	versionRE       = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9+_.~-]*-r[0-9]+$`)
+	reservedPaths   = []string{"/boot", "/dev", "/proc", "/run", "/sys", "/mnt", "/etc/apk", "/etc/passwd", "/etc/group", "/etc/shadow", "/etc/hostname", "/etc/network", "/etc/ssh", "/etc/localtime", "/etc/timezone", "/etc/alpine-release", "/etc/default/grub", "/etc/update-grub.conf", "/etc/init.d/crampon-first-boot", "/etc/init.d/crampon-growroot", "/etc/init.d/crampon-credentials", "/usr/libexec/crampon", "/var/lib/crampon"}
+)
+
+// DefaultMirror is the Alpine mirror used unless alpine.mirror names another.
+const DefaultMirror = "https://dl-cdn.alpinelinux.org/alpine"
+
+// ImageFormats are the image formats Crampon writes: qcow2 and raw for
+// QEMU/KVM, vmdk for VMware, vhdx for Hyper-V, vhd (fixed size) for Azure, vdi
+// for VirtualBox, and oci, a container image.
+var ImageFormats = []string{"qcow2", "raw", "vmdk", "vhdx", "vhd", "vdi", "oci"}
+
+// IsContainer reports whether the configuration builds an OCI container
+// image (a root file system without kernel, boot loader or disk).
+func (c *Config) IsContainer() bool { return c.Image.Format == "oci" }
+
+// ImportsCredentials reports whether the image imports the hypervisor's
+// credentials (system.import_credentials).
+func (c *Config) ImportsCredentials() bool {
+	return c.System.ImportCredentials != nil && *c.System.ImportCredentials
+}
+
+// TinyCloudProviders are the clouds Alpine's tiny-cloud supports.
+var TinyCloudProviders = []string{"aws", "azure", "digitalocean", "gcp", "hetzner", "incus", "nocloud", "oci", "scaleway"}
+
+// Guest IDs are limited to the 65536 IDs a rootless build maps; ordinary users
+// also stay below nobody (65534).
+const (
+	maxUserID = 65533
+	maxFileID = 65535
+)
+
+// Load loads and validates the configuration at path.
+func Load(path string) (*Config, error) { return LoadWith(path, nil) }
+
+// LoadWith loads the configuration at path with the files it extends and the
+// given "table.key=value" overrides applied (see compose).
+func LoadWith(path string, overrides []string) (*Config, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, fmt.Errorf("resolve config path: %w", err)
+	}
+	b, err := os.ReadFile(abs)
+	if err != nil {
+		return nil, fmt.Errorf("read config: %w", err)
+	}
+	files := []string{filepath.Base(abs)}
+	if len(overrides) > 0 || extends(b) {
+		if b, files, err = compose(abs, b, overrides); err != nil {
+			return nil, err
+		}
+	}
+	var cfg Config
+	decoder := toml.NewDecoder(bytes.NewReader(b))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&cfg); err != nil {
+		return nil, fmt.Errorf("decode TOML: %w", err)
+	}
+	sum := sha256.Sum256(b)
+	cfg.SourcePath, cfg.SourceDir, cfg.SourceSHA256 = abs, filepath.Dir(abs), hex.EncodeToString(sum[:])
+	cfg.SourceFiles, cfg.Overrides = files, append([]string(nil), overrides...)
+	applyDefaults(&cfg)
+	if err := validate(&cfg); err != nil {
+		return nil, err
+	}
+	return &cfg, nil
+}
+
+func applyDefaults(c *Config) {
+	if c.Image.OutputDir == "" && c.Image.Name != "" {
+		c.Image.OutputDir = filepath.Join("dist", c.Image.Name)
+	}
+	if c.Cloud.Init == "" {
+		c.Cloud.Init = "none"
+	}
+	if c.System.ImportCredentials == nil {
+		v := !c.IsContainer()
+		c.System.ImportCredentials = &v
+	}
+	if c.IsContainer() {
+		if c.Container.Tag == "" {
+			c.Container.Tag = "latest"
+		}
+		if len(c.Container.Cmd) == 0 && len(c.Container.Entrypoint) == 0 {
+			c.Container.Cmd = []string{"/bin/sh"}
+		}
+	}
+	if c.Cloud.Init == "tiny-cloud" && len(c.Cloud.Providers) == 0 {
+		c.Cloud.Providers = append([]string(nil), TinyCloudProviders...)
+	}
+	if c.Image.Format == "" {
+		c.Image.Format = "qcow2"
+	}
+	if c.Image.Size == "" {
+		c.Image.Size = "2GiB"
+	}
+	if c.Image.Arch == "" {
+		c.Image.Arch = "x86_64"
+	}
+	if c.Alpine.Mirror == "" {
+		c.Alpine.Mirror = DefaultMirror
+	}
+	if c.Alpine.Repositories == nil {
+		c.Alpine.Repositories = []string{"main"}
+	}
+	if c.Kernel.Flavour == "" {
+		c.Kernel.Flavour = "virt"
+	}
+	if c.Kernel.Version == "" {
+		c.Kernel.Version = "latest"
+	}
+	if c.Kernel.InitramfsFeatures == nil {
+		c.Kernel.InitramfsFeatures = []string{"scsi", "virtio"}
+	}
+	if c.Boot.Mode == "" {
+		c.Boot.Mode = "uefi"
+	}
+	if c.Boot.Loader == "" {
+		c.Boot.Loader = "grub"
+	}
+	if c.System.Hostname == "" && hostRE.MatchString(c.Image.Name) {
+		c.System.Hostname = c.Image.Name
+		c.System.HostnameDefault = true
+	}
+	if c.System.Timezone == "" {
+		c.System.Timezone = "UTC"
+	}
+	if c.Network.Mode == "" {
+		c.Network.Mode = "dhcp"
+	}
+	if c.Network.Interface == "" {
+		c.Network.Interface = "eth0"
+	}
+	if c.SSH.Port == 0 {
+		c.SSH.Port = 22
+	}
+	if c.Hooks.TimeoutSeconds == 0 {
+		c.Hooks.TimeoutSeconds = 300
+	}
+	if c.FirstBoot.TimeoutSeconds == 0 {
+		c.FirstBoot.TimeoutSeconds = 120
+	}
+	for i := range c.Users {
+		if c.Users[i].GID == 0 {
+			c.Users[i].GID = c.Users[i].UID
+		}
+		if c.Users[i].Home == "" {
+			c.Users[i].Home = "/home/" + c.Users[i].Name
+		}
+		if c.Users[i].Shell == "" {
+			c.Users[i].Shell = "/bin/ash"
+		}
+	}
+	for i := range c.Files {
+		if c.Files[i].Mode == "" {
+			c.Files[i].Mode = "0644"
+		}
+	}
+	if !filepath.IsAbs(c.Image.OutputDir) {
+		c.Image.OutputDir = filepath.Join(c.SourceDir, c.Image.OutputDir)
+	}
+	c.Image.OutputDir = filepath.Clean(c.Image.OutputDir)
+}
+
+func validate(c *Config) error {
+	var errs []error
+	add := func(f string, a ...any) { errs = append(errs, fmt.Errorf(f, a...)) }
+	if c.SchemaVersion != 1 {
+		add("schema_version: expected 1")
+	}
+	if !nameRE.MatchString(c.Image.Name) || c.Image.Name == "." || c.Image.Name == ".." {
+		add("image.name: must be filename-safe")
+	}
+	if strings.ContainsFunc(c.Image.OutputDir, unicode.IsControl) {
+		add("image.output_dir: must not contain control characters")
+	}
+	if !slices.Contains(ImageFormats, c.Image.Format) {
+		add("image.format: must be one of %s", strings.Join(ImageFormats, ", "))
+	}
+	if _, ok := serialPorts[c.Image.Arch]; !ok {
+		add("image.arch: must be x86_64 or aarch64")
+	}
+	if n, err := ParseSize(c.Image.Size); err != nil {
+		add("image.size: %v", err)
+	} else if n < 1<<30 {
+		add("image.size: must be at least 1GiB")
+	} else if n%512 != 0 {
+		add("image.size: must be a multiple of 512 bytes")
+	} else if c.Image.Format == "vhd" && n%(1<<20) != 0 {
+		add("image.size: a vhd image must be a multiple of 1MiB")
+	}
+	if c.Alpine.Branch != "latest-stable" && c.Alpine.Branch != "edge" && !branchRE.MatchString(c.Alpine.Branch) {
+		add("alpine.branch: expected v<major>.<minor>, latest-stable, or edge")
+	}
+	if u, err := url.Parse(c.Alpine.Mirror); err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		add("alpine.mirror: must be an HTTPS base URL without credentials, query, or fragment")
+	}
+	validateRepositories(c, add)
+	validateCloud(c, add)
+	validateContainer(c, add)
+	validatePackages(c, add)
+	if c.Kernel.Flavour != "virt" && c.Kernel.Flavour != "lts" && c.Kernel.Flavour != "stable" {
+		add("kernel.flavour: must be virt, lts, or stable")
+	}
+	if c.Boot.ConsoleAutologin && len(c.Consoles()) == 0 {
+		add("boot.console_autologin: needs boot.serial_console or boot.virtio_console")
+	}
+	// The kernel opens its console before any module loads, and only the virt
+	// kernel builds the virtio console in (lts and stable have it as a module).
+	if c.Boot.VirtioConsole && c.Kernel.Flavour != "virt" {
+		add("boot.virtio_console: needs kernel.flavour = \"virt\"")
+	}
+	if c.Kernel.Version != "latest" && !versionRE.MatchString(c.Kernel.Version) {
+		add("kernel.version: must be latest or an exact APK version ending in -rN")
+	}
+	for _, f := range c.Kernel.InitramfsFeatures {
+		if !nameRE.MatchString(f) {
+			add("kernel.initramfs_features: malformed feature %q", f)
+		}
+	}
+	if c.Boot.Mode != "uefi" {
+		add("boot.mode: only uefi is supported")
+	}
+	if c.Boot.Loader != "grub" {
+		add("boot.loader: only grub is supported")
+	}
+	if !hostRE.MatchString(c.System.Hostname) {
+		add("system.hostname: invalid short hostname")
+	}
+	if c.System.Timezone == "Local" || strings.HasPrefix(c.System.Timezone, "/") || strings.Contains(c.System.Timezone, "..") {
+		add("system.timezone: invalid timezone name")
+	} else if _, err := time.LoadLocation(c.System.Timezone); err != nil {
+		add("system.timezone: unknown timezone %q", c.System.Timezone)
+	}
+	if c.SSH.Port < 1 || c.SSH.Port > 65535 {
+		add("ssh.port: must be 1-65535")
+	}
+	validateNetwork(c, add)
+	validateUsers(c, add)
+	validateFiles(c, add)
+	for i, p := range c.Hooks.Build {
+		if err := validateInput(c.SourceDir, p); err != nil {
+			add("hooks.build[%d]: %v", i, err)
+		}
+	}
+	for i, p := range c.FirstBoot.Scripts {
+		if err := validateInput(c.SourceDir, p); err != nil {
+			add("first_boot.scripts[%d]: %v", i, err)
+		}
+	}
+	if c.Network.Mode == "none" && c.FirstBoot.NeedsNetwork {
+		add("first_boot.needs_network: incompatible with network.mode=none")
+	}
+	if c.Hooks.TimeoutSeconds < 1 || c.FirstBoot.TimeoutSeconds < 1 {
+		add("hook timeouts must be positive")
+	}
+	return errors.Join(errs...)
+}
+
+func validateRepositories(c *Config, add func(string, ...any)) {
+	seen := map[string]bool{}
+	for _, r := range c.Alpine.Repositories {
+		if seen[r] {
+			add("alpine.repositories: duplicate %q", r)
+		}
+		seen[r] = true
+		if r != "main" && r != "community" && (r != "testing" || c.Alpine.Branch != "edge") {
+			add("alpine.repositories: unsupported repository %q", r)
+		}
+	}
+	if !seen["main"] {
+		add("alpine.repositories: main is required")
+	}
+	if c.System.GrowRoot && !seen["community"] {
+		add("system.grow_root: needs the community repository (cloud-utils-growpart)")
+	}
+}
+
+var (
+	ociTagRE  = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
+	ociNameRE = regexp.MustCompile(`^[a-z0-9]+([._-][a-z0-9]+)*$`)
+	envRE     = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+	ociUserRE = regexp.MustCompile(`^[a-z_][a-z0-9_-]*\$?(:[a-z_][a-z0-9_-]*)?$|^[0-9]+(:[0-9]+)?$`)
+)
+
+// validateContainer checks [container], which only an OCI image has, and
+// rejects what only a bootable disk has.
+func validateContainer(c *Config, add func(string, ...any)) {
+	if !c.IsContainer() {
+		ct := c.Container
+		if ct.Tag != "" || ct.WorkingDir != "" || ct.User != "" || len(ct.Cmd)+len(ct.Entrypoint)+len(ct.Env) > 0 {
+			add("container: only for image.format = \"oci\"")
+		}
+		return
+	}
+	for name, set := range map[string]bool{
+		"boot.serial_console":       c.Boot.SerialConsole,
+		"boot.virtio_console":       c.Boot.VirtioConsole,
+		"boot.console_autologin":    c.Boot.ConsoleAutologin,
+		"system.grow_root":          c.System.GrowRoot,
+		"system.import_credentials": c.ImportsCredentials(),
+		"cloud.init":                c.Cloud.Init != "none",
+	} {
+		if set {
+			add("%s: an OCI image has no boot; remove it", name)
+		}
+	}
+	if !ociNameRE.MatchString(c.Image.Name) {
+		add("image.name: an OCI image name is lowercase letters, digits and . _ -")
+	}
+	if !ociTagRE.MatchString(c.Container.Tag) {
+		add("container.tag: %q is not a valid image tag", c.Container.Tag)
+	}
+	for _, e := range c.Container.Env {
+		if !envRE.MatchString(e) {
+			add("container.env: %q is not KEY=value", e)
+		}
+	}
+	if u := c.Container.User; u != "" && !ociUserRE.MatchString(u) {
+		add("container.user: %q is not a user, uid or user:group", u)
+	}
+	if c.Container.WorkingDir != "" && !cleanAbsolute(c.Container.WorkingDir) {
+		add("container.working_dir: must be a clean absolute path")
+	}
+}
+
+func validateCloud(c *Config, add func(string, ...any)) {
+	switch c.Cloud.Init {
+	case "none", "cloud-init":
+		if len(c.Cloud.Providers) > 0 {
+			add("cloud.providers: only for cloud.init = \"tiny-cloud\"")
+		}
+		if c.Cloud.Init == "cloud-init" && !slices.Contains(c.Alpine.Repositories, "community") {
+			add("cloud.init: cloud-init needs the community repository")
+		}
+	case "tiny-cloud":
+		seen := map[string]bool{}
+		for _, p := range c.Cloud.Providers {
+			if !slices.Contains(TinyCloudProviders, p) || seen[p] {
+				add("cloud.providers: %q is unknown or repeated; choose from %s", p, strings.Join(TinyCloudProviders, ", "))
+			}
+			seen[p] = true
+		}
+	default:
+		add("cloud.init: must be none, tiny-cloud or cloud-init")
+	}
+}
+
+func validatePackages(c *Config, add func(string, ...any)) {
+	seen := map[string]bool{}
+	for _, p := range c.Alpine.Packages {
+		if !packageRE.MatchString(p) {
+			add("alpine.packages: malformed request %q", p)
+			continue
+		}
+		n := strings.SplitN(p, "=", 2)[0]
+		if seen[n] {
+			add("alpine.packages: conflicting request for %q", n)
+		}
+		seen[n] = true
+		if kernelPackageRE.MatchString(n) {
+			add("alpine.packages: select kernel packages through [kernel]")
+		}
+	}
+}
+
+func validateNetwork(c *Config, add func(string, ...any)) {
+	switch c.Network.Mode {
+	case "dhcp", "none":
+		if c.Network.Address != "" || c.Network.Gateway != "" || len(c.Network.DNS) > 0 {
+			add("network: static fields are not allowed with %s", c.Network.Mode)
+		}
+	case "static":
+		ip, _, err := net.ParseCIDR(c.Network.Address)
+		if err != nil || ip.To4() == nil {
+			add("network.address: expected IPv4 CIDR")
+		}
+		if c.Network.Gateway != "" && net.ParseIP(c.Network.Gateway).To4() == nil {
+			add("network.gateway: expected IPv4")
+		}
+		for _, d := range c.Network.DNS {
+			if net.ParseIP(d).To4() == nil {
+				add("network.dns: expected IPv4, got %q", d)
+			}
+		}
+	default:
+		add("network.mode: must be dhcp, static, or none")
+	}
+	if !nameRE.MatchString(c.Network.Interface) {
+		add("network.interface: invalid interface name")
+	}
+}
+
+func validateUsers(c *Config, add func(string, ...any)) {
+	names, ids, gids, keyed := map[string]bool{}, map[int]bool{}, map[int]bool{}, false
+	for i, u := range c.Users {
+		if !nameRE.MatchString(u.Name) {
+			add("users[%d].name: invalid", i)
+		}
+		if u.UID < 1000 {
+			add("users[%d].uid: must be at least 1000", i)
+		}
+		if u.GID < 1000 {
+			add("users[%d].gid: must be at least 1000", i)
+		}
+		if u.UID > maxUserID || u.GID > maxUserID {
+			add("users[%d]: uid and gid must be at most %d", i, maxUserID)
+		}
+		if names[u.Name] || ids[u.UID] || gids[u.GID] {
+			add("users[%d]: duplicate name, UID, or GID", i)
+		}
+		names[u.Name], ids[u.UID], gids[u.GID] = true, true, true
+		if !cleanAbsolute(u.Home) {
+			add("users[%d].home: must be a clean absolute guest path", i)
+		}
+		if !cleanAbsolute(u.Shell) {
+			add("users[%d].shell: must be a clean absolute guest path", i)
+		}
+		for _, g := range u.Groups {
+			if !nameRE.MatchString(g) {
+				add("users[%d].groups: invalid group name %q", i, g)
+			}
+		}
+		if len(u.AuthorizedKeysFiles) > 0 {
+			keyed = true
+		}
+		for _, p := range u.AuthorizedKeysFiles {
+			if err := validateInput(c.SourceDir, p); err != nil {
+				add("users[%d].authorized_keys_files: %v", i, err)
+			}
+		}
+	}
+	// A cloud image takes its keys from the instance metadata instead.
+	if c.SSH.Enabled && !keyed && c.Cloud.Init == "none" {
+		add("ssh.enabled: requires a non-root user with an authorised key")
+	}
+}
+
+func validateFiles(c *Config, add func(string, ...any)) {
+	seen := map[string]bool{}
+	for i, f := range c.Files {
+		if (f.Source == nil) == (f.Content == nil) {
+			add("files[%d]: exactly one of source or content is required", i)
+		}
+		if err := validateDestination(f.Destination); err != nil {
+			add("files[%d].destination: %v", i, err)
+		}
+		for _, u := range c.Users {
+			if f.Destination == u.Home || strings.HasPrefix(u.Home, f.Destination+"/") {
+				add("files[%d].destination: %q would replace the home directory of user %q", i, f.Destination, u.Name)
+			}
+		}
+		if seen[f.Destination] {
+			add("files[%d].destination: duplicate %q", i, f.Destination)
+		}
+		seen[f.Destination] = true
+		for _, other := range c.Files {
+			if other.Destination != "" && strings.HasPrefix(f.Destination, other.Destination+"/") {
+				add("files[%d].destination: %q is inside file destination %q", i, f.Destination, other.Destination)
+			}
+		}
+		if f.Destination == "/etc/resolv.conf" && c.Network.Mode == "static" && len(c.Network.DNS) > 0 {
+			add("files[%d].destination: /etc/resolv.conf is written from network.dns", i)
+		}
+		if f.UID < 0 || f.GID < 0 || f.UID > maxFileID || f.GID > maxFileID {
+			add("files[%d]: uid and gid must be between 0 and %d", i, maxFileID)
+		}
+		if f.Source != nil {
+			if err := validateInput(c.SourceDir, *f.Source); err != nil {
+				add("files[%d].source: %v", i, err)
+			}
+		}
+		mode, err := strconv.ParseUint(f.Mode, 8, 12)
+		if err != nil || len(f.Mode) != 4 || mode&07000 != 0 {
+			add("files[%d].mode: expected ordinary four-digit octal permissions", i)
+		}
+	}
+}
+
+func cleanAbsolute(p string) bool {
+	return filepath.IsAbs(p) && filepath.Clean(p) == p && p != "/"
+}
+
+func validateDestination(p string) error {
+	if !cleanAbsolute(p) {
+		return errors.New("must be a clean absolute guest path")
+	}
+	for _, r := range reservedPaths {
+		if p == r || strings.HasPrefix(p, r+"/") {
+			return fmt.Errorf("path %q is managed or reserved", p)
+		}
+		if strings.HasPrefix(r, p+"/") {
+			return fmt.Errorf("path %q contains the managed path %q", p, r)
+		}
+	}
+	return nil
+}
+func validateInput(base, p string) error {
+	f, err := OpenInput(base, p)
+	if err != nil {
+		return err
+	}
+	return f.Close()
+}
+
+// OpenInput opens the local input p for reading. Symlinks in the directories
+// leading to p are resolved, and the real path must stay inside base; p itself
+// must be a regular file rather than a symlink. The file is opened through an
+// os.Root on the resolved base, so a path changed after the check still cannot
+// leave it, and non-blocking, so a FIFO swapped in cannot stall the build.
+// Staging opens inputs through this function too.
+func OpenInput(base, p string) (*os.File, error) {
+	full := p
+	if !filepath.IsAbs(full) {
+		full = filepath.Join(base, full)
+	}
+	full = filepath.Clean(full)
+	if !within(base, full) {
+		return nil, fmt.Errorf("%q escapes the configuration directory", p)
+	}
+	info, err := os.Lstat(full)
+	if err != nil {
+		return nil, fmt.Errorf("%q: %w", p, err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return nil, fmt.Errorf("%q: symlinks are not allowed", p)
+	}
+	realBase, err := filepath.EvalSymlinks(base)
+	if err != nil {
+		return nil, fmt.Errorf("resolve configuration directory: %w", err)
+	}
+	realFull, err := filepath.EvalSymlinks(full)
+	if err != nil {
+		return nil, fmt.Errorf("%q: %w", p, err)
+	}
+	if !within(realBase, realFull) {
+		return nil, fmt.Errorf("%q escapes the configuration directory through a symlink", p)
+	}
+	rel, err := filepath.Rel(realBase, realFull)
+	if err != nil {
+		return nil, fmt.Errorf("%q: %w", p, err)
+	}
+	root, err := os.OpenRoot(realBase)
+	if err != nil {
+		return nil, fmt.Errorf("%q: %w", p, err)
+	}
+	defer root.Close()
+	f, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, fmt.Errorf("%q: %w", p, err)
+	}
+	opened, err := f.Stat()
+	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
+		_ = f.Close()
+		if err == nil && !opened.Mode().IsRegular() {
+			return nil, fmt.Errorf("%q: must be a regular file", p)
+		}
+		return nil, fmt.Errorf("%q: changed while it was being opened", p)
+	}
+	return f, nil
+}
+
+func within(base, path string) bool {
+	rel, err := filepath.Rel(base, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+func ParseSize(v string) (uint64, error) {
+	mult := uint64(1)
+	raw := v
+	if strings.HasSuffix(v, "MiB") {
+		mult, raw = 1<<20, strings.TrimSuffix(v, "MiB")
+	} else if strings.HasSuffix(v, "GiB") {
+		mult, raw = 1<<30, strings.TrimSuffix(v, "GiB")
+	}
+	if raw == "" || strings.HasPrefix(raw, "+") || strings.HasPrefix(raw, "-") {
+		return 0, errors.New("expected positive integer bytes, MiB, or GiB")
+	}
+	n, err := strconv.ParseUint(raw, 10, 64)
+	if err != nil || n == 0 {
+		return 0, errors.New("expected positive integer bytes, MiB, or GiB")
+	}
+	if n > ^uint64(0)/mult {
+		return 0, errors.New("size overflows uint64")
+	}
+	return n * mult, nil
+}
+
+func (c *Config) Summary() Summary {
+	return Summary{Name: c.Image.Name, OutputDir: c.Image.OutputDir, Format: c.Image.Format, Size: c.Image.Size, Architecture: c.Image.Arch, AlpineBranch: c.Alpine.Branch, Kernel: "linux-" + c.Kernel.Flavour + "@" + c.Kernel.Version, Boot: c.Boot.Mode + "/" + c.Boot.Loader, Packages: append([]string{}, c.Alpine.Packages...), FileCount: len(c.Files), BuildHookCount: len(c.Hooks.Build), FirstBootScriptCount: len(c.FirstBoot.Scripts)}
+}
+func WriteSummary(w io.Writer, c *Config) {
+	s := c.Summary()
+	fmt.Fprintf(w, "image: %s (%s, %s, %s)\noutput: %s\nalpine: %s\nkernel: %s\nboot: %s\npackages: %d requested\nfiles: %d; build hooks: %d; first-boot scripts: %d\n", s.Name, s.Architecture, s.Format, s.Size, s.OutputDir, s.AlpineBranch, s.Kernel, s.Boot, len(s.Packages), s.FileCount, s.BuildHookCount, s.FirstBootScriptCount)
+}
+
+// serialPorts maps each supported architecture to the serial port of QEMU's
+// standard machine for it (q35's 16550, virt's PL011).
+var serialPorts = map[string]string{"x86_64": "ttyS0", "aarch64": "ttyAMA0"}
+
+// virtioConsole is the first virtio console's device.
+const virtioConsole = "hvc0"
+
+// Consoles returns the console devices that get a getty: the serial port
+// and then the virtio console, as enabled.
+func (c *Config) Consoles() []string {
+	var out []string
+	if c.Boot.SerialConsole {
+		out = append(out, serialPorts[c.Image.Arch])
+	}
+	if c.Boot.VirtioConsole {
+		out = append(out, virtioConsole)
+	}
+	return out
+}
+
+// KernelArgs returns the kernel command line after root=UUID=...: the
+// initramfs modules to load and the enabled consoles. The last console=
+// becomes /dev/console, so with both the virtio console is the main one.
+func (c *Config) KernelArgs() string {
+	args := "modules=" + strings.Join(c.Kernel.InitramfsFeatures, ",")
+	for _, port := range c.Consoles() {
+		if port == virtioConsole {
+			args += " console=" + port
+		} else {
+			args += " console=" + port + ",115200"
+		}
+	}
+	return args
+}
+
+// EffectivePackages returns user requests plus feature packages owned by
+// Crampon. The result is deterministic and preserves user declaration order.
+func (c *Config) EffectivePackages() []string {
+	out := append([]string(nil), c.Alpine.Packages...)
+	seen := make(map[string]bool, len(out))
+	for _, p := range out {
+		seen[strings.SplitN(p, "=", 2)[0]] = true
+	}
+	add := func(names ...string) {
+		for _, name := range names {
+			if !seen[name] {
+				out = append(out, name)
+				seen[name] = true
+			}
+		}
+	}
+	if !c.IsContainer() {
+		add("grub", "grub-efi")
+	}
+	if c.System.GrowRoot {
+		add("cloud-utils-growpart", "e2fsprogs-extra")
+	}
+	switch c.Cloud.Init {
+	case "tiny-cloud":
+		add("tiny-cloud-openrc")
+		for _, p := range c.Cloud.Providers {
+			add("tiny-cloud-" + p)
+		}
+	case "cloud-init":
+		add("cloud-init")
+	}
+	if c.System.Timezone != "UTC" {
+		add("tzdata")
+	}
+	if c.SSH.Enabled {
+		add("openssh-server")
+		if c.ImportsCredentials() {
+			add("socat", "setpriv")
+		}
+	}
+	return out
+}

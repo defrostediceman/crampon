@@ -1,0 +1,255 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+)
+
+func TestLoadMinimal(t *testing.T) {
+	cfg, err := Load(filepath.Join("..", "..", "examples", "minimal.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Image.Name != "alpine-minimal" || cfg.Kernel.Flavour != "virt" {
+		t.Fatalf("unexpected config: %#v", cfg)
+	}
+	if !filepath.IsAbs(cfg.Image.OutputDir) {
+		t.Fatalf("output path is not absolute: %s", cfg.Image.OutputDir)
+	}
+}
+
+func TestUnknownFieldRejected(t *testing.T) {
+	p := writeConfig(t, minimal+"\n[wat]\nnope = true\n")
+	_, err := Load(p)
+	if err == nil || !strings.Contains(err.Error(), "strict mode") {
+		t.Fatalf("expected strict-decoding error, got %v", err)
+	}
+}
+
+func TestSourceCannotEscape(t *testing.T) {
+	d := t.TempDir()
+	outside := filepath.Join(filepath.Dir(d), "outside")
+	if err := os.WriteFile(outside, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(outside) })
+	p := filepath.Join(d, "image.toml")
+	body := minimal + "\n[[files]]\nsource = \"../outside\"\ndestination = \"/opt/x\"\n"
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Load(p)
+	if err == nil || !strings.Contains(err.Error(), "escapes") {
+		t.Fatalf("expected escape error, got %v", err)
+	}
+}
+
+func TestSourceSymlinkRejected(t *testing.T) {
+	d := t.TempDir()
+	target := filepath.Join(d, "target")
+	if err := os.WriteFile(target, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("target", filepath.Join(d, "link")); err != nil {
+		t.Fatal(err)
+	}
+	body := minimal + "\n[[files]]\nsource = \"link\"\ndestination = \"/opt/x\"\n"
+	p := filepath.Join(d, "image.toml")
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Load(p)
+	if err == nil || !strings.Contains(err.Error(), "symlinks are not allowed") {
+		t.Fatalf("expected symlink error, got %v", err)
+	}
+}
+
+func TestSourceCannotEscapeThroughSymlinkedDirectory(t *testing.T) {
+	d, outside := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "secret"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(d, "assets")); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(d, "image.toml")
+	body := minimal + "\n[[files]]\nsource = \"assets/secret\"\ndestination = \"/opt/x\"\n"
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(p); err == nil {
+		t.Fatal("source reached through an escaping symlinked directory was accepted")
+	}
+}
+
+func TestSymlinkedDirectoryInsideConfigAccepted(t *testing.T) {
+	d := t.TempDir()
+	if err := os.Mkdir(filepath.Join(d, "real"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(d, "real", "motd"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	links := map[string]string{
+		"relative": "real",
+		"absolute": filepath.Join(d, "real"),
+		"dotdot":   filepath.Join("..", filepath.Base(d), "real"),
+	}
+	for name, target := range links {
+		if err := os.Symlink(target, filepath.Join(d, name)); err != nil {
+			t.Fatal(err)
+		}
+		f, err := OpenInput(d, filepath.Join(name, "motd"))
+		if err != nil {
+			t.Errorf("%s symlink: %v", name, err)
+			continue
+		}
+		_ = f.Close()
+	}
+}
+
+func TestFIFOInputRejected(t *testing.T) {
+	d := t.TempDir()
+	if err := syscall.Mkfifo(filepath.Join(d, "pipe"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenInput(d, "pipe"); err == nil || !strings.Contains(err.Error(), "regular file") {
+		t.Fatalf("expected a regular-file error, got %v", err)
+	}
+}
+
+func TestNonKernelLinuxPackagesAccepted(t *testing.T) {
+	body := strings.Replace(minimal, `branch = "v3.25"`, "branch = \"v3.25\"\npackages = [\"linux-firmware-none\", \"linux-pam\"]", 1)
+	cfg, err := Load(writeConfig(t, body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.SourceSHA256) != 64 {
+		t.Fatalf("configuration digest not recorded: %q", cfg.SourceSHA256)
+	}
+}
+
+func TestInvalidConfigurations(t *testing.T) {
+	tests := map[string]string{
+		"point release":                   strings.Replace(minimal, `branch = "v3.25"`, `branch = "v3.25.1"`, 1),
+		"stable testing":                  strings.Replace(minimal, `branch = "v3.25"`, "branch = \"v3.25\"\nrepositories = [\"main\", \"testing\"]", 1),
+		"bios":                            strings.Replace(minimal, "[boot]", "[boot]\nmode = \"bios\"", 1),
+		"grow_root without community":     strings.Replace(minimal, "[system]", "[system]\ngrow_root = true", 1),
+		"oci with a serial console":       strings.Replace(strings.Replace(minimal, `name = "test"`, "name = \"test\"\nformat = \"oci\"", 1), "[boot]", "[boot]\nserial_console = true", 1),
+		"oci importing credentials":       strings.Replace(strings.Replace(minimal, `name = "test"`, "name = \"test\"\nformat = \"oci\"", 1), "[system]", "[system]\nimport_credentials = true", 1),
+		"container without oci":           minimal + "\n[container]\ntag = \"x\"\n",
+		"oci bad env":                     strings.Replace(minimal, `name = "test"`, "name = \"test\"\nformat = \"oci\"", 1) + "\n[container]\nenv = [\"no equals\"]\n",
+		"oci uppercase name":              strings.Replace(minimal, `name = "test"`, "name = \"Test\"\nformat = \"oci\"", 1),
+		"control character in output_dir": strings.Replace(minimal, `name = "test"`, "name = \"test\"\noutput_dir = \"out\\nx\"", 1),
+		"unsupported arch":                strings.Replace(minimal, `name = "test"`, "name = \"test\"\narch = \"riscv64\"", 1),
+		"malformed package":               strings.Replace(minimal, `branch = "v3.25"`, "branch = \"v3.25\"\npackages = [\"--root\"]", 1),
+		"reserved destination":            minimal + "\n[[files]]\ncontent = \"x\"\ndestination = \"/boot/x\"\n",
+		"missing content":                 minimal + "\n[[files]]\ndestination = \"/opt/x\"\n",
+		"kernel package":                  strings.Replace(minimal, `branch = "v3.25"`, "branch = \"v3.25\"\npackages = [\"linux-lts\"]", 1),
+		"edge kernel package":             strings.Replace(minimal, `branch = "v3.25"`, "branch = \"v3.25\"\npackages = [\"linux-edge\"]", 1),
+		"unaligned size":                  strings.Replace(minimal, `name = "test"`, "name = \"test\"\nsize = \"1073742335\"", 1),
+		"local timezone":                  strings.Replace(minimal, "[system]", "[system]\ntimezone = \"Local\"", 1),
+		"relative home":                   minimal + "\n[[users]]\nname = \"a\"\nuid = 1000\nhome = \"home/a\"\n",
+		"malformed group":                 minimal + "\n[[users]]\nname = \"a\"\nuid = 1000\ngroups = [\"no such group\"]\n",
+		"low gid":                         minimal + "\n[[users]]\nname = \"a\"\nuid = 1000\ngid = 100\n",
+		"uid beyond mapping":              minimal + "\n[[users]]\nname = \"a\"\nuid = 70000\n",
+		"file owner too high":             minimal + "\n[[files]]\ncontent = \"x\"\ndestination = \"/opt/x\"\nuid = 70000\n",
+		"negative file owner":             minimal + "\n[[files]]\ncontent = \"x\"\ndestination = \"/opt/x\"\nuid = -5\n",
+		"managed grub file":               minimal + "\n[[files]]\ncontent = \"x\"\ndestination = \"/etc/default/grub\"\n",
+		"ancestor of managed":             minimal + "\n[[files]]\ncontent = \"x\"\ndestination = \"/usr/libexec\"\n",
+		"replaces a home":                 minimal + "\n[[users]]\nname = \"svc\"\nuid = 1000\n[[files]]\ncontent = \"x\"\ndestination = \"/home/svc\"\n",
+		"nested destinations":             minimal + "\n[[files]]\ncontent = \"x\"\ndestination = \"/opt/a\"\n[[files]]\ncontent = \"x\"\ndestination = \"/opt/a/b\"\n",
+		"unknown cloud init":              minimal + "\n[cloud]\ninit = \"ignition\"\n",
+		"cloud-init without community":    minimal + "\n[cloud]\ninit = \"cloud-init\"\n",
+		"unknown tiny-cloud provider":     minimal + "\n[cloud]\ninit = \"tiny-cloud\"\nproviders = [\"ibm\"]\n",
+		"providers without tiny-cloud":    strings.Replace(minimal, "branch = \"v3.25\"", "branch = \"v3.25\"\nrepositories = [\"main\", \"community\"]", 1) + "\n[cloud]\ninit = \"cloud-init\"\nproviders = [\"aws\"]\n",
+		"virtio console without virt":     strings.Replace(minimal, "[boot]", "[boot]\nvirtio_console = true", 1) + "[kernel]\nflavour = \"lts\"\n",
+	}
+	for name, body := range tests {
+		t.Run(name, func(t *testing.T) {
+			if _, err := Load(writeConfig(t, body)); err == nil {
+				t.Fatal("invalid configuration succeeded")
+			}
+		})
+	}
+}
+
+func TestParseSize(t *testing.T) {
+	for in, want := range map[string]uint64{"1GiB": 1 << 30, "512MiB": 512 << 20, "42": 42} {
+		got, err := ParseSize(in)
+		if err != nil || got != want {
+			t.Errorf("ParseSize(%q)=(%d,%v), want %d", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"0", "-1GiB", "1GB", "18446744073709551615GiB"} {
+		if _, err := ParseSize(in); err == nil {
+			t.Errorf("ParseSize(%q) succeeded", in)
+		}
+	}
+}
+
+func writeConfig(t *testing.T, body string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "image.toml")
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+const minimal = `schema_version = 1
+[image]
+name = "test"
+[alpine]
+branch = "v3.25"
+[kernel]
+[boot]
+[system]
+[network]
+[ssh]
+[services]
+`
+
+func TestSerialConsolePerArch(t *testing.T) {
+	for arch, port := range map[string]string{"x86_64": "ttyS0", "aarch64": "ttyAMA0"} {
+		data := strings.Replace(minimal, `name = "test"`, "name = \"test\"\narch = \""+arch+"\"", 1)
+		cfg, err := Load(writeConfig(t, strings.Replace(data, "[boot]", "[boot]\nserial_console = true", 1)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := cfg.Consoles(); len(got) != 1 || got[0] != port || !strings.HasSuffix(cfg.KernelArgs(), " console="+port+",115200") {
+			t.Fatalf("%s: consoles %q, args %q", arch, got, cfg.KernelArgs())
+		}
+		// The virtio console comes last, so it is the main console.
+		cfg.Boot.VirtioConsole = true
+		if got := cfg.Consoles(); len(got) != 2 || got[1] != "hvc0" || !strings.HasSuffix(cfg.KernelArgs(), " console="+port+",115200 console=hvc0") {
+			t.Fatalf("%s with virtio: consoles %q, args %q", arch, got, cfg.KernelArgs())
+		}
+		cfg.Boot.VirtioConsole = false
+		cfg.Boot.SerialConsole = false
+		if len(cfg.Consoles()) != 0 || strings.Contains(cfg.KernelArgs(), "console=") {
+			t.Fatalf("%s: consoles disabled but %q, args %q", arch, cfg.Consoles(), cfg.KernelArgs())
+		}
+	}
+}
+
+func TestImportCredentialsDefault(t *testing.T) {
+	disk, err := Load(writeConfig(t, minimal))
+	if err != nil {
+		t.Fatal(err)
+	}
+	oci, err := Load(writeConfig(t, strings.Replace(minimal, `name = "test"`, "name = \"test\"\nformat = \"oci\"", 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	off, err := Load(writeConfig(t, strings.Replace(minimal, "[system]", "[system]\nimport_credentials = false", 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !disk.ImportsCredentials() || oci.ImportsCredentials() || off.ImportsCredentials() {
+		t.Fatalf("disk %v, oci %v, off %v", disk.ImportsCredentials(), oci.ImportsCredentials(), off.ImportsCredentials())
+	}
+}

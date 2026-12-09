@@ -1,0 +1,75 @@
+name: Integration
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    name: build & boot (${{ matrix.name }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: minimal
+            runner: ubuntu-latest
+            config: examples/minimal.toml
+            expect: ""
+          - name: full
+            runner: ubuntu-latest
+            config: tests/integration/full.toml
+            expect: CRAMPON-FIRST-BOOT-OK
+          - name: raw
+            runner: ubuntu-latest
+            config: tests/integration/raw.toml
+            expect: ""
+          - name: vhdx
+            runner: ubuntu-latest
+            config: tests/integration/vhdx.toml
+            expect: "Growing the root file system"
+          - name: oci
+            runner: ubuntu-latest
+            config: tests/integration/oci.toml
+            expect: CRAMPON-OCI-OK app /home/app hi built-by-hook
+          - name: tiny-cloud
+            runner: ubuntu-latest
+            config: tests/integration/tiny-cloud.toml
+            expect: CRAMPON-CLOUD-OK cloudy
+            cidata: tests/integration/cloud
+          - name: cloud-init
+            runner: ubuntu-latest
+            config: tests/integration/cloud-init.toml
+            expect: CRAMPON-CLOUD-OK cloudy
+            cidata: tests/integration/cloud
+          - name: aarch64
+            runner: ubuntu-24.04-arm
+            config: tests/integration/aarch64.toml
+            expect: CRAMPON-FIRST-BOOT-OK
+          - name: aarch64 on x86_64
+            runner: ubuntu-latest
+            config: tests/integration/aarch64.toml
+            expect: CRAMPON-FIRST-BOOT-OK
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build and boot with the repository's action
+        uses: ./
+        with:
+          version: source
+          config: ${{ matrix.config }}
+          boot-expect: ${{ matrix.expect }}
+          boot-cidata: ${{ matrix.cidata }}
+          boot-timeout: "900"
+
+  container:
+    uses: ./.github/workflows/container.yaml

@@ -1,0 +1,177 @@
+package build
+
+import (
+	"archive/tar"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+)
+
+const goodSum = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+func writeManifest(t *testing.T, dir, file, format, arch string) {
+	t.Helper()
+	m := `{"effective": {"architecture": "` + arch + `", "format": "` + format + `"}, "image": {"file": "` + file + `", "sha256": "` + goodSum + `"}}`
+	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(m), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestResolveTestTarget(t *testing.T) {
+	dir := t.TempDir()
+	writeManifest(t, dir, "disk.vhdx", "vhdx", "aarch64")
+	image := filepath.Join(dir, "disk.vhdx")
+	if err := os.WriteFile(image, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{dir, image} {
+		got, err := ResolveTestTarget(target, nil)
+		if err != nil || got.Image != image || got.Arch != "aarch64" || got.Format != "vhdx" || got.SHA256 != goodSum {
+			t.Fatalf("%s: %+v %v", target, got, err)
+		}
+	}
+}
+
+func TestResolveTestTargetRejectsHostileManifests(t *testing.T) {
+	for name, m := range map[string][3]string{
+		"traversing file":   {"../../etc/shadow", "qcow2", "x86_64"},
+		"absolute file":     {"/etc/shadow", "qcow2", "x86_64"},
+		"traversing format": {"disk.img", "/../../../etc/cron.d/x", "x86_64"},
+		"unknown arch":      {"disk.img", "qcow2", "riscv64"},
+	} {
+		dir := t.TempDir()
+		writeManifest(t, dir, m[0], m[1], m[2])
+		if _, err := ResolveTestTarget(dir, nil); err == nil {
+			t.Fatalf("%s: accepted", name)
+		}
+	}
+}
+
+func TestCopyFileOnlyCopiesRegularFiles(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "src")
+	if err := os.WriteFile(src, []byte("image"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sum, err := copyFile(src, filepath.Join(dir, "copy"))
+	want := sha256.Sum256([]byte("image"))
+	if err != nil || sum != hex.EncodeToString(want[:]) {
+		t.Fatalf("copy: %s %v", sum, err)
+	}
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(src, link); err != nil {
+		t.Fatal(err)
+	}
+	fifo := filepath.Join(dir, "fifo")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{link, fifo} {
+		if _, err := copyFile(bad, filepath.Join(dir, "x-"+filepath.Base(bad))); err == nil {
+			t.Fatalf("%s: copied", bad)
+		}
+	}
+}
+
+func TestCopySeedTakesOnlySeedFiles(t *testing.T) {
+	src := t.TempDir()
+	for name, data := range map[string]string{"user-data": "#!/bin/sh\n", "meta-data": "instance-id: x\n", "secret": "no"} {
+		if err := os.WriteFile(filepath.Join(src, name), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dst, err := copySeed(src, filepath.Join(t.TempDir(), "cidata"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, _ := os.ReadDir(dst)
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	if strings.Join(names, ",") != "meta-data,user-data" {
+		t.Fatalf("seed copy holds %v", names)
+	}
+	if _, err := copySeed(t.TempDir(), filepath.Join(t.TempDir(), "cidata")); err == nil {
+		t.Fatal("an empty seed directory must be rejected")
+	}
+}
+
+// ociArchive writes a minimal OCI archive; tamper changes the layer's bytes
+// after its digest is taken.
+func ociArchive(t *testing.T, tamper bool, manifests int) string {
+	t.Helper()
+	digest := func(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
+	layer := []byte("layer")
+	config := []byte(`{}`)
+	m := []byte(`{"config":{"digest":"sha256:` + digest(config) + `"},"layers":[{"digest":"sha256:` + digest(layer) + `"}]}`)
+	var entries []string
+	for i := 0; i < manifests; i++ {
+		entries = append(entries, `{"digest":"sha256:`+digest(m)+`"}`)
+	}
+	index := []byte(`{"manifests":[` + strings.Join(entries, ",") + `]}`)
+	files := map[string][]byte{
+		"oci-layout": []byte(`{"imageLayoutVersion":"1.0.0"}`), "index.json": index,
+		"blobs/sha256/" + digest(config): config, "blobs/sha256/" + digest(m): m, "blobs/sha256/" + digest(layer): layer,
+	}
+	if tamper {
+		files["blobs/sha256/"+digest(layer)] = []byte("other")
+	}
+	p := filepath.Join(t.TempDir(), "image.tar")
+	f, err := os.Create(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tw := tar.NewWriter(f)
+	for name, data := range files {
+		if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: name, Mode: 0o644, Size: int64(len(data))}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write(data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := errors.Join(tw.Close(), f.Close()); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestVerifyOCI(t *testing.T) {
+	if err := verifyOCI(ociArchive(t, false, 1)); err != nil {
+		t.Fatalf("a valid archive failed: %v", err)
+	}
+	if err := verifyOCI(ociArchive(t, true, 1)); err == nil {
+		t.Fatal("a tampered blob passed")
+	}
+	if err := verifyOCI(ociArchive(t, false, 0)); err == nil {
+		t.Fatal("an index without a manifest passed")
+	}
+}
+
+func TestResolveTestTargetTakesOCI(t *testing.T) {
+	dir := t.TempDir()
+	writeManifest(t, dir, "image.tar", "oci", "x86_64")
+	if got, err := ResolveTestTarget(dir, nil); err != nil || got.Format != "oci" {
+		t.Fatalf("%+v %v", got, err)
+	}
+}
+
+func TestLoadedRef(t *testing.T) {
+	for out, want := range map[string]string{
+		"Getting image source signatures\nLoaded image: localhost/web:1.0\n": "localhost/web:1.0",
+		"Loaded image: web:1.0\n":              "web:1.0",
+		"Loaded image(s): localhost/web:1.0\n": "localhost/web:1.0",
+		"Loaded image ID: sha256:abc\n":        "sha256:abc",
+		"nothing\n":                            "",
+	} {
+		if got := loadedRef(out); got != want {
+			t.Errorf("%q: %q", out, got)
+		}
+	}
+}

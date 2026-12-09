@@ -1,0 +1,19 @@
+# Integration test configuration: a Hyper-V (vhdx) image with grow_root. The
+# boot test cannot enlarge a vhdx, so this checks the format boots and the grow
+# service runs; full.toml's first-boot check asserts the growth itself.
+schema_version = 1
+
+[image]
+name = "crampon-vhdx"
+output_dir = "../../dist/crampon-vhdx"
+format = "vhdx"
+
+[alpine]
+branch = "v3.25"
+repositories = ["main", "community"]
+
+[boot]
+serial_console = true
+
+[system]
+grow_root = true

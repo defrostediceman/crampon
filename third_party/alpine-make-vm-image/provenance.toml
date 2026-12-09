@@ -1,0 +1,10 @@
+# Reference copy of alpine-make-vm-image. Crampon does not run this script:
+# internal/backend follows it (see internal/backend/facts.go), and the signing
+# keys and apk-tools pin are read from it. `just update-upstream`
+# keeps this file, embed.go and SHA256SUMS in step.
+repository = "https://github.com/alpinelinux/alpine-make-vm-image"
+tag = "v0.13.4"
+commit = "ab659ff532b0e27684a08d11df116b9f7665081a"
+upstream_sha1 = "33b338dc0d2ce67a8dd4f1701862f051aed565f1"
+upstream_sha256 = "c643b7f894e34575836c4835bd2ded6f27958ea5212c1295b4f82ccd0b670029"
+license_sha256 = "e744ff75cb028f28940fa27be4f53063cd1c5db37e2b785c46fe17da8341c2ba"

@@ -1,0 +1,160 @@
+package config
+
+type Config struct {
+	SchemaVersion int       `toml:"schema_version" json:"schema_version"`
+	Image         Image     `toml:"image" json:"image"`
+	Alpine        Alpine    `toml:"alpine" json:"alpine"`
+	Kernel        Kernel    `toml:"kernel" json:"kernel"`
+	Boot          Boot      `toml:"boot" json:"boot"`
+	System        System    `toml:"system" json:"system"`
+	Network       Network   `toml:"network" json:"network"`
+	SSH           SSH       `toml:"ssh" json:"ssh"`
+	Users         []User    `toml:"users" json:"users"`
+	Files         []File    `toml:"files" json:"files"`
+	Services      Services  `toml:"services" json:"services"`
+	Hooks         Hooks     `toml:"hooks" json:"hooks"`
+	FirstBoot     FirstBoot `toml:"first_boot" json:"first_boot"`
+	Cloud         Cloud     `toml:"cloud" json:"cloud"`
+	Container     Container `toml:"container" json:"container"`
+	SourcePath    string    `toml:"-" json:"-"`
+	SourceDir     string    `toml:"-" json:"-"`
+	// SourceSHA256 is the digest of the configuration that was decoded: the
+	// file itself, or the composed document when it extends another file or
+	// overrides were given.
+	SourceSHA256 string `toml:"-" json:"-"`
+	// SourceFiles are the configuration files read, base first, relative to
+	// SourceDir; Overrides are the --set overrides applied.
+	SourceFiles []string `toml:"-" json:"-"`
+	Overrides   []string `toml:"-" json:"-"`
+}
+
+type Image struct {
+	Name      string `toml:"name" json:"name"`
+	OutputDir string `toml:"output_dir" json:"output_dir"`
+	Format    string `toml:"format" json:"format"`
+	Size      string `toml:"size" json:"size"`
+	Arch      string `toml:"arch" json:"arch"`
+}
+type Alpine struct {
+	Branch       string   `toml:"branch" json:"branch"`
+	Mirror       string   `toml:"mirror" json:"mirror"`
+	Repositories []string `toml:"repositories" json:"repositories"`
+	Packages     []string `toml:"packages" json:"packages"`
+}
+type Kernel struct {
+	Flavour           string   `toml:"flavour" json:"flavour"`
+	Version           string   `toml:"version" json:"version"`
+	InitramfsFeatures []string `toml:"initramfs_features" json:"initramfs_features"`
+}
+type Boot struct {
+	Mode          string `toml:"mode" json:"mode"`
+	Loader        string `toml:"loader" json:"loader"`
+	SerialConsole bool   `toml:"serial_console" json:"serial_console"`
+	// VirtioConsole adds a console on the first virtio console, hvc0, which
+	// systemd-vmspawn (and spawnah) and libvirt's virtio console use.
+	VirtioConsole bool `toml:"virtio_console" json:"virtio_console"`
+	// ConsoleAutologin logs root in on the enabled consoles without a
+	// password; root's password is otherwise locked.
+	ConsoleAutologin bool `toml:"console_autologin" json:"console_autologin"`
+}
+type System struct {
+	Hostname string `toml:"hostname" json:"hostname"`
+	// HostnameDefault is set when Hostname is the image name, not configured.
+	HostnameDefault bool   `toml:"-" json:"-"`
+	Timezone        string `toml:"timezone" json:"timezone"`
+	// GrowRoot grows the root partition and file system to fill the disk at
+	// every boot.
+	GrowRoot bool `toml:"grow_root" json:"grow_root"`
+	// ImportCredentials imports the systemd credentials a hypervisor passes
+	// in SMBIOS (systemd-vmspawn, spawnah) at every boot; on by default for
+	// disk images.
+	ImportCredentials *bool `toml:"import_credentials" json:"import_credentials"`
+}
+type Network struct {
+	Mode      string   `toml:"mode" json:"mode"`
+	Interface string   `toml:"interface" json:"interface"`
+	Address   string   `toml:"address" json:"address,omitempty"`
+	Gateway   string   `toml:"gateway" json:"gateway,omitempty"`
+	DNS       []string `toml:"dns" json:"dns,omitempty"`
+}
+type SSH struct {
+	Enabled bool `toml:"enabled" json:"enabled"`
+	Port    int  `toml:"port" json:"port"`
+}
+type User struct {
+	Name                string   `toml:"name" json:"name"`
+	UID                 int      `toml:"uid" json:"uid"`
+	GID                 int      `toml:"gid" json:"gid"`
+	Home                string   `toml:"home" json:"home"`
+	Shell               string   `toml:"shell" json:"shell"`
+	Groups              []string `toml:"groups" json:"groups"`
+	AuthorizedKeysFiles []string `toml:"authorized_keys_files" json:"authorized_keys_files"`
+}
+type File struct {
+	Source      *string `toml:"source" json:"source,omitempty"`
+	Destination string  `toml:"destination" json:"destination"`
+	Content     *string `toml:"content" json:"-"`
+	Mode        string  `toml:"mode" json:"mode"`
+	UID         int     `toml:"uid" json:"uid"`
+	GID         int     `toml:"gid" json:"gid"`
+}
+type Services struct {
+	Boot    []string `toml:"boot" json:"boot"`
+	Default []string `toml:"default" json:"default"`
+}
+type Hooks struct {
+	Build          []string `toml:"build" json:"build"`
+	TimeoutSeconds int      `toml:"timeout_seconds" json:"timeout_seconds"`
+}
+type FirstBoot struct {
+	Scripts        []string `toml:"scripts" json:"scripts"`
+	NeedsNetwork   bool     `toml:"needs_network" json:"needs_network"`
+	TimeoutSeconds int      `toml:"timeout_seconds" json:"timeout_seconds"`
+}
+
+type Summary struct {
+	Name                 string   `json:"name"`
+	OutputDir            string   `json:"output_dir"`
+	Format               string   `json:"format"`
+	Size                 string   `json:"size"`
+	Architecture         string   `json:"architecture"`
+	AlpineBranch         string   `json:"alpine_branch"`
+	Kernel               string   `json:"kernel"`
+	Boot                 string   `json:"boot"`
+	Packages             []string `json:"packages"`
+	FileCount            int      `json:"file_count"`
+	BuildHookCount       int      `json:"build_hook_count"`
+	FirstBootScriptCount int      `json:"first_boot_script_count"`
+}
+type Diagnostic struct {
+	Severity string `json:"severity"`
+	Message  string `json:"message"`
+}
+type JSONResult struct {
+	Valid          bool         `json:"valid"`
+	Diagnostics    []Diagnostic `json:"diagnostics"`
+	Effective      *Summary     `json:"effective,omitempty"`
+	DeferredChecks []string     `json:"deferred_checks"`
+}
+
+var DeferredChecks = []string{"Alpine selector resolution", "repository and package availability", "kernel version availability", "host build requirements"}
+
+// Cloud configures instance initialisation from cloud metadata.
+type Cloud struct {
+	// Init is "none", "tiny-cloud" (Alpine's small shell implementation) or
+	// "cloud-init".
+	Init string `toml:"init" json:"init"`
+	// Providers are the tiny-cloud providers installed; with more than one,
+	// tiny-cloud detects the cloud at boot.
+	Providers []string `toml:"providers" json:"providers"`
+}
+
+// Container configures an OCI image (image.format = "oci").
+type Container struct {
+	Tag        string   `toml:"tag" json:"tag"` // the name is image.name
+	Cmd        []string `toml:"cmd" json:"cmd"`
+	Entrypoint []string `toml:"entrypoint" json:"entrypoint"`
+	Env        []string `toml:"env" json:"env"` // KEY=value
+	WorkingDir string   `toml:"working_dir" json:"working_dir"`
+	User       string   `toml:"user" json:"user"` // user, uid or user:group
+}
