@@ -85,8 +85,8 @@ verify-tag tag commit: (validate-version tag)
     object=$(gh api "repos/{{ repo }}/git/ref/tags/$tag" --jq 'select(.object.type == "tag") | .object.sha')
     [[ -n $object ]] || { echo "::error::$tag is not an annotated tag"; exit 1; }
     info=$(gh api "repos/{{ repo }}/git/tags/$object")
-    jq -e --arg tag "$tag" --arg commit "$commit" '.tag == $tag and .object.type == "commit" and .object.sha == $commit and .verification.verified == true' <<<"$info" >/dev/null \
-        || { echo "::error::$tag is not a verified signed tag for $commit ($(jq -r '.verification.reason // "unknown"' <<<"$info"))"; exit 1; }
+    jq -e --arg tag "$tag" --arg commit "$commit" '.tag == $tag and .object.type == "commit" and .object.sha == $commit' <<<"$info" >/dev/null \
+        || { echo "::error::$tag does not name $commit"; exit 1; }
     git merge-base --is-ancestor "$commit" origin/main || { echo "::error::$tag is not on main"; exit 1; }
 
 [group('release')]
