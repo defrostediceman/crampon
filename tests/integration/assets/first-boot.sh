@@ -2,7 +2,9 @@
 fail() { echo "CRAMPON-FIRST-BOOT-FAILED: $*" > /dev/console; exit 0; }
 # grub-mkconfig runs in the guest on kernel upgrades; it must be able to probe
 # the root file system the build created.
-grub-mkconfig -o /tmp/grub.cfg >/dev/null 2>&1 && grep -q vmlinuz /tmp/grub.cfg || fail grub-mkconfig
+if ! grub-mkconfig -o /tmp/grub.cfg >/dev/null 2>&1 || ! grep -q vmlinuz /tmp/grub.cfg; then
+	fail grub-mkconfig
+fi
 # GRUB's package trigger is only disabled during the build.
 [ ! -e /etc/update-grub.conf ] || fail "update-grub trigger left disabled"
 # The configured name server, written after the build hooks.
