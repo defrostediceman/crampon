@@ -48,7 +48,7 @@ check: verify-upstream test
 
 [group('ci')]
 ci: verify-upstream-remote check vuln build
-    just go dist/crampon validate examples/minimal.toml
+    for config in examples/*.toml; do just go dist/crampon validate "$config"; done
     ! just go readelf -l dist/crampon | grep -q "Requesting program interpreter"
 
 [group('ci')]

@@ -59,7 +59,8 @@ Running Crampon: [GitHub Action](docs/github-action.md),
 Internals: [security](docs/security.md),
 [architecture](docs/architecture.md), [development](docs/development.md).
 
-More configurations are in [`examples/`](examples/).
+More configurations are in [`examples/`](examples/), including an
+[XFCE desktop image](examples/desktop.toml).
 
 ## Licence
 

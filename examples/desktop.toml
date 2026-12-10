@@ -1,0 +1,45 @@
+# XFCE desktop with a local demo user. LightDM logs the user in automatically,
+# so only use this profile where access to the VM console is trusted.
+schema_version = 1
+
+[image]
+name = "alpine-desktop"
+output_dir = "../dist/alpine-desktop"
+format = "qcow2"
+size = "8GiB"
+
+[alpine]
+branch = "v3.25"
+repositories = ["main", "community"]
+packages = [
+  "dbus",
+  "elogind",
+  "firefox-esr",
+  "lightdm",
+  "lightdm-gtk-greeter",
+  "mesa-dri-gallium",
+  "polkit-elogind",
+  "qemu-guest-agent",
+  "xfce4",
+  "xfce4-screensaver",
+  "xfce4-terminal",
+]
+
+[[users]]
+name = "desktop"
+uid = 1000
+groups = ["audio", "input", "video"]
+
+[[files]]
+destination = "/etc/lightdm/lightdm.conf.d/50-crampon.conf"
+content = """
+[Seat:*]
+greeter-session=lightdm-gtk-greeter
+user-session=xfce
+autologin-user=desktop
+autologin-user-timeout=0
+autologin-session=xfce
+"""
+
+[services]
+default = ["dbus", "lightdm", "qemu-guest-agent"]
