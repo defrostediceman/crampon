@@ -205,8 +205,14 @@ func bootstrap(ctx context.Context, dir, mirror, branch string) (*apkBootstrap, 
 	if err := os.WriteFile(b.repos, []byte(repos), 0o600); err != nil {
 		return nil, err
 	}
-	if err := downloadVerified(ctx, b.tools.URL, b.tools.SHA256, b.apk); err != nil {
-		return nil, fmt.Errorf("APK bootstrap: %w", err)
+	for attempt := 1; ; attempt++ {
+		err := downloadVerified(ctx, b.tools.URL, b.tools.SHA256, b.apk)
+		if err == nil {
+			break
+		}
+		if attempt == 3 || ctx.Err() != nil {
+			return nil, fmt.Errorf("APK bootstrap: %w", err)
+		}
 	}
 	return b, os.Chmod(b.apk, 0o755)
 }
@@ -351,11 +357,9 @@ func downloadVerified(ctx context.Context, url, want, path string) error {
 	h := sha256.New()
 	_, copyErr := io.Copy(io.MultiWriter(f, h), io.LimitReader(resp.Body, 64<<20))
 	closeErr := f.Close()
-	if copyErr != nil {
-		return copyErr
-	}
-	if closeErr != nil {
-		return closeErr
+	if err := errors.Join(copyErr, closeErr); err != nil {
+		_ = os.Remove(path)
+		return err
 	}
 	got := hex.EncodeToString(h.Sum(nil))
 	if got != want {

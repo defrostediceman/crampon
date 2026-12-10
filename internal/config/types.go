@@ -47,8 +47,8 @@ type Kernel struct {
 	InitramfsFeatures []string `toml:"initramfs_features" json:"initramfs_features"`
 }
 type Boot struct {
-	Mode          string `toml:"mode" json:"mode"`
-	Loader        string `toml:"loader" json:"loader"`
+	Mode   string `toml:"mode" json:"mode"`
+	Loader string `toml:"loader" json:"loader"`
 	// SerialConsole and VirtioConsole (hvc0, the console of systemd-vmspawn,
 	// spawnah and libvirt's virtio console) default to on for a disk image.
 	SerialConsole *bool `toml:"serial_console" json:"serial_console"`

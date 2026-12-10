@@ -26,11 +26,11 @@ frontend: verify, write manifest.json and SHA256SUMS, publish
 does: the same base packages, mkinitfs features, `fstab`, network defaults,
 OpenRC services and partition layout.
 
-Those values are in `internal/backend/facts.go`. `TestFactsMatchUpstream`
-checks them against the vendored script in `third_party/alpine-make-vm-image/`,
-which is never run but is still an active embedded dependency: it supplies the
-signing keys and `apk.static` pin, records their provenance, and acts as the
-backend's compatibility reference.
+Those values are in `internal/backend/facts.go`, and `TestFactsMatchUpstream`
+checks them against the copy in `third_party/alpine-make-vm-image/`.
+
+That copy is never run. It is embedded because it also supplies Alpine's
+signing keys and the `apk.static` pin.
 
 ## What differs
 
