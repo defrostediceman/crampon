@@ -10,9 +10,6 @@ permissions:
   pull-requests: write
   actions: write
 
-env:
-  GOTOOLCHAIN: auto
-
 jobs:
   sync:
     runs-on: ubuntu-latest

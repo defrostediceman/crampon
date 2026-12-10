@@ -32,6 +32,9 @@ cd crampon
 just install                   # /usr/local/bin/crampon, or: just install DIR
 ```
 
+Building from source needs `just` and Podman; Go runs in the pinned builder
+container rather than on the host.
+
 ## Updating
 
 `crampon update` replaces the binary with the newest release after checking

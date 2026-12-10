@@ -13,7 +13,6 @@ on:
         default: false
 
 env:
-  GOTOOLCHAIN: auto
   CONTAINER_RUNTIME: docker
 
 jobs:
