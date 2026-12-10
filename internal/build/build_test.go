@@ -4,12 +4,15 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/defrostediceman/crampon/internal/alpine"
 	"github.com/defrostediceman/crampon/internal/config"
@@ -68,6 +71,39 @@ func TestDownloadVerified(t *testing.T) {
 	if _, err := os.Stat(bad); !os.IsNotExist(err) {
 		t.Fatalf("bad download was retained: %v", err)
 	}
+}
+
+func TestBootstrapRetries(t *testing.T) {
+	calls := 0
+	defaultClient := alpine.HTTPClient
+	t.Cleanup(func() { alpine.HTTPClient = defaultClient })
+	alpine.HTTPClient = &http.Client{Transport: roundTripper(func(*http.Request) (*http.Response, error) {
+		calls++
+		body := io.MultiReader(strings.NewReader("partial"), iotest.ErrReader(errors.New("timed out")))
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(body)}, nil
+	})}
+	if _, err := bootstrap(t.Context(), t.TempDir(), "https://mirror.example", "v3.25"); err == nil || !strings.Contains(err.Error(), "timed out") {
+		t.Fatalf("bootstrap: %v", err)
+	}
+	if calls != 3 {
+		t.Fatalf("%d attempts, want 3", calls)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	calls = 0
+	if _, err := bootstrap(ctx, t.TempDir(), "https://mirror.example", "v3.25"); !errors.Is(err, context.Canceled) || calls > 1 {
+		t.Fatalf("cancelled bootstrap: %v after %d attempts", err, calls)
+	}
+}
+
+type roundTripper func(*http.Request) (*http.Response, error)
+
+func (f roundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
+	if err := r.Context().Err(); err != nil {
+		return nil, err
+	}
+	return f(r)
 }
 
 func TestPublishNoReplace(t *testing.T) {

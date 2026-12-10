@@ -12,7 +12,8 @@ timeout_seconds = 300
 ```
 
 Build hooks run in order through `/bin/sh` (a shebang is ignored), chrooted
-into the image once its packages and files are in place. A failure or timeout fails the build.
+into the image once its packages and files are in place. A failure or timeout
+fails the build.
 
 - Anything a hook leaves running is killed, so hooks should not start daemons.
 - Hooks have the host's network, so they can `apk add` or download files.

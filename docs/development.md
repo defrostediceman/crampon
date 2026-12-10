@@ -1,21 +1,19 @@
 # Development
 
-The host needs `just` and Podman, not Go. Every Go command runs through
-`just go` in the digest-pinned image from `tools/Containerfile`, with an
-isolated `crampon-go` cache volume. Local development and CI therefore use the
-same Linux toolchain. Every CI step is a recipe:
+The host needs `just` and Podman, not Go: `just go` runs the pinned toolchain
+in `tools/Containerfile`, locally and in CI. Every CI step is a recipe:
 
 ```sh
-just check     # vendored reference, tests, vet and lint
-just ci        # everything the PR checks run
-just build     # dist/crampon
-just image     # build examples/minimal.toml for the host architecture
-just image examples/desktop.toml aarch64 # configuration and architecture are optional
-just boot      # build it, then boot it with crampon test
-just vm dist/alpine-desktop/disk.qcow2 # interactive serial console; Ctrl-C exits
-just test -run Config -v   # arguments go to go test
-just vuln      # govulncheck
-just container # crampon:dev, with Podman
+just check                  # vendored reference, tests, vet and lint
+just ci                     # everything the PR checks run
+just build                  # dist/crampon
+just image                  # build examples/minimal.toml
+just image examples/desktop.toml aarch64
+just boot                   # build it if needed, then run crampon test
+just vm disk.qcow2          # interactive console; Ctrl-C stops the VM
+just test -run Config -v    # arguments go to go test
+just vuln                   # govulncheck
+just container              # crampon:dev, with Podman
 ```
 
 Unit tests need no root. Image builds and boot tests run in the Integration
@@ -44,12 +42,10 @@ Push a signed annotated SemVer tag on `main`. The signing key must be
 registered with GitHub so the tag is marked verified:
 
 ```sh
-git tag -s v0.1.0 -m v0.1.0
-git push origin v0.1.0
+git tag -s vX.Y.Z -m vX.Y.Z
+git push origin vX.Y.Z
 ```
 
-The release workflow rejects unsigned, unverified, lightweight, moved and
-off-`main` tags. It runs the checks, builds the binaries and container image,
-signs them with Sigstore through the workflow's OIDC identity, attests their
-provenance and smoke-tests the published release. A final release becomes
-`latest`.
+The workflow rejects any other tag. It runs the checks, builds, signs and
+attests the binaries and container image, and smoke-tests the release. A final
+release becomes `latest`.

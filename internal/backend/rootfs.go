@@ -450,10 +450,9 @@ func (b *builder) configureSystem() error {
 // /bin/login to log root in.
 const autologinPath = "usr/libexec/crampon/autologin"
 
-// gettyPath runs each console's getty: none on a console the VM lacks (or a
-// legacy serial port with no UART),
-// root logged in with console_autologin or, with import_credentials, when
-// the hypervisor passed spawnah's console autologin credential for it.
+// gettyPath runs a console's getty, or nothing where the VM lacks the console
+// (or has a legacy serial port with no UART). It logs root in if
+// console_autologin is set or the hypervisor passed an autologin credential.
 const gettyPath = "usr/libexec/crampon/getty"
 
 func gettyScript(autologin, credentials bool) string {

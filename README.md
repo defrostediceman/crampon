@@ -35,13 +35,8 @@ default = ["nginx"]
 - Each image comes with a `manifest.json` recording how it was built.
 
 It follows [`alpine-make-vm-image`](https://github.com/alpinelinux/alpine-make-vm-image)
-step by step, without attaching or mounting the image.
-
-Crampon does not execute that upstream script. It does vendor and embed a
-pinned copy in `third_party/alpine-make-vm-image/` as an active dependency: the
-copy supplies the Alpine signing keys and pinned `apk.static` bootstrap, records
-their provenance, and is the reference used to test the native backend for
-behavioural parity.
+step by step, without mounting the image. A pinned copy is embedded for its
+signing keys and `apk.static` pin, but [never run](docs/architecture.md#following-alpine-make-vm-image).
 
 ## Documentation
 

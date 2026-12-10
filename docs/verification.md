@@ -1,11 +1,10 @@
 # Verifying releases
 
-Release tags are signed by a maintainer key registered with GitHub, and the
-release workflow accepts only tags GitHub marks verified. Release artifacts are
-signed keylessly: the workflow gets a short-lived Sigstore certificate through
-GitHub's OIDC, and each signature is in Sigstore's transparency log. Binaries
-and container images also have signed SLSA build provenance. Use the tag of the
-release you are installing.
+Release tags are signed, and GitHub marks them verified.
+
+Binaries and container images are signed with Sigstore, using the release
+workflow's GitHub identity rather than a key, and have signed SLSA build
+provenance. Use the tag of the release you are installing.
 
 ## Release binary
 
