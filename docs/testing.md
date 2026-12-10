@@ -16,7 +16,8 @@ namespaces like a build, rootless or as root, and in the container image.
 - The image needs `boot.serial_console = true`.
 - An OCI image is loaded into Podman (or Docker) and run without a network:
   its own command with `--expect`, otherwise a shell printing the Alpine
-  release.
+  release. A container has no login prompt, so `--expect` matches the
+  command's output.
 - The copy must match the checksum in `manifest.json`.
 - It is enlarged by 1 GiB first, so `system.grow_root` has room to grow
   (only qcow2 and raw can be resized; other formats boot at their size).

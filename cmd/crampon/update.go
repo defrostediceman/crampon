@@ -152,7 +152,7 @@ func latestRelease(pre bool) (string, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound && !pre {
-		return "", errors.New("there is no final release yet; install a pre-release by hand (see docs/installation.md)")
+		return "", errors.New("no final release is published yet, and a final build updates only to final releases; install a pre-release by hand (see docs/installation.md)")
 	}
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("find the latest release: %s", resp.Status)

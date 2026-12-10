@@ -20,6 +20,7 @@ packages = ["qemu-guest-agent"]
 
 [boot]
 serial_console = true
+virtio_console = true
 
 [services]
 default = ["qemu-guest-agent"]
