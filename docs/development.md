@@ -9,8 +9,9 @@ same Linux toolchain. Every CI step is a recipe:
 just check     # vendored reference, tests, vet and lint
 just ci        # everything the PR checks run
 just build     # dist/crampon
-just image     # build examples/minimal.toml (CONFIG=… or an argument for another)
-just boot      # boot it with crampon test
+just image     # build examples/minimal.toml for the host architecture
+just image examples/desktop.toml aarch64 # configuration and architecture are optional
+just boot      # build it, then boot it with crampon test
 just test -run Config -v   # arguments go to go test
 just vuln      # govulncheck
 just container # crampon:dev, with Podman
