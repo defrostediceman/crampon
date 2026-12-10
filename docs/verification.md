@@ -1,80 +1,43 @@
 # Verifying releases
 
-Crampon releases are signed without a long-lived key. GitHub Actions obtains a
-short-lived certificate from Sigstore using OpenID Connect; the certificate
-binds each signature to this repository's release workflow and the signature is
-recorded in Sigstore's transparency log.
-
-The release workflow accepts only annotated SemVer tags on a commit in `main`.
-
-Release binaries also have signed SLSA build provenance. Container images have
-a Cosign signature and registry-hosted provenance for each architecture and the
-published multi-architecture image.
+Releases are signed keylessly: the release workflow gets a short-lived Sigstore
+certificate through GitHub's OIDC, and each signature is in Sigstore's
+transparency log. Binaries and container images also have signed SLSA build
+provenance. Use the tag of the release you are installing.
 
 ## Release binary
 
-Download the binary, checksums and their Sigstore bundles from the release:
-
 ```sh
-arch=amd64   # or arm64
-version=v0.2.0   # the release you are installing, such as v0.2.0-rc.3
+arch=amd64       # or arm64
+version=v0.2.0   # the release you are installing
 base="https://github.com/defrostediceman/crampon/releases/download/$version"
-curl -LO "$base/crampon-linux-$arch"
-curl -LO "$base/crampon-linux-$arch.sigstore.json"
-curl -LO "$base/checksums.txt"
-curl -LO "$base/checksums.txt.sigstore.json"
-```
+for f in "crampon-linux-$arch" checksums.txt; do
+  curl -fsSLO "$base/$f"
+  curl -fsSLO "$base/$f.sigstore.json"
+done
 
-With Cosign 3, verify that the release workflow signed the checksum file and
-binary, then check the binary's digest:
-
-```sh
 identity="https://github.com/defrostediceman/crampon/.github/workflows/release.yaml@refs/tags/$version"
-issuer=https://token.actions.githubusercontent.com
-
-cosign verify-blob checksums.txt \
-  --bundle checksums.txt.sigstore.json \
-  --certificate-identity "$identity" \
-  --certificate-oidc-issuer "$issuer"
-cosign verify-blob "crampon-linux-$arch" \
-  --bundle "crampon-linux-$arch.sigstore.json" \
-  --certificate-identity "$identity" \
-  --certificate-oidc-issuer "$issuer"
+for f in checksums.txt "crampon-linux-$arch"; do
+  cosign verify-blob "$f" --bundle "$f.sigstore.json" \
+    --certificate-identity "$identity" \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com
+done
 sha256sum --check --ignore-missing checksums.txt
-```
 
-The independently stored provenance can be checked with GitHub CLI:
-
-```sh
-gh attestation verify "crampon-linux-$arch" \
-  --repo defrostediceman/crampon \
+gh attestation verify "crampon-linux-$arch" --repo defrostediceman/crampon \
   --signer-workflow defrostediceman/crampon/.github/workflows/release.yaml \
   --source-ref "refs/tags/$version"
 ```
 
 ## Container image
 
-Verify the image signature with Cosign:
-
 ```sh
-image=ghcr.io/defrostediceman/crampon:v0.2.0   # the release you are installing
-version=${image##*:}
-identity="https://github.com/defrostediceman/crampon/.github/workflows/release.yaml@refs/tags/$version"
-
+version=v0.2.0
+image=ghcr.io/defrostediceman/crampon:$version
 cosign verify "$image" \
-  --certificate-identity "$identity" \
+  --certificate-identity "https://github.com/defrostediceman/crampon/.github/workflows/release.yaml@refs/tags/$version" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
-```
-
-Verify its signed build provenance with GitHub CLI:
-
-```sh
-gh attestation verify "oci://$image" \
-  --repo defrostediceman/crampon \
+gh attestation verify "oci://$image" --repo defrostediceman/crampon \
   --signer-workflow defrostediceman/crampon/.github/workflows/release.yaml \
   --source-ref "refs/tags/$version"
 ```
-
-Verification must use a tag or digest from the release being installed. A valid
-signature proves which workflow signed the exact bytes; provenance additionally
-records the repository, commit and workflow that built them.

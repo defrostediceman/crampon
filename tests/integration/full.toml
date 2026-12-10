@@ -15,9 +15,6 @@ packages = ["qemu-guest-agent"]
 [kernel]
 flavour = "virt"
 
-[boot]
-serial_console = true
-
 [system]
 timezone = "Europe/London"
 grow_root = true

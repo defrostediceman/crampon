@@ -11,8 +11,5 @@ output_dir = "../../dist/crampon-tiny-cloud"
 branch = "v3.25"
 repositories = ["main", "community"]
 
-[boot]
-serial_console = true
-
 [cloud]
 init = "tiny-cloud"

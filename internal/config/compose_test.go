@@ -55,7 +55,7 @@ func TestOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Image.Arch != "aarch64" || !cfg.Boot.SerialConsole || cfg.System.Hostname != "web-1" ||
+	if cfg.Image.Arch != "aarch64" || !*cfg.Boot.SerialConsole || cfg.System.Hostname != "web-1" ||
 		!reflect.DeepEqual(cfg.Alpine.Packages, []string{"curl", "jq"}) {
 		t.Fatalf("overrides not applied: %+v %+v %+v %+v", cfg.Image, cfg.Boot, cfg.System, cfg.Alpine)
 	}

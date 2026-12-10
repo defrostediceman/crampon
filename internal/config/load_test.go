@@ -213,26 +213,37 @@ branch = "v3.25"
 [services]
 `
 
-func TestSerialConsolePerArch(t *testing.T) {
+func TestConsoles(t *testing.T) {
 	for arch, port := range map[string]string{"x86_64": "ttyS0", "aarch64": "ttyAMA0"} {
 		data := strings.Replace(minimal, `name = "test"`, "name = \"test\"\narch = \""+arch+"\"", 1)
-		cfg, err := Load(writeConfig(t, strings.Replace(data, "[boot]", "[boot]\nserial_console = true", 1)))
+		cfg, err := Load(writeConfig(t, data))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := cfg.Consoles(); len(got) != 1 || got[0] != port || !strings.HasSuffix(cfg.KernelArgs(), " console="+port+",115200") {
+		if got := cfg.Consoles(); len(got) != 2 || got[0] != port || got[1] != "hvc0" || !strings.HasSuffix(cfg.KernelArgs(), " console="+port+",115200 console=hvc0") {
 			t.Fatalf("%s: consoles %q, args %q", arch, got, cfg.KernelArgs())
 		}
-		// The virtio console comes last, so it is the main console.
-		cfg.Boot.VirtioConsole = true
-		if got := cfg.Consoles(); len(got) != 2 || got[1] != "hvc0" || !strings.HasSuffix(cfg.KernelArgs(), " console="+port+",115200 console=hvc0") {
-			t.Fatalf("%s with virtio: consoles %q, args %q", arch, got, cfg.KernelArgs())
+		lts, err := Load(writeConfig(t, strings.Replace(data, "[kernel]", "[kernel]\nflavour = \"lts\"", 1)))
+		if err != nil {
+			t.Fatal(err)
 		}
-		cfg.Boot.VirtioConsole = false
-		cfg.Boot.SerialConsole = false
-		if len(cfg.Consoles()) != 0 || strings.Contains(cfg.KernelArgs(), "console=") {
-			t.Fatalf("%s: consoles disabled but %q, args %q", arch, cfg.Consoles(), cfg.KernelArgs())
+		if got := lts.Consoles(); len(got) != 1 || got[0] != port {
+			t.Fatalf("%s lts: consoles %q", arch, got)
 		}
+		off, err := Load(writeConfig(t, strings.Replace(data, "[boot]", "[boot]\nserial_console = false\nvirtio_console = false", 1)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(off.Consoles()) != 0 || strings.Contains(off.KernelArgs(), "console=") {
+			t.Fatalf("%s: consoles disabled but %q, args %q", arch, off.Consoles(), off.KernelArgs())
+		}
+	}
+	oci, err := Load(writeConfig(t, strings.Replace(minimal, `name = "test"`, "name = \"test\"\nformat = \"oci\"", 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(oci.Consoles()) != 0 {
+		t.Fatalf("oci: consoles %q", oci.Consoles())
 	}
 }
 
