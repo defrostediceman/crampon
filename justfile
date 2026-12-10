@@ -146,6 +146,8 @@ vm disk target=guest_arch memory="2G" cpus="2": vm-container
             -drive "if=virtio,format=qcow2,file=/images/$disk" \
             -device virtio-serial-pci -chardev socket,path=/tmp/qga.sock,server=on,wait=off,id=qga0 \
             -device virtserialport,chardev=qga0,name=org.qemu.guest_agent.0 \
+            -chardev socket,path=/tmp/hvc0.sock,server=on,wait=off,id=hvc0 \
+            -device virtconsole,chardev=hvc0,name=hvc0 \
             -device virtio-rng-pci -netdev user,id=net0 -device virtio-net-pci,netdev=net0 \
             -display none -monitor none -no-reboot \
             -sandbox on,obsolete=deny,spawn=deny,resourcecontrol=deny
