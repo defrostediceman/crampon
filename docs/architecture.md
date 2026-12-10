@@ -28,7 +28,9 @@ OpenRC services and partition layout.
 
 Those values are in `internal/backend/facts.go`. `TestFactsMatchUpstream`
 checks them against the vendored script in `third_party/alpine-make-vm-image/`,
-which is never run but supplies the signing keys and `apk.static` pin.
+which is never run but is still an active embedded dependency: it supplies the
+signing keys and `apk.static` pin, records their provenance, and acts as the
+backend's compatibility reference.
 
 ## What differs
 
