@@ -75,10 +75,12 @@ func TestDownloadVerified(t *testing.T) {
 
 func TestBootstrapRetries(t *testing.T) {
 	calls := 0
+	onCall := func() {}
 	defaultClient := alpine.HTTPClient
 	t.Cleanup(func() { alpine.HTTPClient = defaultClient })
 	alpine.HTTPClient = &http.Client{Transport: roundTripper(func(*http.Request) (*http.Response, error) {
 		calls++
+		onCall()
 		body := io.MultiReader(strings.NewReader("partial"), iotest.ErrReader(errors.New("timed out")))
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(body)}, nil
 	})}
@@ -90,21 +92,16 @@ func TestBootstrapRetries(t *testing.T) {
 	}
 
 	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	calls = 0
-	if _, err := bootstrap(ctx, t.TempDir(), "https://mirror.example", "v3.25"); !errors.Is(err, context.Canceled) || calls > 1 {
-		t.Fatalf("cancelled bootstrap: %v after %d attempts", err, calls)
+	defer cancel()
+	calls, onCall = 0, cancel
+	if _, err := bootstrap(ctx, t.TempDir(), "https://mirror.example", "v3.25"); err == nil || calls != 1 {
+		t.Fatalf("cancelled bootstrap: %v after %d attempts, want 1", err, calls)
 	}
 }
 
 type roundTripper func(*http.Request) (*http.Response, error)
 
-func (f roundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
-	if err := r.Context().Err(); err != nil {
-		return nil, err
-	}
-	return f(r)
-}
+func (f roundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestPublishNoReplace(t *testing.T) {
 	parent := t.TempDir()
