@@ -11,6 +11,17 @@ crampon test dist/alpine-minimal # an output directory
 QEMU and UEFI firmware are installed from Alpine, so the host needs neither. It
 runs rootless or as root, and in the container image.
 
+For an interactive serial console, run a qcow2 image through the Podman-backed
+development launcher:
+
+```sh
+just vm dist/alpine-desktop/disk.qcow2
+just vm disk.qcow2 x86_64 4G 4  # architecture, memory and CPUs are optional
+```
+
+The qcow2 is writable, user-mode networking is enabled, and `Ctrl-C` stops the
+VM. The architecture defaults to the host architecture.
+
 - The copy must match `manifest.json`, and qcow2 and raw copies get 1 GiB more
   for `system.grow_root`.
 - KVM is used for the host's architecture when available; others are emulated.

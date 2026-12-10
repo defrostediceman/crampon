@@ -5,6 +5,7 @@ root := justfile_directory()
 _pin := 'v=$(sed -nE "s/^FROM[[:space:]]+([^[:space:]]+)[[:space:]]+AS[[:space:]]+$2[[:space:]]*\r?$/\1/Ip" "$1"); [ -n "$v" ] && [ "$(printf "%s\n" "$v" | wc -l)" -eq 1 ] || { echo "$1: need exactly one FROM ... AS $2" >&2; exit 1; }; printf %s "$v"'
 go_image := shell(_pin, root / "tools/Containerfile", "go")
 go_volume := "crampon-go"
+vm_image := "crampon-vm:dev"
 version := `git describe --tags --always --dirty 2>/dev/null || echo dev`
 ldflags := "-s -w -X main.version=" + version
 golangci := "go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0"
@@ -104,6 +105,51 @@ boot config=config target=guest_arch: container
     destination=$root/${output#/source/}
     [[ -d $destination ]] || just image "$config" "$target"
     {{ runtime }} run --rm --privileged -v "$root:/work:z" crampon:dev test "${output#/source/}"
+
+[private]
+vm-container:
+    {{ runtime }} build --target vm -f tools/Containerfile -t {{ vm_image }} .
+
+[group('dev')]
+[positional-arguments]
+vm disk target=guest_arch memory="2G" cpus="2": vm-container
+    #!/usr/bin/env bash
+    set -euo pipefail
+    disk=$(realpath "$1") target=$2 memory=$3 cpus=$4
+    [[ -f $disk ]] || { echo "not a disk image: $disk" >&2; exit 2; }
+    [[ $target == x86_64 || $target == aarch64 ]] || { echo "architecture must be x86_64 or aarch64" >&2; exit 2; }
+    directory=$(dirname "$disk") name=$(basename "$disk")
+    devices=() accel=tcg
+    if [[ $target == {{ guest_arch }} && -r /dev/kvm ]]; then devices+=(--device /dev/kvm); accel=kvm; fi
+    echo "Booting $disk ($target, $accel); Ctrl-C stops the VM."
+    {{ runtime }} run --rm -it --userns=keep-id "${devices[@]}" -v "$directory:/images:z" {{ vm_image }} sh -euc '
+        arch=$1 disk=$2 memory=$3 cpus=$4 accel=$5
+        case $arch in
+            x86_64)
+                qemu=qemu-system-x86_64 machine="q35,accel=$accel" cpu=max
+                [[ $accel == kvm ]] && cpu=host
+                code=/usr/share/qemu/edk2-x86_64-code.fd vars=/usr/share/qemu/edk2-i386-vars.fd
+                ;;
+            aarch64)
+                qemu=qemu-system-aarch64 machine="virt,accel=$accel,gic-version=max" cpu=neoverse-n1
+                [[ $accel == kvm ]] && { machine="virt,accel=kvm,gic-version=host"; cpu=host; }
+                code=/usr/share/qemu/edk2-aarch64-code.fd vars=/usr/share/qemu/edk2-arm-vars.fd
+                ;;
+        esac
+        cp "$vars" /tmp/efivars.fd
+        set -- -machine "$machine" -cpu "$cpu" -smp "$cpus" -m "$memory" -nodefaults \
+            -chardev stdio,id=serial0,signal=on
+        if [[ $arch == x86_64 ]]; then set -- "$@" -device isa-serial,chardev=serial0; else set -- "$@" -serial chardev:serial0; fi
+        exec "$qemu" "$@" \
+            -drive "if=pflash,format=raw,unit=0,readonly=on,file=$code" \
+            -drive if=pflash,format=raw,unit=1,file=/tmp/efivars.fd \
+            -drive "if=virtio,format=qcow2,file=/images/$disk" \
+            -device virtio-serial-pci -chardev socket,path=/tmp/qga.sock,server=on,wait=off,id=qga0 \
+            -device virtserialport,chardev=qga0,name=org.qemu.guest_agent.0 \
+            -device virtio-rng-pci -netdev user,id=net0 -device virtio-net-pci,netdev=net0 \
+            -display none -monitor none -no-reboot \
+            -sandbox on,obsolete=deny,spawn=deny,resourcecontrol=deny
+    ' sh "$target" "$name" "$memory" "$cpus" "$accel"
 
 [group('release')]
 release:
