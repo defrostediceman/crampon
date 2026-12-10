@@ -36,14 +36,16 @@ Each `TestFactsMatchUpstream` failure names a behaviour to port in
 
 ## Releases
 
-Push an annotated SemVer tag on `main`:
+Push a signed annotated SemVer tag on `main`. The signing key must be
+registered with GitHub so the tag is marked verified:
 
 ```sh
-git tag -a v0.1.0 -m v0.1.0
+git tag -s v0.1.0 -m v0.1.0
 git push origin v0.1.0
 ```
 
-The release workflow checks the tag, runs the checks, builds the binaries and
-container image, signs them with Sigstore through the workflow's OIDC
-identity, attests their provenance and smoke-tests the published release. A
-final release becomes `latest`.
+The release workflow rejects unsigned, unverified, lightweight, moved and
+off-`main` tags. It runs the checks, builds the binaries and container image,
+signs them with Sigstore through the workflow's OIDC identity, attests their
+provenance and smoke-tests the published release. A final release becomes
+`latest`.
