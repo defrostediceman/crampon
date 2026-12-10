@@ -76,11 +76,11 @@ to `/dev/console`: `hvc0` where the VM has it, otherwise the serial port. A
 console the VM lacks is ignored, and the screen shows a login prompt.
 
 Root's password is locked. `console_autologin` gives a root shell to anyone who
-reaches the console, including `virsh console` and cloud providers' serial
-consoles. Otherwise log in as a user with an SSH key and become root with
-`doas` or `sudo` configured without a password (see
-[`examples/ssh.toml`](../examples/ssh.toml)), or set a root password in a build
-hook.
+reaches the console, including `virsh console` and cloud serial consoles.
+
+Otherwise, log in as a user with an SSH key and become root with `doas` or
+`sudo` configured without a password (see
+[`examples/ssh.toml`](../examples/ssh.toml)).
 
 ## System
 
@@ -157,10 +157,11 @@ content = "Built with Crampon.\n"     # ...or inline content
 destination = "/etc/motd"
 ```
 
-Optional `mode` (default `0644`), `uid` and `gid`. Symlinked or special
-sources, setuid, setgid and sticky bits, and paths Crampon manages (`/boot`,
-`/etc/apk`, `/etc/ssh`, `/dev`, `/proc`, `/run`, `/sys` and so on) are
-rejected.
+`mode` (default `0644`), `uid` and `gid` are optional.
+
+Rejected: symlinked or special sources, setuid, setgid and sticky bits, and
+paths Crampon manages (`/boot`, `/etc/apk`, `/etc/ssh`, `/dev`, `/proc`,
+`/run`, `/sys` and so on).
 
 ## Services
 

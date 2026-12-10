@@ -14,9 +14,9 @@ runs rootless or as root, and in the container image.
 - The copy must match `manifest.json`, and qcow2 and raw copies get 1 GiB more
   for `system.grow_root`.
 - KVM is used for the host's architecture when available; others are emulated.
-- An OCI image runs in Podman or Docker without a network. With `--expect`,
-  its own command's output must match; otherwise a shell prints the Alpine
-  release.
+- An OCI image runs in Podman or Docker without a network.
+- With `--expect`, an OCI image's own command must print a match; otherwise a
+  shell prints the Alpine release.
 - On failure it prints the last 120 lines of the console and exits 1.
 
 | Option | Default | Meaning |

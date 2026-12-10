@@ -22,6 +22,8 @@ jobs:
 At a release tag it downloads that release and verifies its checksum and
 provenance; at any other ref it builds from source.
 
+## Inputs
+
 | Input | Default | Meaning |
 | --- | --- | --- |
 | `config` | `image.toml` | Configuration, relative to the workspace. |
@@ -32,13 +34,18 @@ provenance; at any other ref it builds from source.
 | `boot-timeout` | `300` | Seconds to wait. |
 | `token` | `github.token` | Token for downloading the release. |
 
+## Outputs
+
 | Output | Meaning |
 | --- | --- |
 | `output-dir` | Directory with the image, `manifest.json` and `SHA256SUMS`. |
 | `image` | Path of the image. |
 | `manifest` | Path of `manifest.json`. |
 
+## Runners
+
 It builds with `sudo` and needs a runner that allows it: `ubuntu-latest`,
 `ubuntu-24.04` or `ubuntu-24.04-arm`. The boot test uses KVM where available.
+
 The other architecture is built through QEMU user-mode emulation; an arm64
 runner is faster for aarch64.

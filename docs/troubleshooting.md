@@ -24,10 +24,12 @@ remove it by hand.
 
 ## The VM stops after "Booting Alpine Linux"
 
-The console it shows is not enabled. vmspawn, spawnah and libvirt's virtio
-console use `hvc0`, which needs `boot.virtio_console` and the `virt` kernel;
-most others use the serial port, `boot.serial_console`. Both are on by default
-with the `virt` kernel.
+The console it shows is not enabled. Both are on by default with the `virt`
+kernel.
+
+vmspawn, spawnah and libvirt's virtio console use `hvc0`
+(`boot.virtio_console`, `virt` kernel only). Most others use the serial port
+(`boot.serial_console`).
 
 ## `crampon test` fails
 

@@ -28,6 +28,8 @@ timeout_seconds = 120
 ```
 
 The scripts run in order when the image first boots; `needs_network` orders
-them after networking. Each success is recorded and skipped on later boots. A
-failure stops the sequence, is logged to `/var/log/crampon-first-boot.log`, and
-runs again at the next boot, so scripts must tolerate a half-finished attempt.
+them after networking. Each success is recorded and skipped on later boots.
+
+A failure stops the sequence and is logged to `/var/log/crampon-first-boot.log`.
+The script runs again at the next boot, so it must tolerate a half-finished
+attempt.

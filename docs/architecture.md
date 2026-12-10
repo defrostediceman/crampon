@@ -24,26 +24,29 @@ frontend: verify, write manifest.json and SHA256SUMS, publish
 `internal/backend` does what
 [`alpine-make-vm-image`](https://github.com/alpinelinux/alpine-make-vm-image)
 does: the same base packages, mkinitfs features, `fstab`, network defaults,
-OpenRC services and partition layout. Those values are in
-`internal/backend/facts.go`, and `TestFactsMatchUpstream` checks them against
-the vendored script in `third_party/alpine-make-vm-image/`. The script is never
-run; it also supplies the Alpine signing keys and the `apk.static` pin.
+OpenRC services and partition layout.
 
-What differs:
+Those values are in `internal/backend/facts.go`. `TestFactsMatchUpstream`
+checks them against the vendored script in `third_party/alpine-make-vm-image/`,
+which is never run but supplies the signing keys and `apk.static` pin.
 
-- **No mounted image or host tools.** Alpine is installed into a directory,
-  and the disk is assembled from it with tools installed from Alpine into a
-  tools root. No block device is involved.
-- **Namespaces.** Crampon re-runs itself as PID 1 of new PID and mount
-  namespaces. Rootless, a user namespace maps root to you and IDs 1 to 65535
-  to your subordinate range. Everything the build starts or mounts ends with
-  it.
-- **GRUB** is laid out as `grub-install --removable` would, without probing a
-  device. Alpine's GRUB package regenerates `grub.cfg` on kernel upgrades.
-- **Consoles.** aarch64 uses `ttyAMA0` where upstream uses `ttyS0`, and the
-  virtio console is on by default.
-- **Other architectures** run the image's programs through the host's QEMU
-  user-mode emulator.
+## What differs
+
+**No mounted image or host tools.** Alpine is installed into a directory, and
+the disk is assembled from it with tools installed from Alpine.
+
+**Namespaces.** Crampon re-runs itself as PID 1 of new PID and mount
+namespaces, so everything the build starts or mounts ends with it. Rootless, a
+user namespace maps root to you.
+
+**GRUB** is laid out as `grub-install --removable` would, without probing a
+device.
+
+**Consoles.** aarch64 uses `ttyAMA0` rather than `ttyS0`, and the virtio
+console is on by default.
+
+**Other architectures** run the image's programs through the host's QEMU
+user-mode emulator.
 
 ## Trust
 

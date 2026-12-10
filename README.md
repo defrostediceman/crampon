@@ -39,18 +39,19 @@ step by step, without attaching or mounting the image.
 
 ## Documentation
 
-- [Installation](docs/installation.md)
-- [Verifying releases](docs/verification.md)
-- [Configuration](docs/configuration.md)
-- [Repositories and kernels](docs/repositories-and-kernels.md)
-- [Hooks](docs/hooks.md)
-- [Boot testing](docs/testing.md)
-- [GitHub Action](docs/github-action.md)
-- [Running in a container](docs/container.md)
-- [Security](docs/security.md)
-- [Troubleshooting](docs/troubleshooting.md)
-- [Architecture](docs/architecture.md)
-- [Development](docs/development.md)
+Getting started: [installation](docs/installation.md),
+[verifying releases](docs/verification.md),
+[troubleshooting](docs/troubleshooting.md).
+
+Building images: [configuration](docs/configuration.md),
+[repositories and kernels](docs/repositories-and-kernels.md),
+[hooks](docs/hooks.md), [boot testing](docs/testing.md).
+
+Running Crampon: [GitHub Action](docs/github-action.md),
+[container](docs/container.md).
+
+Internals: [security](docs/security.md),
+[architecture](docs/architecture.md), [development](docs/development.md).
 
 More configurations are in [`examples/`](examples/).
 

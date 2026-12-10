@@ -19,9 +19,10 @@ Crampon runs on Linux, x86_64 (`amd64`) or aarch64 (`arm64`). Elsewhere, use
 ```
 
 `~/.local/bin` must be on your `PATH`; use `sudo` and `/usr/local/bin` for
-every user. For a pre-release, replace `latest/download` with
-`download/<tag>`. To check signatures and provenance too, see
-[verifying releases](verification.md).
+every user.
+
+For a pre-release, replace `latest/download` with `download/<tag>`. To check
+signatures and provenance too, see [verifying releases](verification.md).
 
 From source:
 
