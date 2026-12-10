@@ -1,5 +1,5 @@
 name: Setup
-description: Install just and Go.
+description: Install just and Podman.
 
 runs:
   using: composite
@@ -16,4 +16,8 @@ runs:
         curl -fsSLo "$RUNNER_TEMP/$archive" "https://github.com/casey/just/releases/download/$JUST/$archive"
         echo "${!sum}  $RUNNER_TEMP/$archive" | sha256sum --check --quiet
         sudo tar -xzf "$RUNNER_TEMP/$archive" -C /usr/local/bin just
-        command -v go >/dev/null || { sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq golang-go; }
+        command -v podman >/dev/null || { sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq podman; }
+        sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0 2>/dev/null || true
+        mkdir -p ~/.config/containers
+        printf '[engine]\ncgroup_manager="cgroupfs"\nevents_logger="file"\n' > ~/.config/containers/containers.conf
+        podman version

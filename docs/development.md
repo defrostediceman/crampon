@@ -1,7 +1,9 @@
 # Development
 
-The Go toolchain is pinned in `go.mod`. `just` runs every task, and every CI
-step is a recipe:
+The host needs `just` and Podman, not Go. Every Go command runs through
+`just go` in the digest-pinned image from `tools/Containerfile`, with an
+isolated `crampon-go` cache volume. Local development and CI therefore use the
+same Linux toolchain. Every CI step is a recipe:
 
 ```sh
 just check     # vendored reference, tests, vet and lint

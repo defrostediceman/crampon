@@ -53,7 +53,6 @@ runs:
         VERSION: ${{ inputs.version }}
         ACTION_REF: ${{ github.action_ref }}
         GH_TOKEN: ${{ inputs.token }}
-        GOTOOLCHAIN: auto
         DEBIAN_FRONTEND: noninteractive
       run: |
         bin="$RUNNER_TEMP/crampon-bin"
@@ -62,8 +61,16 @@ runs:
           [[ "$ACTION_REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] && VERSION=$ACTION_REF || VERSION=source
         fi
         if [[ "$VERSION" == source ]]; then
-          command -v go >/dev/null || { sudo apt-get update -qq && sudo -E apt-get install -y -qq golang-go; }
-          (cd "$GITHUB_ACTION_PATH" && CGO_ENABLED=0 go build -trimpath -buildvcs=false -o "$bin/crampon" ./cmd/crampon)
+          command -v podman >/dev/null || { sudo apt-get update -qq && sudo -E apt-get install -y -qq podman; }
+          sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0 2>/dev/null || true
+          mkdir -p ~/.config/containers
+          printf '[engine]\ncgroup_manager="cgroupfs"\nevents_logger="file"\n' > ~/.config/containers/containers.conf
+          go_image=$(sed -nE 's/^FROM[[:space:]]+([^[:space:]]+)[[:space:]]+AS[[:space:]]+go[[:space:]]*$/\1/p' "$GITHUB_ACTION_PATH/tools/Containerfile")
+          [[ -n "$go_image" ]] || { echo "pinned Go image not found" >&2; exit 1; }
+          podman run --rm --hostname crampon-build --userns=keep-id -e HOME=/tmp -e GOTOOLCHAIN=local -e CGO_ENABLED=0 \
+            -e GOCACHE=/cache/build -e GOMODCACHE=/cache/mod -v crampon-go:/cache:U \
+            -v "$GITHUB_ACTION_PATH:$GITHUB_ACTION_PATH:ro,z" -v "$bin:$bin:z" -w "$GITHUB_ACTION_PATH" \
+            "$go_image" go build -trimpath -buildvcs=false -o "$bin/crampon" ./cmd/crampon
         else
           case "$(uname -m)" in
             x86_64) asset=crampon-linux-amd64 ;;
