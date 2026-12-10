@@ -624,7 +624,11 @@ func (c *Config) Summary() Summary {
 }
 func WriteSummary(w io.Writer, c *Config) {
 	s := c.Summary()
-	fmt.Fprintf(w, "image: %s (%s, %s, %s)\noutput: %s\nalpine: %s\nkernel: %s\nboot: %s\npackages: %d requested\nfiles: %d; build hooks: %d; first-boot scripts: %d\n", s.Name, s.Architecture, s.Format, s.Size, s.OutputDir, s.AlpineBranch, s.Kernel, s.Boot, len(s.Packages), s.FileCount, s.BuildHookCount, s.FirstBootScriptCount)
+	fmt.Fprintf(w, "image: %s (%s, %s, %s)\noutput: %s\nalpine: %s\n", s.Name, s.Architecture, s.Format, s.Size, s.OutputDir, s.AlpineBranch)
+	if !c.IsContainer() {
+		fmt.Fprintf(w, "kernel: %s\nboot: %s\n", s.Kernel, s.Boot)
+	}
+	fmt.Fprintf(w, "packages: %d requested\nfiles: %d; build hooks: %d; first-boot scripts: %d\n", len(s.Packages), s.FileCount, s.BuildHookCount, s.FirstBootScriptCount)
 }
 
 // serialPorts maps each supported architecture to the serial port of QEMU's

@@ -65,15 +65,16 @@ func validate(args []string, stdout, stderr io.Writer) int {
 	jsonOutput := fs.Bool("json", false, "write a machine-readable validation result")
 	overrides := setFlag(fs)
 	fs.Usage = func() { fmt.Fprintln(stderr, "usage: crampon validate [--json] [--set table.key=value]... [config]") }
-	if err := fs.Parse(args); err != nil || fs.NArg() > 1 {
+	args, err := parseArgs(fs, args)
+	if err != nil || len(args) > 1 {
 		if err == nil {
 			fs.Usage()
 		}
 		return 2
 	}
 	path := "./image.toml"
-	if fs.NArg() == 1 {
-		path = fs.Arg(0)
+	if len(args) == 1 {
+		path = args[0]
 	}
 	cfg, err := config.LoadWith(path, *overrides)
 	if *jsonOutput {
@@ -113,15 +114,16 @@ func build(args []string, stdout, stderr io.Writer) int {
 	noCache := fs.Bool("no-cache", false, "do not reuse or keep downloaded packages")
 	overrides := setFlag(fs)
 	fs.Usage = func() { fmt.Fprintln(stderr, "usage: crampon build [--no-cache] [--set table.key=value]... [config]") }
-	if err := fs.Parse(args); err != nil || fs.NArg() > 1 {
+	args, err := parseArgs(fs, args)
+	if err != nil || len(args) > 1 {
 		if err == nil {
 			fs.Usage()
 		}
 		return 2
 	}
 	path := "./image.toml"
-	if fs.NArg() == 1 {
-		path = fs.Arg(0)
+	if len(args) == 1 {
+		path = args[0]
 	}
 	cfg, err := config.LoadWith(path, *overrides)
 	if err != nil {
@@ -182,6 +184,25 @@ func packageCache(stderr io.Writer) string {
 	return filepath.Join(dir, "crampon", "apk")
 }
 
+// parseArgs parses flags before and after the arguments, so
+// "crampon test image.toml --expect x" works, and returns the arguments.
+func parseArgs(fs *flag.FlagSet, args []string) ([]string, error) {
+	var rest []string
+	for {
+		if err := fs.Parse(args); err != nil {
+			return nil, err
+		}
+		if n := len(args) - fs.NArg(); n > 0 && args[n-1] == "--" {
+			return append(rest, fs.Args()...), nil
+		}
+		if fs.NArg() == 0 {
+			return rest, nil
+		}
+		rest = append(rest, fs.Arg(0))
+		args = fs.Args()[1:]
+	}
+}
+
 // setFlag adds the repeatable --set table.key=value flag.
 func setFlag(fs *flag.FlagSet) *[]string {
 	var overrides []string
@@ -203,15 +224,16 @@ func test(args []string, stderr io.Writer) int {
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "usage: crampon test [--no-cache] [--set table.key=value]... [--expect regex] [--timeout seconds] [--cidata dir] [config | output-dir]")
 	}
-	if err := fs.Parse(args); err != nil || fs.NArg() > 1 || *timeout <= 0 {
+	args, err := parseArgs(fs, args)
+	if err != nil || len(args) > 1 || *timeout <= 0 {
 		if err == nil {
 			fs.Usage()
 		}
 		return 2
 	}
 	target := "./image.toml"
-	if fs.NArg() == 1 {
-		target = fs.Arg(0)
+	if len(args) == 1 {
+		target = args[0]
 	}
 	t, err := buildrun.ResolveTestTarget(target, *overrides)
 	if err != nil {

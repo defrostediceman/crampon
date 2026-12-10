@@ -156,7 +156,7 @@ func bootTest(ctx context.Context, o *TestOptions, log io.Writer) (err error) {
 	if kvm {
 		accel = "KVM"
 	}
-	fmt.Fprintf(log, "\n> Booting %s (%s, %s)\n", filepath.Base(o.Image), o.Arch, accel)
+	fmt.Fprintf(log, "\n> Booting the image (%s, %s)\n", o.Arch, accel)
 	return b.boot(o, args)
 }
 
@@ -227,7 +227,7 @@ func (b *builder) boot(o *TestOptions, args []string) error {
 	defer timeout.Stop()
 	tick := time.NewTicker(250 * time.Millisecond)
 	defer tick.Stop()
-	stop := func() { _ = cmd.Process.Kill(); <-done }
+	stop := func() { _ = cmd.Process.Kill(); <-done } //nolint:errcheck // killed
 	var reason error
 	for reason == nil {
 		select {
@@ -264,7 +264,7 @@ func (b *builder) bootPassed(console *consoleWatch) error {
 	if m := kernelVersion.FindSubmatch(console.first()); m != nil {
 		kernel = fmt.Sprintf(" (kernel %s)", m[1])
 	}
-	fmt.Fprintf(b.log, "boot test passed: UEFI fallback loader reached Alpine%s\n", kernel)
+	fmt.Fprintf(b.log, "boot test passed: Alpine reached its login prompt%s\n", kernel)
 	return nil
 }
 

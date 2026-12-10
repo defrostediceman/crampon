@@ -648,13 +648,18 @@ func (b *builder) installGRUB() error {
 	modules := "part_gpt fat ext2 normal linux echo search search_fs_uuid search_label configfile gzio all_video test"
 	script := "cp /usr/lib/grub/" + efi.Platform + "/*.mod /usr/lib/grub/" + efi.Platform + "/*.lst /boot/grub/" + efi.Platform + "/\n" +
 		"if [ -f /usr/share/grub/unicode.pf2 ]; then cp /usr/share/grub/unicode.pf2 /boot/grub/fonts/; fi\n" +
-		"grub-editenv /boot/grub/grubenv create\n" +
 		"grub-mkimage -O " + efi.Platform + " -o /boot/EFI/BOOT/" + efi.Loader + " -p /grub " + modules
 	if err := b.chroot("/", script); err != nil {
 		return err
 	}
 	if info, err := b.root.Stat("boot/EFI/BOOT/" + efi.Loader); err != nil || info.Size() == 0 {
 		return errors.New("GRUB EFI image was not created")
+	}
+	// An empty environment block, as grub-editenv creates it.
+	env := []byte("# GRUB Environment Block\n")
+	env = append(env, bytes.Repeat([]byte("#"), 1024-len(env))...)
+	if err := b.writeFile("boot/grub/grubenv", env, 0o644); err != nil {
+		return err
 	}
 	return b.writeFile("boot/grub/grub.cfg", []byte(grubConfig(b.o.KernelFlavour, b.rootUUID, b.o.KernelArgs)), 0o644)
 }

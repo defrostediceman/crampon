@@ -128,6 +128,16 @@ leaves the service, the vsock sshd and the console wrapper out.
 | `ssh.authorized_keys.root`, `ssh.ephemeral-authorized_keys-all` | Keys that, and only these, log root in over SSH. |
 | `systemd.unit-dropin.serial-getty@PORT.service` | Logs root in on console `PORT` (spawnah's `console_autologin`); the contents are not read. |
 
+For example, with `boot.virtio_console = true`:
+
+```sh
+sudo systemd-vmspawn --image=disk.qcow2 --image-format=qcow2 \
+  --set-credential=system.hostname:web1
+```
+
+`systemd-vmspawn` takes a raw image unless told otherwise, hence
+`--image-format`.
+
 With SSH enabled, sshd also listens on vsock port 22, where `spawnah exec` and
 `systemd-ssh-proxy` connect, and `setpriv` is installed for commands run as
 another user.

@@ -46,6 +46,15 @@ func (b *builder) installRoot(name string, packages []string) error {
 	if err := b.run(b.o.APK, args...); err != nil {
 		return err
 	}
+	// An empty mount table instead of the /proc/mounts link, which needs the
+	// /proc this root does not have: mke2fs warns when it cannot read one.
+	mtab := filepath.Join(dir, "etc/mtab")
+	if err := os.Remove(mtab); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := os.WriteFile(mtab, nil, 0o644); err != nil {
+		return err
+	}
 	// Mount only on real directories: a symlink from a package must not
 	// redirect a mount. There is deliberately no /proc: through
 	// /proc/1/root, a path an image names (a qcow2 backing file, a VMDK
