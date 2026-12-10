@@ -10,6 +10,7 @@ ldflags := "-s -w -X main.version=" + version
 golangci := "go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0"
 config := env("CONFIG", "examples/minimal.toml")
 arch := if arch() == "aarch64" { "arm64" } else { "amd64" }
+guest_arch := if arch() == "aarch64" { "aarch64" } else { "x86_64" }
 runtime := env("CONTAINER_RUNTIME", "podman")
 vendor := "third_party/alpine-make-vm-image"
 repo := env("GITHUB_REPOSITORY", "defrostediceman/crampon")
@@ -66,13 +67,43 @@ vuln:
 
 [group('dev')]
 [positional-arguments]
-image config=config: container
-    {{ runtime }} run --rm --privileged -v "$PWD:/work:z" crampon:dev build "$1"
+image config=config target=guest_arch: container
+    #!/usr/bin/env bash
+    set -euo pipefail
+    root={{ quote(root) }}
+    config=$1 target=$2
+    [[ $config == /* ]] || config=$root/$config
+    config=$(realpath "$config")
+    [[ $config == "$root"/* ]] || { echo "config must be inside $root" >&2; exit 2; }
+    relative=${config#"$root"/}
+    output=$({{ runtime }} run --rm -v "$root:/source:ro,z" -w /source crampon:dev validate --set "image.arch=$target" "$relative" | sed -n 's/^output: //p')
+    [[ $output == /source/* ]] || { echo "output must be inside $root" >&2; exit 2; }
+    destination=$root/${output#/source/}
+    [[ ! -e $destination ]] || { echo "output directory already exists: $destination" >&2; exit 2; }
+    parent=$(dirname "$destination") base=$(basename "$destination")
+    mkdir -p "$parent"
+    trap 'status=$?; [[ $status == 0 ]] || rm -rf -- "$destination"; exit $status' EXIT
+    {{ runtime }} run --rm --privileged -v "$root:/source:ro,z" -v "$parent:/publish:z" --entrypoint /bin/sh crampon:dev -euc '
+        /usr/local/bin/crampon build --set "image.arch=$1" --set image.output_dir=/workspace/output "$2"
+        cp -a /workspace/output "/publish/$3"
+    ' sh "$target" "/source/$relative" "$base"
 
 [group('dev')]
 [positional-arguments]
-boot config=config: container
-    {{ runtime }} run --rm --privileged -v "$PWD:/work:z" crampon:dev test "$1"
+boot config=config target=guest_arch: container
+    #!/usr/bin/env bash
+    set -euo pipefail
+    root={{ quote(root) }}
+    config=$1 target=$2
+    [[ $config == /* ]] || config=$root/$config
+    config=$(realpath "$config")
+    [[ $config == "$root"/* ]] || { echo "config must be inside $root" >&2; exit 2; }
+    relative=${config#"$root"/}
+    output=$({{ runtime }} run --rm -v "$root:/source:ro,z" -w /source crampon:dev validate --set "image.arch=$target" "$relative" | sed -n 's/^output: //p')
+    [[ $output == /source/* ]] || { echo "output must be inside $root" >&2; exit 2; }
+    destination=$root/${output#/source/}
+    [[ -d $destination ]] || just image "$config" "$target"
+    {{ runtime }} run --rm --privileged -v "$root:/work:z" crampon:dev test "${output#/source/}"
 
 [group('release')]
 release:
