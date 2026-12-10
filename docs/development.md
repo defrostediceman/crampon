@@ -12,6 +12,7 @@ just build     # dist/crampon
 just image     # build examples/minimal.toml for the host architecture
 just image examples/desktop.toml aarch64 # configuration and architecture are optional
 just boot      # build it, then boot it with crampon test
+just vm dist/alpine-desktop/disk.qcow2 # interactive serial console; Ctrl-C exits
 just test -run Config -v   # arguments go to go test
 just vuln      # govulncheck
 just container # crampon:dev, with Podman
