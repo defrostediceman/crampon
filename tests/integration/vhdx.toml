@@ -12,8 +12,5 @@ format = "vhdx"
 branch = "v3.25"
 repositories = ["main", "community"]
 
-[boot]
-serial_console = true
-
 [system]
 grow_root = true

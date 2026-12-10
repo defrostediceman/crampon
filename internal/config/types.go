@@ -49,10 +49,10 @@ type Kernel struct {
 type Boot struct {
 	Mode          string `toml:"mode" json:"mode"`
 	Loader        string `toml:"loader" json:"loader"`
-	SerialConsole bool   `toml:"serial_console" json:"serial_console"`
-	// VirtioConsole adds a console on the first virtio console, hvc0, which
-	// systemd-vmspawn (and spawnah) and libvirt's virtio console use.
-	VirtioConsole bool `toml:"virtio_console" json:"virtio_console"`
+	// SerialConsole and VirtioConsole (hvc0, the console of systemd-vmspawn,
+	// spawnah and libvirt's virtio console) default to on for a disk image.
+	SerialConsole *bool `toml:"serial_console" json:"serial_console"`
+	VirtioConsole *bool `toml:"virtio_console" json:"virtio_console"`
 	// ConsoleAutologin logs root in on the enabled consoles without a
 	// password; root's password is otherwise locked.
 	ConsoleAutologin bool `toml:"console_autologin" json:"console_autologin"`

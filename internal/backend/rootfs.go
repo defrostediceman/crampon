@@ -433,24 +433,15 @@ func (b *builder) configureSystem() error {
 		if err := b.appendFile("etc/securetty", port+"\n"); err != nil {
 			return err
 		}
-		getty := ""
-		switch {
-		case b.o.ConsoleAutologin:
-			getty = "/sbin/getty -n -l /" + autologinPath + " -L 0 " + port + " vt100"
-		case b.o.ImportCredentials:
-			getty = "/" + gettyPath + " " + port
-		}
-		inittab = serialGetty(inittab, port, getty)
+		inittab = serialGetty(inittab, port, "/"+gettyPath+" "+port)
 	}
 	if b.o.ConsoleAutologin || b.o.ImportCredentials {
 		if err := b.writeFile(autologinPath, []byte("#!/bin/sh\nexec /bin/login -f root\n"), 0o755); err != nil {
 			return err
 		}
 	}
-	if b.o.ImportCredentials {
-		if err := b.writeFile(gettyPath, []byte(gettyScript), 0o755); err != nil {
-			return err
-		}
+	if err := b.writeFile(gettyPath, []byte(gettyScript(b.o.ConsoleAutologin, b.o.ImportCredentials)), 0o755); err != nil {
+		return err
 	}
 	return b.writeFile("etc/inittab", inittab, info.Mode().Perm())
 }
@@ -459,29 +450,28 @@ func (b *builder) configureSystem() error {
 // /bin/login to log root in.
 const autologinPath = "usr/libexec/crampon/autologin"
 
-// gettyPath runs the consoles' getty with system.import_credentials: it logs
-// root in when the hypervisor passed spawnah's console autologin credential
-// for the port.
+// gettyPath runs each console's getty: none on a console the VM lacks (or a
+// legacy serial port with no UART),
+// root logged in with console_autologin or, with import_credentials, when
+// the hypervisor passed spawnah's console autologin credential for it.
 const gettyPath = "usr/libexec/crampon/getty"
 
-const gettyScript = `#!/bin/sh
-if [ -e "/run/credentials/@system/systemd.unit-dropin.serial-getty@$1.service" ]; then
-	exec /sbin/getty -n -l /` + autologinPath + ` -L 0 "$1" vt100
-fi
-exec /sbin/getty -L 0 "$1" vt100
-`
-
-// serialGetty sets port's getty in inittab to run getty, replacing its line
-// or adding one when Alpine ships none (ttyAMA0, hvc0). An empty getty
-// enables Alpine's own line, uncommenting it as upstream does for ttyS0.
-func serialGetty(inittab []byte, port, getty string) []byte {
-	line := regexp.MustCompile(`(?m)^[# ]*(` + regexp.QuoteMeta(port) + `:.*)$`)
-	if getty == "" {
-		if line.Match(inittab) {
-			return line.ReplaceAll(inittab, []byte("${1}"))
-		}
-		getty = "/sbin/getty -L 0 " + port + " vt100"
+func gettyScript(autologin, credentials bool) string {
+	s := "#!/bin/sh\n[ -c \"/dev/$1\" ] && [ \"$(cat \"/sys/class/tty/$1/type\" 2>/dev/null)\" != 0 ] || exec sleep 3600\n"
+	login := "exec /sbin/getty -n -l /" + autologinPath + " -L 0 \"$1\" vt100\n"
+	switch {
+	case autologin:
+		return s + login
+	case credentials:
+		s += "if [ -e \"/run/credentials/@system/systemd.unit-dropin.serial-getty@$1.service\" ]; then\n\t" + login + "fi\n"
 	}
+	return s + "exec /sbin/getty -L 0 \"$1\" vt100\n"
+}
+
+// serialGetty sets port's getty in inittab, replacing its line, commented
+// or not, or adding one when Alpine ships none (ttyAMA0, hvc0).
+func serialGetty(inittab []byte, port, getty string) []byte {
+	line := regexp.MustCompile(`(?m)^[# ]*` + regexp.QuoteMeta(port) + `:.*$`)
 	entry := port + "::respawn:" + getty
 	if line.Match(inittab) {
 		return line.ReplaceAllLiteral(inittab, []byte(entry))

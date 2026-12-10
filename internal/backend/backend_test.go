@@ -146,27 +146,27 @@ func TestImageWritesFollowGuestSymlinks(t *testing.T) {
 	}
 }
 
-func TestSerialGettyAutologin(t *testing.T) {
-	inittab := "#ttyS0::respawn:/sbin/getty -L 115200 ttyS0 vt100\n"
-	want := "ttyS0::respawn:/sbin/getty -n -l /usr/libexec/crampon/autologin -L 0 ttyS0 vt100"
-	if got := string(serialGetty([]byte(inittab), "ttyS0", "/sbin/getty -n -l /usr/libexec/crampon/autologin -L 0 ttyS0 vt100")); strings.Count(got, "ttyS0::") != 1 || !strings.Contains(got, want+"\n") {
+func TestSerialGetty(t *testing.T) {
+	inittab := "tty1::respawn:/sbin/getty 38400 tty1\n#ttyS0::respawn:/sbin/getty -L 0 ttyS0 vt100\n"
+	if got := string(serialGetty([]byte(inittab), "ttyS0", "/g ttyS0")); strings.Count(got, "ttyS0::") != 1 || !strings.Contains(got, "\nttyS0::respawn:/g ttyS0\n") {
 		t.Fatalf("ttyS0: %q", got)
 	}
-	if got := string(serialGetty([]byte(inittab), "hvc0", "/sbin/getty -n -l /usr/libexec/crampon/autologin -L 0 hvc0 vt100")); !strings.HasSuffix(got, "hvc0::respawn:/sbin/getty -n -l /usr/libexec/crampon/autologin -L 0 hvc0 vt100\n") {
+	if got := string(serialGetty([]byte(inittab), "hvc0", "/g hvc0")); !strings.HasSuffix(got, "#ttyS0::respawn:/sbin/getty -L 0 ttyS0 vt100\nhvc0::respawn:/g hvc0\n") {
 		t.Fatalf("hvc0: %q", got)
 	}
 }
 
-func TestSerialGetty(t *testing.T) {
-	inittab := "tty1::respawn:/sbin/getty 38400 tty1\n#ttyS0::respawn:/sbin/getty -L 0 ttyS0 vt100\n"
-	if got := string(serialGetty([]byte(inittab), "ttyS0", "")); !strings.Contains(got, "\nttyS0::respawn:/sbin/getty -L 0 ttyS0 vt100\n") {
-		t.Fatalf("ttyS0: %q", got)
-	}
-	if got := string(serialGetty([]byte(inittab), "hvc0", "")); !strings.HasSuffix(got, "\nhvc0::respawn:/sbin/getty -L 0 hvc0 vt100\n") {
-		t.Fatalf("hvc0: %q", got)
-	}
-	if got := string(serialGetty([]byte(inittab), "ttyAMA0", "")); !strings.HasSuffix(got, "#ttyS0::respawn:/sbin/getty -L 0 ttyS0 vt100\nttyAMA0::respawn:/sbin/getty -L 0 ttyAMA0 vt100\n") {
-		t.Fatalf("ttyAMA0: %q", got)
+func TestGettyScript(t *testing.T) {
+	cred := "/run/credentials/@system/systemd.unit-dropin.serial-getty@$1.service"
+	for _, c := range []struct {
+		autologin, credentials, plain, cred bool
+	}{{true, true, false, false}, {false, true, true, true}, {false, false, true, false}} {
+		s := gettyScript(c.autologin, c.credentials)
+		if !strings.HasPrefix(s, "#!/bin/sh\n[ -c \"/dev/$1\" ] && [ \"$(cat \"/sys/class/tty/$1/type\" 2>/dev/null)\" != 0 ] || exec sleep 3600\n") ||
+			strings.Contains(s, "-l /"+autologinPath) != (c.autologin || c.credentials) ||
+			strings.Contains(s, "getty -L 0") != c.plain || strings.Contains(s, cred) != c.cred {
+			t.Fatalf("autologin %v, credentials %v: %q", c.autologin, c.credentials, s)
+		}
 	}
 }
 

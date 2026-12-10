@@ -1,5 +1,4 @@
 # Integration test configuration: the smallest supported image, in raw format.
-# The serial console lets the boot test see the login prompt.
 schema_version = 1
 
 [image]
@@ -10,6 +9,3 @@ size = "1GiB"
 
 [alpine]
 branch = "v3.25"
-
-[boot]
-serial_console = true

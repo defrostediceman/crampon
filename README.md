@@ -21,17 +21,14 @@ name = "web"
 branch = "v3.25"
 packages = ["nginx"]
 
-[boot]
-serial_console = true
-
 [services]
 default = ["nginx"]
 ```
 
 - One static binary. The host needs no image tools, QEMU or loop devices:
-  everything is installed from Alpine, signature-checked, for each build.
+  everything comes from Alpine, signature-checked, for each build.
 - Nothing is mounted on the host. Builds run in private namespaces, rootless
-  where the host allows it, and leave nothing behind.
+  where the host allows it.
 - x86_64 and aarch64, natively or cross-built.
 - Users, SSH keys, files, networking, services, build and first-boot hooks,
   root growth, cloud-init or tiny-cloud, systemd-vmspawn credentials.

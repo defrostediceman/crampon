@@ -50,8 +50,10 @@ func (c *Config) IsContainer() bool { return c.Image.Format == "oci" }
 // ImportsCredentials reports whether the image imports the hypervisor's
 // credentials (system.import_credentials).
 func (c *Config) ImportsCredentials() bool {
-	return c.System.ImportCredentials != nil && *c.System.ImportCredentials
+	return isOn(c.System.ImportCredentials)
 }
+
+func isOn(b *bool) bool { return b != nil && *b }
 
 // TinyCloudProviders are the clouds Alpine's tiny-cloud supports.
 var TinyCloudProviders = []string{"aws", "azure", "digitalocean", "gcp", "hetzner", "incus", "nocloud", "oci", "scaleway"}
@@ -144,6 +146,15 @@ func applyDefaults(c *Config) {
 	}
 	if c.Kernel.InitramfsFeatures == nil {
 		c.Kernel.InitramfsFeatures = []string{"scsi", "virtio"}
+	}
+	if c.Boot.SerialConsole == nil {
+		v := !c.IsContainer()
+		c.Boot.SerialConsole = &v
+	}
+	// Only the virt kernel builds the virtio console in.
+	if c.Boot.VirtioConsole == nil {
+		v := !c.IsContainer() && c.Kernel.Flavour == "virt"
+		c.Boot.VirtioConsole = &v
 	}
 	if c.Boot.Mode == "" {
 		c.Boot.Mode = "uefi"
@@ -240,7 +251,7 @@ func validate(c *Config) error {
 	}
 	// The kernel opens its console before any module loads, and only the virt
 	// kernel builds the virtio console in (lts and stable have it as a module).
-	if c.Boot.VirtioConsole && c.Kernel.Flavour != "virt" {
+	if isOn(c.Boot.VirtioConsole) && c.Kernel.Flavour != "virt" {
 		add("boot.virtio_console: needs kernel.flavour = \"virt\"")
 	}
 	if c.Kernel.Version != "latest" && !versionRE.MatchString(c.Kernel.Version) {
@@ -327,8 +338,8 @@ func validateContainer(c *Config, add func(string, ...any)) {
 		return
 	}
 	for name, set := range map[string]bool{
-		"boot.serial_console":       c.Boot.SerialConsole,
-		"boot.virtio_console":       c.Boot.VirtioConsole,
+		"boot.serial_console":       isOn(c.Boot.SerialConsole),
+		"boot.virtio_console":       isOn(c.Boot.VirtioConsole),
 		"boot.console_autologin":    c.Boot.ConsoleAutologin,
 		"system.grow_root":          c.System.GrowRoot,
 		"system.import_credentials": c.ImportsCredentials(),
@@ -642,18 +653,18 @@ const virtioConsole = "hvc0"
 // and then the virtio console, as enabled.
 func (c *Config) Consoles() []string {
 	var out []string
-	if c.Boot.SerialConsole {
+	if isOn(c.Boot.SerialConsole) {
 		out = append(out, serialPorts[c.Image.Arch])
 	}
-	if c.Boot.VirtioConsole {
+	if isOn(c.Boot.VirtioConsole) {
 		out = append(out, virtioConsole)
 	}
 	return out
 }
 
 // KernelArgs returns the kernel command line after root=UUID=...: the
-// initramfs modules to load and the enabled consoles. The last console=
-// becomes /dev/console, so with both the virtio console is the main one.
+// initramfs modules to load and the consoles. The last console the VM has
+// becomes /dev/console: hvc0 under vmspawn, otherwise the serial port.
 func (c *Config) KernelArgs() string {
 	args := "modules=" + strings.Join(c.Kernel.InitramfsFeatures, ",")
 	for _, port := range c.Consoles() {

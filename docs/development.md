@@ -1,7 +1,7 @@
 # Development
 
-The Go toolchain is pinned in `go.mod`; `just` runs the tasks (`just` lists
-them):
+The Go toolchain is pinned in `go.mod`. `just` runs every task, and every CI
+step is a recipe:
 
 ```sh
 just check     # vendored reference, tests, vet and lint
@@ -11,71 +11,39 @@ just image     # build examples/minimal.toml (CONFIG=… or an argument for anot
 just boot      # boot it with crampon test
 just test -run Config -v   # arguments go to go test
 just vuln      # govulncheck
-just release   # dist/crampon-linux-{amd64,arm64} and checksums.txt
 just container # crampon:dev, with Podman
 ```
 
-Every CI step is one of these recipes. Unit tests need no root and build no
-images. Image builds and boot tests run in the Integration workflow, through
-the repository's own action, and locally with `just image` and `just boot`.
+Unit tests need no root. Image builds and boot tests run in the Integration
+workflow through the repository's own action.
 
-## Dependencies
-
-Go modules and tools are pinned in `go.mod`, GitHub Actions by commit and the
-base image by digest. Dependabot proposes updates weekly; patch and minor
-ones merge themselves once the checks pass.
+Dependencies, Actions and the base image are pinned. Dependabot proposes
+updates weekly; patch and minor ones merge once the checks pass.
 
 ## The alpine-make-vm-image reference
 
-The Upstream sync workflow checks for a new `alpine-make-vm-image` release
-every Monday, opens a pull request updating the vendored script and runs the
-checks on it. It merges itself only when nothing needs a human: the title says
-so when `TestFactsMatchUpstream` fails (upstream changed something the backend
-copies) or when the signing keys or the `apk.static` pin changed. The job
-summary shows the full script diff, since the test cannot see new behaviour.
-
-By hand:
+The Upstream sync workflow checks for a new release every Monday and opens a
+pull request. It merges itself unless `TestFactsMatchUpstream` fails or the
+signing keys or `apk.static` pin changed. By hand:
 
 ```sh
 just update-upstream            # latest release, or: just update-upstream v0.14.0
 just verify-upstream-remote     # check the vendored copy and its pins upstream
 ```
 
-The update resolves the tag to its commit and refreshes the script, licence,
-`provenance.toml`, `embed.go` and `SHA256SUMS`. Each `TestFactsMatchUpstream`
-failure names a behaviour to port in `internal/backend` (`facts.go` holds the
-copied values); then build and boot an image.
-
-Auto-merge needs "Allow auto-merge" and required checks on `main`, which the
-repository has once it is public.
+Each `TestFactsMatchUpstream` failure names a behaviour to port in
+`internal/backend`.
 
 ## Releases
 
-A release is made from an annotated SemVer tag, without build metadata, on a
-commit that is on `main`:
+Push an annotated SemVer tag on `main`:
 
 ```sh
 git tag -a v0.1.0 -m v0.1.0
 git push origin v0.1.0
 ```
 
-Artifact attestations on GitHub Free need a public repository; see GitHub's
-[artifact attestation documentation][attestations].
-
-Pushing a `vX.Y.Z` or `vX.Y.Z-rc.N` tag runs the release workflow. It rejects
-lightweight, non-SemVer, moved, or off-`main` tags before publishing.
-The workflow runs the checks; builds Linux binaries for amd64 and arm64; adds
-keyless Sigstore signatures and SLSA provenance; and smoke-tests the published
-binaries through the action. It also builds, boots, signs and attests a
-multi-architecture container image. The binaries, checksum file, Cosign
-bundles, and provenance bundle are GitHub release assets.
-
-A final release becomes `latest`; a failed smoke test leaves it a prerelease.
-Release candidates are tagged before merging, final releases on `main`.
-Artifact and provenance signing use short-lived workflow OIDC identities, so
-no long-lived release-signing secret is stored in the repository. Sigstore
-bundles contain the signature, certificate, and transparency-log proof; see
-the [Sigstore blob-signing documentation][sigstore-blobs].
-
-[attestations]: https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations
-[sigstore-blobs]: https://docs.sigstore.dev/cosign/signing/signing_with_blobs/
+The release workflow checks the tag, runs the checks, builds the binaries and
+container image, signs them with Sigstore through the workflow's OIDC
+identity, attests their provenance and smoke-tests the published release. A
+final release becomes `latest`.
