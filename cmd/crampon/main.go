@@ -8,8 +8,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"sync/atomic"
 	"syscall"
 
@@ -112,10 +115,14 @@ func build(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("build", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	noCache := fs.Bool("no-cache", false, "do not reuse or keep downloaded packages")
+	container := fs.Bool("container", false, "run the build in Crampon's container image")
+	runtime := fs.String("runtime", "", "container runtime: podman or docker (default: auto-detect)")
 	overrides := setFlag(fs)
-	fs.Usage = func() { fmt.Fprintln(stderr, "usage: crampon build [--no-cache] [--set table.key=value]... [config]") }
+	fs.Usage = func() {
+		fmt.Fprintln(stderr, "usage: crampon build [--container] [--runtime podman|docker] [--no-cache] [--set table.key=value]... [config]")
+	}
 	args, err := parseArgs(fs, args)
-	if err != nil || len(args) > 1 {
+	if err != nil || len(args) > 1 || (*runtime != "" && !*container) {
 		if err == nil {
 			fs.Usage()
 		}
@@ -131,6 +138,9 @@ func build(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	config.WriteSummary(stderr, cfg)
+	if *container {
+		return containerBuild(cfg, *runtime, *noCache, *overrides, stdout, stderr)
+	}
 	if err := preflight.Check(cfg); err != nil {
 		fmt.Fprintf(stderr, "host requirements not met: %v\n", err)
 		return 3
@@ -170,6 +180,102 @@ func build(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+var (
+	releaseVersion     = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?$`)
+	gitDescribeVersion = regexp.MustCompile(`-[0-9]+-g[0-9a-f]+(?:-dirty)?$`)
+)
+
+func containerBuild(cfg *config.Config, requestedRuntime string, noCache bool, overrides []string, stdout, stderr io.Writer) int {
+	runtime, kind, err := findContainerRuntime(requestedRuntime)
+	if err != nil {
+		fmt.Fprintf(stderr, "container build: %v\n", err)
+		return 3
+	}
+	image := containerImage(version)
+	if err := os.MkdirAll(filepath.Dir(cfg.Image.OutputDir), 0o755); err != nil {
+		fmt.Fprintf(stderr, "container build: create output parent: %v\n", err)
+		return 1
+	}
+	args := containerBuildArgs(cfg, kind, image, noCache, overrides)
+	fmt.Fprintf(stderr, "running build with %s (%s)\n", kind, image)
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	defer stop()
+	cmd := exec.CommandContext(ctx, runtime, args...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, stdout, stderr
+	if err := cmd.Run(); err != nil {
+		if exit, ok := err.(*exec.ExitError); ok {
+			return exit.ExitCode()
+		}
+		fmt.Fprintf(stderr, "container build: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+func containerImage(v string) string {
+	if releaseVersion.MatchString(v) && !gitDescribeVersion.MatchString(v) {
+		return "ghcr.io/defrostediceman/crampon:" + v
+	}
+	return "crampon:dev"
+}
+
+func findContainerRuntime(requested string) (string, string, error) {
+	names := []string{"podman", "docker"}
+	if requested != "" {
+		names = []string{requested}
+	}
+	for _, name := range names {
+		if name != "podman" && name != "docker" {
+			return "", "", fmt.Errorf("unsupported runtime %q", name)
+		}
+		if path, err := exec.LookPath(name); err == nil {
+			return path, name, nil
+		}
+	}
+	if requested != "" {
+		return "", "", fmt.Errorf("%s is not installed", requested)
+	}
+	return "", "", errors.New("podman or docker is required")
+}
+
+func containerBuildArgs(cfg *config.Config, runtime, image string, noCache bool, overrides []string) []string {
+	args := []string{"run", "--rm", "--privileged", "--workdir", cfg.SourceDir}
+	for _, root := range containerBindRoots(cfg.SourceDir, filepath.Dir(cfg.Image.OutputDir)) {
+		mount := root + ":" + root
+		if runtime == "podman" {
+			mount += ":z"
+		}
+		args = append(args, "--volume", mount)
+	}
+	if !noCache {
+		args = append(args, "--volume", "crampon-cache:/root/.cache/crampon")
+	}
+	args = append(args, image, "build")
+	if noCache {
+		args = append(args, "--no-cache")
+	}
+	for _, override := range overrides {
+		args = append(args, "--set", override)
+	}
+	return append(args, cfg.SourcePath)
+}
+
+func containerBindRoots(source, output string) []string {
+	source, output = filepath.Clean(source), filepath.Clean(output)
+	if pathWithin(source, output) {
+		return []string{source}
+	}
+	if pathWithin(output, source) {
+		return []string{output}
+	}
+	return []string{source, output}
+}
+
+func pathWithin(parent, path string) bool {
+	rel, err := filepath.Rel(parent, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // packageCache returns where downloaded packages are kept between builds
@@ -270,7 +376,7 @@ func usage(w io.Writer) {
 
 Usage:
   crampon validate [--json] [--set table.key=value]... [config]
-  crampon build [--no-cache] [--set table.key=value]... [config]
+  crampon build [--container] [--runtime podman|docker] [--no-cache] [--set table.key=value]... [config]
   crampon test [--no-cache] [--set table.key=value]... [--expect regex] [--timeout seconds] [--cidata dir] [config | output-dir]
   crampon update
   crampon --version

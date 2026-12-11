@@ -82,6 +82,7 @@ Commands take one configuration path, by default `./image.toml`:
 ```sh
 crampon validate examples/minimal.toml   # offline; --json for tools
 crampon build examples/minimal.toml
+crampon build --container examples/minimal.toml  # use Podman or Docker
 crampon test examples/minimal.toml
 ```
 
