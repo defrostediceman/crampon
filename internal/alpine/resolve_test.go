@@ -27,3 +27,17 @@ func TestParseMetadataRejectsInconsistentBranch(t *testing.T) {
 		t.Fatal("accepted inconsistent branch")
 	}
 }
+
+func TestSupportedLatestStable(t *testing.T) {
+	for branch, want := range map[string]bool{
+		"v3.24": false,
+		"v3.25": true,
+		"v3.26": true,
+		"v4.0":  true,
+		"edge":  false,
+	} {
+		if got := supportedLatestStable(branch); got != want {
+			t.Errorf("supportedLatestStable(%q) = %v, want %v", branch, got, want)
+		}
+	}
+}

@@ -27,6 +27,11 @@ type Resolution struct {
 
 var releaseVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
 
+const (
+	minimumLatestStableMajor = 3
+	minimumLatestStableMinor = 25
+)
+
 // HTTPClient fetches release metadata and apk.static: it refuses to be
 // redirected from HTTPS.
 var HTTPClient = &http.Client{Timeout: 60 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
@@ -69,8 +74,19 @@ func Resolve(ctx context.Context, mirror, selector, arch string) (Resolution, er
 	if !found {
 		return Resolution{}, errors.New("latest-stable metadata has no matching minirootfs release")
 	}
+	if !supportedLatestStable(branch) {
+		return Resolution{}, fmt.Errorf("latest-stable resolved to %s, older than the trusted minimum v%d.%d; select that branch explicitly if intended", branch, minimumLatestStableMajor, minimumLatestStableMinor)
+	}
 	sum := sha256.Sum256(body)
 	return Resolution{Requested: selector, Branch: branch, Version: version, MetadataURL: metadataURL, MetadataSHA256: hex.EncodeToString(sum[:]), ResolvedAt: now}, nil
+}
+
+func supportedLatestStable(branch string) bool {
+	var major, minor int
+	if _, err := fmt.Sscanf(branch, "v%d.%d", &major, &minor); err != nil {
+		return false
+	}
+	return major > minimumLatestStableMajor || major == minimumLatestStableMajor && minor >= minimumLatestStableMinor
 }
 
 func parseMetadata(body []byte, arch string) (string, string, bool) {
