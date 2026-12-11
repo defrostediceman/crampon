@@ -73,3 +73,36 @@ jobs:
 
   container:
     uses: ./.github/workflows/container.yaml
+
+  rootless-fallback:
+    name: rootless ownership fallback
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - run: just build
+      - name: Disable subordinate IDs and enable FUSE
+        shell: bash
+        run: |
+          sudo modprobe fuse
+          [[ -e /dev/fuse ]] || sudo mknod -m 0666 /dev/fuse c 10 229
+          sudo chmod 0666 /dev/fuse
+          sudo sed -i "/^${USER}:/d" /etc/subuid /etc/subgid
+      - name: Build with the single-ID fallback
+        shell: bash
+        run: dist/crampon build tests/integration/oci.toml
+      - name: Verify guest ownership in the OCI layer
+        shell: bash
+        run: |
+          image=dist/crampon-oci/image.tar
+          layer=$(tar -xOf "$image" manifest.json | jq -r '.[0].Layers[0]')
+          mkdir "$RUNNER_TEMP/rootfs"
+          tar -xOf "$image" "$layer" | gzip -dc | sudo tar --numeric-owner -xpf - -C "$RUNNER_TEMP/rootfs"
+          [[ $(sudo stat -c '%u:%g:%a' "$RUNNER_TEMP/rootfs/home/app/config") == 1000:1000:640 ]]
+          [[ $(sudo stat -c '%u:%g:%a' "$RUNNER_TEMP/rootfs/bin/bbsuid") == 0:0:4111 ]]
+      - name: Build and boot a disk with the single-ID fallback
+        shell: bash
+        run: |
+          dist/crampon build examples/minimal.toml
+          dist/crampon test examples/minimal.toml

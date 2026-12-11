@@ -28,6 +28,21 @@ func TestParseSubordinate(t *testing.T) {
 	}
 }
 
+func TestIsolationString(t *testing.T) {
+	for _, tc := range []struct {
+		isolation Isolation
+		want      string
+	}{
+		{Isolation{}, "root"},
+		{Isolation{Rootless: true}, "rootless (user namespace)"},
+		{Isolation{Rootless: true, virtualOwnership: true}, "rootless (user namespace, virtual ownership)"},
+	} {
+		if got := tc.isolation.String(); got != tc.want {
+			t.Errorf("Isolation.String() = %q, want %q", got, tc.want)
+		}
+	}
+}
+
 func TestPartitionLayout(t *testing.T) {
 	out := []byte(`{"partitiontable":{"label":"gpt","sectorsize":512,"partitions":[{"node":"d1","start":2048,"size":1048576},{"node":"d2","start":1050624,"size":3143647}]}}`)
 	layout, err := parseLayout(out)

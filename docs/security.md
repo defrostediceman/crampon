@@ -10,8 +10,10 @@ rootless build maps the image's root to you, but is still not a sandbox.
   use.
 - **Untrusted downloads:** `apk.static` is pinned, and every package is
   checked against Alpine's embedded signing keys.
-- **Harm to the host:** the image is never mounted, builds run in private
-  namespaces, and image writes cannot follow symlinks out.
+- **Harm to the host:** disk images are never mounted, builds run in private
+  namespaces, and image writes cannot follow symlinks out. The single-ID
+  rootless fallback mounts `fuse-overlayfs` only inside the private mount
+  namespace.
 - **Damaged output:** images are verified, and output is never overwritten.
 
 Images are not byte-for-byte reproducible, as Alpine's repositories move;

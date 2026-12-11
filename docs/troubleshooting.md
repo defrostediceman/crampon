@@ -2,8 +2,10 @@
 
 ## A rootless build is not possible
 
-The build says why: `newuidmap` missing, no 65536 IDs in `/etc/subuid`, or user
-namespaces restricted (Ubuntu 23.10 and later). Fix that, or use `sudo`.
+The build says why. Rootless mode needs unprivileged user namespaces plus
+either `newuidmap`, `newgidmap` and 65536 subordinate IDs, or a usable
+`/dev/fuse` for the automatic `fuse-overlayfs` fallback. Fix the reported
+requirement, or use `sudo`.
 
 ## Building for another architecture is refused
 

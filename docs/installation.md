@@ -47,15 +47,21 @@ The host needs no image tools: a build installs them, and `crampon test`
 installs QEMU, from Alpine into a private root. It needs network access to the
 Alpine mirror and `gitlab.alpinelinux.org`.
 
-It runs as root, or rootless with:
+It runs as root, or rootless with unprivileged user namespaces and either:
 
-- `newuidmap` and `newgidmap` (`uidmap` or `shadow-utils`);
-- 65536 subordinate IDs in `/etc/subuid` and `/etc/subgid`, which most
-  distributions add;
-- unprivileged user namespaces. Ubuntu 23.10 and later restrict them: build
-  with `sudo` there.
+- `newuidmap`, `newgidmap` (`uidmap` or `shadow-utils`) and 65536 subordinate
+  IDs in `/etc/subuid` and `/etc/subgid`; or
+- a usable `/dev/fuse`. Crampon then installs `fuse-overlayfs` from Alpine and
+  records guest ownership in extended attributes while it builds.
 
-Crampon checks these before downloading anything.
+Subordinate IDs are preferred. The FUSE path is an automatic fallback and
+needs a backing file system that supports user extended attributes. Ubuntu
+23.10 and later restrict unprivileged user namespaces; build with `sudo` when
+the restriction is enabled.
+
+Crampon checks the namespace, subordinate-ID and `/dev/fuse` prerequisites
+before downloading anything. It also verifies that the FUSE mount preserves
+arbitrary guest IDs before installing the guest.
 
 ## Package cache
 

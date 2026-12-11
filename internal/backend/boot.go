@@ -20,17 +20,18 @@ import (
 // until the guest's login prompt (and Expect, if set) appears on its serial
 // console.
 type TestOptions struct {
-	Work         string `json:"work"`         // private work directory; must exist
-	Image        string `json:"image"`        // copy of the image to boot, in Work; the test may change it
-	Format       string `json:"format"`       // Crampon image format (config.ImageFormats)
-	Arch         string `json:"arch"`         // the image's architecture
-	APK          string `json:"apk"`          // path of a verified apk.static
-	KeysDir      string `json:"keys_dir"`     // Alpine signing keys
-	Repositories string `json:"repositories"` // repositories providing QEMU (main and community)
-	Expect       string `json:"expect"`       // extended regular expression that must also appear
-	Timeout      int    `json:"timeout"`      // seconds to wait for the boot
-	CIDATA       string `json:"cidata"`       // NoCloud seed directory in Work; "" for none
-	Cache        string `json:"cache"`        // apk cache directory for the QEMU root; "" for none
+	Work             string `json:"work"`         // private work directory; must exist
+	Image            string `json:"image"`        // copy of the image to boot, in Work; the test may change it
+	Format           string `json:"format"`       // Crampon image format (config.ImageFormats)
+	Arch             string `json:"arch"`         // the image's architecture
+	APK              string `json:"apk"`          // path of a verified apk.static
+	KeysDir          string `json:"keys_dir"`     // Alpine signing keys
+	Repositories     string `json:"repositories"` // repositories providing QEMU (main and community)
+	Expect           string `json:"expect"`       // extended regular expression that must also appear
+	Timeout          int    `json:"timeout"`      // seconds to wait for the boot
+	CIDATA           string `json:"cidata"`       // NoCloud seed directory in Work; "" for none
+	Cache            string `json:"cache"`        // apk cache directory for the QEMU root; "" for none
+	VirtualOwnership bool   `json:"virtual_ownership,omitempty"`
 }
 
 // growBy enlarges the disk before booting, as a VM's disk often is, so an
@@ -72,6 +73,7 @@ func Test(ctx context.Context, iso Isolation, o TestOptions, log io.Writer) erro
 	if _, err := regexp.Compile(o.Expect); err != nil {
 		return fmt.Errorf("expected console output: %w", err)
 	}
+	o.VirtualOwnership = iso.virtualOwnership
 	return runHelper(ctx, iso, "test", o.Work, o, log)
 }
 
@@ -92,7 +94,7 @@ func bootTest(ctx context.Context, o *TestOptions, log io.Writer) (err error) {
 	if err != nil {
 		return err
 	}
-	b := &builder{ctx: ctx, o: &Options{Work: work, APK: o.APK, KeysDir: o.KeysDir, ToolsRepositories: o.Repositories, ToolsCache: o.Cache}, log: log}
+	b := &builder{ctx: ctx, o: &Options{Work: work, APK: o.APK, KeysDir: o.KeysDir, ToolsRepositories: o.Repositories, ToolsCache: o.Cache, VirtualOwnership: o.VirtualOwnership}, log: log}
 	defer func() {
 		killStrays()
 		cleanup := unmountAll(work)
@@ -104,7 +106,7 @@ func bootTest(ctx context.Context, o *TestOptions, log io.Writer) (err error) {
 		}
 	}()
 	fmt.Fprintf(log, "\n> Installing QEMU for %s\n", o.Arch)
-	if err := b.installRoot("qemu", qemuPackages[o.Arch]); err != nil {
+	if err := b.installRoot("qemu", qemuPackages[o.Arch], false, HostArch()); err != nil {
 		return err
 	}
 	kvm, err := b.passKVM(o.Arch)
@@ -148,10 +150,13 @@ func bootTest(ctx context.Context, o *TestOptions, log io.Writer) (err error) {
 		"-drive", "if=virtio,format="+format+",file="+b.inTools(image),
 		"-netdev", "user,id=net0,restrict=on", "-device", "virtio-net-pci,netdev=net0,mac=52:54:00:12:34:56",
 		"-device", "virtio-rng-pci", "-display", "none", "-monitor", "none", "-no-reboot",
-		// Once set up, QEMU runs as nobody under its seccomp sandbox, so a
-		// device emulation bug the guest triggers does not get root.
-		"-sandbox", "on,obsolete=deny,spawn=deny,resourcecontrol=deny",
-		"-run-with", "user=65534:65534")
+		"-sandbox", "on,obsolete=deny,spawn=deny,resourcecontrol=deny")
+	// Once set up, QEMU runs as nobody under its seccomp sandbox, so a device
+	// emulation bug the guest triggers does not get root. A single-ID namespace
+	// has no second ID (or setgroups permission), so it retains its isolated ID.
+	if !o.VirtualOwnership {
+		args = append(args, "-run-with", "user=65534:65534")
+	}
 	args = append(args, seed...)
 	accel := "emulation"
 	if kvm {

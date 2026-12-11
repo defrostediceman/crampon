@@ -233,6 +233,10 @@ func (b *builder) walkLayer(dir string, tw *tar.Writer) error {
 			hdr.Name += "/"
 		}
 		hdr.Uid, hdr.Gid, hdr.Uname, hdr.Gname = int(st.Uid), int(st.Gid), "", ""
+		if fake, ok := fakeStatFor(b, st); ok {
+			hdr.Uid, hdr.Gid = int(fake.uid), int(fake.gid)
+			hdr.Mode = int64(fake.mode & 0o7777)
+		}
 		// Whole seconds: sub-second times would add a PAX record to every entry.
 		hdr.ModTime, hdr.AccessTime, hdr.ChangeTime = hdr.ModTime.Truncate(time.Second), time.Time{}, time.Time{}
 		hdr.Format = tar.FormatPAX
