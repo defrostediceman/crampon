@@ -78,7 +78,7 @@ runs:
             *) echo "unsupported runner architecture $(uname -m)" >&2; exit 1 ;;
           esac
           gh release download "$VERSION" --repo defrostediceman/crampon --dir "$bin" --pattern "$asset" --pattern checksums.txt
-          (cd "$bin" && sha256sum --check --ignore-missing checksums.txt && gh attestation verify "$asset" --repo defrostediceman/crampon --signer-workflow defrostediceman/crampon/.github/workflows/release.yaml --source-ref "refs/tags/$VERSION" && mv "$asset" crampon)
+          (cd "$bin" && sha256sum --check --ignore-missing checksums.txt && gh attestation verify "$asset" --repo defrostediceman/crampon --signer-workflow defrostediceman/crampon/.github/workflows/release-trusted.yaml --source-ref "refs/tags/$VERSION" && mv "$asset" crampon)
         fi
         chmod 0755 "$bin/crampon"
         echo "$bin" >> "$GITHUB_PATH"

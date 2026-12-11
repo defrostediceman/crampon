@@ -175,18 +175,19 @@ validate-version tag:
 
 [group('release')]
 [positional-arguments]
-verify-tag tag commit: (validate-version tag)
+verify-tag tag: (validate-version tag)
     #!/usr/bin/env bash
     set -euo pipefail
-    tag=$1 commit=$2
+    tag=$1
     object=$(gh api "repos/{{ repo }}/git/ref/tags/$tag" --jq 'select(.object.type == "tag") | .object.sha')
     [[ -n $object ]] || { echo "::error::$tag is not an annotated tag"; exit 1; }
     info=$(gh api "repos/{{ repo }}/git/tags/$object")
-    jq -e --arg tag "$tag" --arg commit "$commit" '.tag == $tag and .object.type == "commit" and .object.sha == $commit' <<<"$info" >/dev/null \
-        || { echo "::error::$tag does not name $commit"; exit 1; }
+    commit=$(jq -er --arg tag "$tag" 'select(.tag == $tag and .object.type == "commit") | .object.sha' <<<"$info") \
+        || { echo "::error::$tag does not name a commit"; exit 1; }
     jq -e '.verification.verified == true' <<<"$info" >/dev/null \
         || { reason=$(jq -r '.verification.reason // "unknown"' <<<"$info"); echo "::error::$tag is not a GitHub-verified signed tag ($reason)"; exit 1; }
     git merge-base --is-ancestor "$commit" origin/main || { echo "::error::$tag is not on main"; exit 1; }
+    printf '%s\n' "$commit"
 
 [group('release')]
 install-cosign:
@@ -304,12 +305,12 @@ publish tag commit provenance:
     cp -- "$3" "dist/crampon-$tag-provenance.sigstore.json"
     now=$(gh api "repos/{{ repo }}/commits/$tag" --jq .sha)
     [[ $now == "$commit" ]] || { echo "::error::$tag now names $now, not the $commit that was built"; exit 1; }
-    gh release create "$tag" dist/crampon-linux-{amd64,arm64}{,.sigstore.json} dist/checksums.txt{,.sigstore.json} "dist/crampon-$tag-provenance.sigstore.json" --verify-tag --generate-notes --prerelease
+    gh release create "$tag" dist/crampon-linux-{amd64,arm64}{,.sigstore.json} dist/checksums.txt{,.sigstore.json} "dist/crampon-$tag-provenance.sigstore.json" --verify-tag --generate-notes --draft
 
 [group('release')]
 [positional-arguments]
 promote tag:
-    [[ "$1" == *-* ]] || gh release edit "$1" --prerelease=false --latest
+    if [[ "$1" == *-* ]]; then gh release edit "$1" --draft=false --prerelease=true; else gh release edit "$1" --draft=false --prerelease=false --latest; fi
 
 [group('deps')]
 [positional-arguments]

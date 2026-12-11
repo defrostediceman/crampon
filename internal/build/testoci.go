@@ -1,16 +1,18 @@
 package build
 
 import (
+	"archive/tar"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 
@@ -42,24 +44,32 @@ func testContainer(ctx context.Context, t *TestTarget, o backend.TestOptions, st
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(o.Timeout)*time.Second)
 	defer cancel()
-	before, err := exec.CommandContext(ctx, runtime, "images", "--format", "{{.Repository}}:{{.Tag}}").Output()
+	ref, err := archiveImageRef(t.Image)
 	if err != nil {
-		return fmt.Errorf("%s images: %w", runtime, err)
+		return err
 	}
-	out, err := exec.CommandContext(ctx, runtime, "load", "-i", t.Image).Output()
+	previous, err := imageID(ctx, runtime, ref)
 	if err != nil {
-		return fmt.Errorf("%s load: %w", runtime, err)
+		return fmt.Errorf("inspect existing image %s: %w", ref, err)
 	}
-	ref := loadedRef(string(out))
-	if ref == "" {
+	defer func() {
+		if err := restoreImage(runtime, ref, previous); err != nil {
+			fmt.Fprintf(stderr, "warning: restore local image %s: %v\n", ref, err)
+		}
+	}()
+	out, err := exec.CommandContext(ctx, runtime, "load", "-i", t.Image).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("%s load: %w: %s", runtime, err, strings.TrimSpace(string(out)))
+	}
+	if loaded := loadedRef(string(out)); loaded == "" {
 		return fmt.Errorf("%s load named no image", runtime)
 	}
-	name := fmt.Sprintf("crampon-test-%d", os.Getpid())
+	name, err := randomContainerName()
+	if err != nil {
+		return err
+	}
 	defer func() {
 		_ = exec.Command(runtime, "rm", "-f", name).Run()
-		if !slices.Contains(strings.Fields(string(before)), ref) {
-			_ = exec.Command(runtime, "rmi", ref).Run()
-		}
 	}()
 	args := []string{"run", "--rm", "--pull=never", "--network", "none", "--name", name}
 	if expect == nil {
@@ -72,11 +82,95 @@ func testContainer(ctx context.Context, t *TestTarget, o backend.TestOptions, st
 	cmd.WaitDelay = 10 * time.Second
 	out, err = cmd.CombinedOutput()
 	fmt.Fprintf(stderr, "%s", out)
+	return containerRunResult(expect, out, err)
+}
+
+func containerRunResult(expect *regexp.Regexp, out []byte, err error) error {
 	switch {
-	case expect == nil && err != nil:
+	case err != nil:
 		return fmt.Errorf("the container did not run: %w", err)
 	case expect != nil && !expect.Match(out):
-		return fmt.Errorf("the container's output does not match %q", o.Expect)
+		return fmt.Errorf("the container's output does not match %q", expect.String())
+	}
+	return nil
+}
+
+func archiveImageRef(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	tr := tar.NewReader(f)
+	for {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return "", errors.New("OCI image has no Docker manifest.json")
+		}
+		if err != nil {
+			return "", err
+		}
+		if hdr.Name != "manifest.json" || hdr.Typeflag != tar.TypeReg {
+			continue
+		}
+		if hdr.Size > 1<<20 {
+			return "", errors.New("OCI image manifest.json is too large")
+		}
+		var manifest []struct {
+			RepoTags []string `json:"RepoTags"`
+		}
+		if err := json.NewDecoder(io.LimitReader(tr, 1<<20)).Decode(&manifest); err != nil {
+			return "", fmt.Errorf("OCI image manifest.json: %w", err)
+		}
+		if len(manifest) != 1 || len(manifest[0].RepoTags) != 1 || manifest[0].RepoTags[0] == "" {
+			return "", errors.New("OCI image must name exactly one image reference")
+		}
+		return manifest[0].RepoTags[0], nil
+	}
+}
+
+func randomContainerName() (string, error) {
+	var value [12]byte
+	if _, err := rand.Read(value[:]); err != nil {
+		return "", fmt.Errorf("make container name: %w", err)
+	}
+	return "crampon-test-" + hex.EncodeToString(value[:]), nil
+}
+
+func imageID(ctx context.Context, runtime, ref string) (string, error) {
+	out, err := exec.CommandContext(ctx, runtime, "images", "--quiet", "--no-trunc", ref).Output()
+	if err != nil {
+		return "", err
+	}
+	ids := strings.Fields(string(out))
+	if len(ids) > 1 {
+		return "", fmt.Errorf("%s names more than one image", ref)
+	}
+	if len(ids) == 0 {
+		return "", nil
+	}
+	return ids[0], nil
+}
+
+func restoreImage(runtime, ref, previous string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	current, err := imageID(ctx, runtime, ref)
+	if err != nil {
+		return err
+	}
+	if current == previous {
+		return nil
+	}
+	var removeErr error
+	if current != "" {
+		removeErr = exec.CommandContext(ctx, runtime, "rmi", ref).Run()
+	}
+	if previous == "" {
+		return removeErr
+	}
+	if out, err := exec.CommandContext(ctx, runtime, "tag", previous, ref).CombinedOutput(); err != nil {
+		return errors.Join(removeErr, fmt.Errorf("tag %s: %w: %s", previous, err, strings.TrimSpace(string(out))))
 	}
 	return nil
 }

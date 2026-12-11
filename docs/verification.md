@@ -17,7 +17,7 @@ for f in "crampon-linux-$arch" checksums.txt; do
   curl -fsSLO "$base/$f.sigstore.json"
 done
 
-identity="https://github.com/defrostediceman/crampon/.github/workflows/release.yaml@refs/tags/$version"
+identity="https://github.com/defrostediceman/crampon/.github/workflows/release-trusted.yaml@refs/heads/main"
 for f in checksums.txt "crampon-linux-$arch"; do
   cosign verify-blob "$f" --bundle "$f.sigstore.json" \
     --certificate-identity "$identity" \
@@ -26,7 +26,7 @@ done
 sha256sum --check --ignore-missing checksums.txt
 
 gh attestation verify "crampon-linux-$arch" --repo defrostediceman/crampon \
-  --signer-workflow defrostediceman/crampon/.github/workflows/release.yaml \
+  --signer-workflow defrostediceman/crampon/.github/workflows/release-trusted.yaml \
   --source-ref "refs/tags/$version"
 ```
 
@@ -36,9 +36,9 @@ gh attestation verify "crampon-linux-$arch" --repo defrostediceman/crampon \
 version=v0.2.0
 image=ghcr.io/defrostediceman/crampon:$version
 cosign verify "$image" \
-  --certificate-identity "https://github.com/defrostediceman/crampon/.github/workflows/release.yaml@refs/tags/$version" \
+  --certificate-identity "https://github.com/defrostediceman/crampon/.github/workflows/release-trusted.yaml@refs/heads/main" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 gh attestation verify "oci://$image" --repo defrostediceman/crampon \
-  --signer-workflow defrostediceman/crampon/.github/workflows/release.yaml \
+  --signer-workflow defrostediceman/crampon/.github/workflows/release-trusted.yaml \
   --source-ref "refs/tags/$version"
 ```

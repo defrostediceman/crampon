@@ -20,12 +20,13 @@ import (
 	"golang.org/x/mod/semver"
 
 	"github.com/sigstore/sigstore-go/pkg/bundle"
+	"github.com/sigstore/sigstore-go/pkg/fulcio/certificate"
 	"github.com/sigstore/sigstore-go/pkg/root"
 	"github.com/sigstore/sigstore-go/pkg/verify"
 )
 
 const repository = "defrostediceman/crampon"
-const releaseWorkflow = "https://github.com/defrostediceman/crampon/.github/workflows/release.yaml@refs/tags/"
+const releaseWorkflow = "https://github.com/defrostediceman/crampon/.github/workflows/release-trusted.yaml@refs/heads/main"
 
 var httpClient = &http.Client{Timeout: 5 * time.Minute}
 
@@ -229,7 +230,15 @@ func verifySignature(tag, path string) error {
 	if err != nil {
 		return err
 	}
-	id, err := verify.NewShortCertificateIdentity("https://token.actions.githubusercontent.com", "", releaseWorkflow+tag, "")
+	san, err := verify.NewSANMatcher(releaseWorkflow, "")
+	if err != nil {
+		return err
+	}
+	issuer, err := verify.NewIssuerMatcher("https://token.actions.githubusercontent.com", "")
+	if err != nil {
+		return err
+	}
+	id, err := verify.NewCertificateIdentity(san, issuer, certificate.Extensions{SourceRepositoryRef: "refs/tags/" + tag})
 	if err != nil {
 		return err
 	}
