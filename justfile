@@ -232,6 +232,11 @@ container-test image config:
     #!/usr/bin/env bash
     set -euo pipefail
     image=$1 config=$2
+    {{ runtime }} tag "$image" crampon:dev
+    trap '{{ runtime }} rmi crampon:dev >/dev/null 2>&1 || true' EXIT
+    mode_out=$PWD/dist/container-mode-$ARCH
+    "dist/crampon-linux-$ARCH" build --container --runtime {{ runtime }} --no-cache --set "image.output_dir=$mode_out" "$config"
+    [[ -f $mode_out/manifest.json ]]
     run=({{ runtime }} run --rm --privileged -v "$PWD:/work" "$image")
     out=$("${run[@]}" validate --json "$config" | jq -r .effective.output_dir)
     "${run[@]}" build "$config"

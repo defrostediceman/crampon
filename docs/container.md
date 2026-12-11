@@ -13,6 +13,21 @@ images *with* Crampon, see [`format = "oci"`](configuration.md#container-images)
 
 ## Running a build
 
+From an installed release, Crampon can run its matching release image itself.
+It prefers Podman, falls back to Docker, validates the configuration locally,
+and mounts only the configuration tree and output parent at their existing
+absolute paths:
+
+```sh
+crampon build --container image.toml
+crampon build --container --runtime docker image.toml
+```
+
+Package downloads persist in the `crampon-cache` volume unless `--no-cache`
+is set. A development binary uses the locally built `crampon:dev` image.
+
+The equivalent direct runtime commands are below.
+
 Mount the configuration's directory at `/work`, with `image.output_dir` inside
 it. Use a release tag instead of `latest` to pin one or run a pre-release.
 
