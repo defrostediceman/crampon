@@ -132,6 +132,17 @@ func TestNonKernelLinuxPackagesAccepted(t *testing.T) {
 	}
 }
 
+func TestNetworkMACIsCanonical(t *testing.T) {
+	body := strings.Replace(minimal, "[network]", "[network]\nmac = \"52-54-00-AB-CD-EF\"", 1)
+	cfg, err := Load(writeConfig(t, body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Network.MAC != "52:54:00:ab:cd:ef" {
+		t.Fatalf("MAC = %q", cfg.Network.MAC)
+	}
+}
+
 func TestInvalidConfigurations(t *testing.T) {
 	tests := map[string]string{
 		"point release":                   strings.Replace(minimal, `branch = "v3.25"`, `branch = "v3.25.1"`, 1),
@@ -167,6 +178,10 @@ func TestInvalidConfigurations(t *testing.T) {
 		"unknown tiny-cloud provider":     minimal + "\n[cloud]\ninit = \"tiny-cloud\"\nproviders = [\"ibm\"]\n",
 		"providers without tiny-cloud":    strings.Replace(minimal, "branch = \"v3.25\"", "branch = \"v3.25\"\nrepositories = [\"main\", \"community\"]", 1) + "\n[cloud]\ninit = \"cloud-init\"\nproviders = [\"aws\"]\n",
 		"virtio console without virt":     strings.Replace(minimal, "[boot]", "[boot]\nvirtio_console = true", 1) + "[kernel]\nflavour = \"lts\"\n",
+		"malformed network MAC":           strings.Replace(minimal, "[network]", "[network]\nmac = \"not-a-mac\"", 1),
+		"64-bit network MAC":              strings.Replace(minimal, "[network]", "[network]\nmac = \"52:54:00:12:34:56:78:90\"", 1),
+		"network MAC without networking":  strings.Replace(minimal, "[network]", "[network]\nmode = \"none\"\nmac = \"52:54:00:12:34:56\"", 1),
+		"long network interface":          strings.Replace(minimal, "[network]", "[network]\ninterface = \"interface-too-long\"", 1),
 	}
 	for name, body := range tests {
 		t.Run(name, func(t *testing.T) {

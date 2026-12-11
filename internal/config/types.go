@@ -73,6 +73,7 @@ type System struct {
 type Network struct {
 	Mode      string   `toml:"mode" json:"mode"`
 	Interface string   `toml:"interface" json:"interface"`
+	MAC       string   `toml:"mac" json:"mac,omitempty"`
 	Address   string   `toml:"address" json:"address,omitempty"`
 	Gateway   string   `toml:"gateway" json:"gateway,omitempty"`
 	DNS       []string `toml:"dns" json:"dns,omitempty"`

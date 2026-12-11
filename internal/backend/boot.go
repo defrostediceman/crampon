@@ -146,6 +146,7 @@ func bootTest(ctx context.Context, o *TestOptions, log io.Writer) (err error) {
 		"-drive", "if=pflash,format=raw,unit=0,readonly=on,file="+fw[0],
 		"-drive", "if=pflash,format=raw,unit=1,file="+b.inTools(varsPath),
 		"-drive", "if=virtio,format="+format+",file="+b.inTools(image),
+		"-netdev", "user,id=net0,restrict=on", "-device", "virtio-net-pci,netdev=net0,mac=52:54:00:12:34:56",
 		"-device", "virtio-rng-pci", "-display", "none", "-monitor", "none", "-no-reboot",
 		// Once set up, QEMU runs as nobody under its seccomp sandbox, so a
 		// device emulation bug the guest triggers does not get root.
