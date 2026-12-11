@@ -41,6 +41,10 @@ the disk is assembled from it with tools installed from Alpine.
 namespaces, so everything the build starts or mounts ends with it. Rootless, a
 user namespace maps root to you.
 
+**Private work.** A direct root build keeps its work in a root-controlled
+directory on the output file system, then atomically publishes the completed
+artefact. Sudo and local container callers already control their root process.
+
 **GRUB** is laid out as `grub-install --removable` would, without probing a
 device.
 
