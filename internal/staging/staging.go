@@ -92,6 +92,9 @@ func Prepare(root string, cfg *config.Config, branch string) (*Result, error) {
 	if cfg.System.GrowRoot {
 		services["crampon-growroot"] = growRootService
 	}
+	if cfg.Network.MAC != "" {
+		services["crampon-network-name"] = networkNameService(cfg)
+	}
 	if cfg.ImportsCredentials() {
 		services["crampon-credentials"] = credentialsService(cfg)
 		if cfg.SSH.Enabled {
@@ -199,6 +202,9 @@ func renderGuestScript(c *config.Config) string {
 		fmt.Fprintf(&b, "rc-update add %s default\n", sh(s))
 	}
 	if c.Network.Mode != "none" {
+		if c.Network.MAC != "" {
+			b.WriteString("cat >> /etc/conf.d/networking <<'EOF'\nrc_need=\"${rc_need:+$rc_need }crampon-network-name\"\nEOF\nrc-update add crampon-network-name boot\n")
+		}
 		b.WriteString("rc-update add networking boot\n")
 	}
 	if c.SSH.Enabled {
@@ -283,6 +289,56 @@ func renderNetwork(c *config.Config) string {
 	}
 	b.WriteString("EOF\n")
 	return b.String()
+}
+
+func networkNameService(c *config.Config) string {
+	return fmt.Sprintf(`#!/sbin/openrc-run
+description="Name the configured network interface by MAC address"
+
+depend() {
+	before networking
+}
+
+start() {
+	ebegin "Naming network interface %s"
+	target=%s
+	wanted=%s
+	current=
+	for address in /sys/class/net/*/address; do
+		[ -r "$address" ] || continue
+		IFS= read -r found < "$address"
+		[ "$found" = "$wanted" ] || continue
+		current=${address%%%%/address}
+		current=${current##*/}
+		break
+	done
+	if [ -z "$current" ]; then
+		eend 1 "no interface has MAC $wanted"
+		return 1
+	fi
+	if [ "$current" = "$target" ]; then
+		eend 0
+		return 0
+	fi
+	if [ -e "/sys/class/net/$target" ]; then
+		n=0
+		old=crampon-old$n
+		while [ -e "/sys/class/net/$old" ]; do
+			n=$((n + 1))
+			old=crampon-old$n
+		done
+		if ! ip link set dev "$target" down || ! ip link set dev "$target" name "$old"; then
+			eend 1 "cannot free interface name $target"
+			return 1
+		fi
+	fi
+	if ! ip link set dev "$current" down || ! ip link set dev "$current" name "$target"; then
+		eend 1 "cannot rename $current to $target"
+		return 1
+	fi
+	eend 0
+}
+`, c.Network.Interface, sh(c.Network.Interface), sh(c.Network.MAC))
 }
 
 // renderResolvConf writes the configured name servers. It runs after the

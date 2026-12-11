@@ -9,6 +9,7 @@ fi
 [ ! -e /etc/update-grub.conf ] || fail "update-grub trigger left disabled"
 # The configured name server, written after the build hooks.
 grep -q 'nameserver 10.0.2.3' /etc/resolv.conf || fail "resolv.conf"
+[ "$(cat /sys/class/net/lan0/address 2>/dev/null)" = '52:54:00:12:34:56' ] || fail "network interface MAC binding"
 # With grow_root, the boot test's enlarged disk (2GiB + 1GiB) leaves a root
 # file system well over the 1.5GiB the image was built with.
 if command -v growpart >/dev/null; then

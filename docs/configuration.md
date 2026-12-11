@@ -119,10 +119,16 @@ With SSH enabled, sshd also listens on vsock port 22 for `spawnah exec` and
 [network]
 mode = "static"          # default "dhcp"; "none" for loopback only
 interface = "eth0"
+mac = "52:54:00:12:34:56" # optional: find this NIC and name it "eth0"
 address = "192.0.2.10/24"
 gateway = "192.0.2.1"
 dns = ["192.0.2.53"]
 ```
+
+`mac` binds the configuration to one VM NIC even when discovery order changes.
+At boot Crampon finds that MAC before networking starts, moves any NIC already
+using `interface` aside, and gives the configured NIC that name. Omit it for a
+shared image or a single-NIC VM where `eth0` is already stable.
 
 ## Users and SSH
 

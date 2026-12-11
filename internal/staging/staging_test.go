@@ -62,6 +62,34 @@ func TestBuildHooksHaveTimeouts(t *testing.T) {
 	}
 }
 
+func TestNetworkNameService(t *testing.T) {
+	dir := t.TempDir()
+	for name, mac := range map[string]string{"eth0": "00:11:22:33:44:55", "eth1": "52:54:00:12:34:56"} {
+		if err := os.MkdirAll(filepath.Join(dir, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name, "address"), []byte(mac+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := &config.Config{Network: config.Network{Interface: "eth0", MAC: "52:54:00:12:34:56"}}
+	service := strings.ReplaceAll(networkNameService(cfg), "/sys/class/net", dir)
+	script := "ebegin() { :; }\neend() { return \"$1\"; }\nip() { echo \"$*\"; }\n" + strings.TrimPrefix(service, "#!/sbin/openrc-run\n") + "\nstart\n"
+	out, err := exec.Command("sh", "-c", script).CombinedOutput()
+	if err != nil {
+		t.Fatalf("service failed: %v\n%s", err, out)
+	}
+	for _, want := range []string{"link set dev eth0 name crampon-old0", "link set dev eth1 name eth0"} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	guest := renderGuestScript(cfg)
+	if !strings.Contains(guest, `rc_need="${rc_need:+$rc_need }crampon-network-name"`) || !strings.Contains(guest, "rc-update add crampon-network-name boot") {
+		t.Fatal("networking does not require the naming service")
+	}
+}
+
 func TestShellLiteral(t *testing.T) {
 	input := "spaces '$HOME' `id` $(id)\nnewline"
 	literal := sh(input)

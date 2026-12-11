@@ -32,7 +32,7 @@ var (
 	// linux-pam, linux-headers) are ordinary packages.
 	kernelPackageRE = regexp.MustCompile(`^linux-(virt|lts|stable|edge|rpi[0-9]*)$`)
 	versionRE       = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9+_.~-]*-r[0-9]+$`)
-	reservedPaths   = []string{"/boot", "/dev", "/proc", "/run", "/sys", "/mnt", "/etc/apk", "/etc/passwd", "/etc/group", "/etc/shadow", "/etc/hostname", "/etc/network", "/etc/ssh", "/etc/localtime", "/etc/timezone", "/etc/alpine-release", "/etc/default/grub", "/etc/update-grub.conf", "/etc/init.d/crampon-first-boot", "/etc/init.d/crampon-growroot", "/etc/init.d/crampon-credentials", "/usr/libexec/crampon", "/var/lib/crampon"}
+	reservedPaths   = []string{"/boot", "/dev", "/proc", "/run", "/sys", "/mnt", "/etc/apk", "/etc/passwd", "/etc/group", "/etc/shadow", "/etc/hostname", "/etc/network", "/etc/ssh", "/etc/localtime", "/etc/timezone", "/etc/alpine-release", "/etc/default/grub", "/etc/update-grub.conf", "/etc/init.d/crampon-first-boot", "/etc/init.d/crampon-growroot", "/etc/init.d/crampon-credentials", "/etc/init.d/crampon-network-name", "/etc/init.d/crampon-vsock-ssh", "/usr/libexec/crampon", "/var/lib/crampon"}
 )
 
 // DefaultMirror is the Alpine mirror used unless alpine.mirror names another.
@@ -430,8 +430,19 @@ func validateNetwork(c *Config, add func(string, ...any)) {
 	default:
 		add("network.mode: must be dhcp, static, or none")
 	}
-	if !nameRE.MatchString(c.Network.Interface) {
+	if !nameRE.MatchString(c.Network.Interface) || len(c.Network.Interface) > 15 {
 		add("network.interface: invalid interface name")
+	}
+	if c.Network.MAC != "" {
+		mac, err := net.ParseMAC(c.Network.MAC)
+		if err != nil || len(mac) != 6 {
+			add("network.mac: expected a 48-bit MAC address")
+		} else {
+			c.Network.MAC = mac.String()
+		}
+		if c.Network.Mode == "none" {
+			add("network.mac: incompatible with network.mode = none")
+		}
 	}
 }
 
