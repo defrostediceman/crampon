@@ -7,113 +7,13 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: release-${{ github.ref_name }}
-  cancel-in-progress: false
-
 jobs:
   release:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
     permissions:
       attestations: write
       contents: write
       id-token: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-      - uses: ./.github/actions/setup
-      - run: just verify-tag "$GITHUB_REF_NAME" "$GITHUB_SHA"
-        env:
-          GH_TOKEN: ${{ github.token }}
-      - run: just check
-      - run: just install-cosign
-      - run: just sign-release
-      - run: just verify-release-signatures "https://github.com/$GITHUB_WORKFLOW_REF"
-      - name: Attest release binaries
-        id: attest
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
-        with:
-          subject-checksums: dist/checksums.txt
-      - run: just publish "$GITHUB_REF_NAME" "$GITHUB_SHA" "$BUNDLE"
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
-
-  smoke:
-    name: smoke test the published release (${{ matrix.runner }})
-    needs: release
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-latest
-            config: examples/minimal.toml
-          - runner: ubuntu-24.04-arm
-            config: tests/integration/aarch64.toml
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./
-        with:
-          version: ${{ github.ref_name }}
-          config: ${{ matrix.config }}
-
-  container:
-    needs: release
-    permissions:
-      attestations: write
-      contents: read
-      id-token: write
       packages: write
-    uses: ./.github/workflows/container.yaml
+    uses: defrostediceman/crampon/.github/workflows/release-trusted.yaml@main
     with:
-      version: ${{ github.ref_name }}
-      push: true
-
-  container-manifest:
-    needs: [container, smoke]
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      attestations: write
-      contents: read
-      id-token: write
-      packages: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup
-      - run: just install-cosign
-      - run: just container-manifest "$GITHUB_REF_NAME"
-        env:
-          GH_TOKEN: ${{ github.token }}
-      - id: image
-        run: just image-outputs "ghcr.io/$GITHUB_REPOSITORY:$GITHUB_REF_NAME"
-      - run: just sign-container "$NAME" "$DIGEST"
-        env:
-          NAME: ${{ steps.image.outputs.name }}
-          DIGEST: ${{ steps.image.outputs.digest }}
-      - name: Attest multi-architecture image
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
-        with:
-          subject-name: ${{ steps.image.outputs.name }}
-          subject-digest: ${{ steps.image.outputs.digest }}
-          push-to-registry: true
-          create-storage-record: false
-
-  promote:
-    needs: [smoke, container-manifest]
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup
-      - run: just promote "$GITHUB_REF_NAME"
-        env:
-          GH_TOKEN: ${{ github.token }}
+      tag: ${{ github.ref_name }}

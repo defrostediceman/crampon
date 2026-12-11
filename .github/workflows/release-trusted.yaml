@@ -1,0 +1,140 @@
+name: Trusted release
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: The signed annotated SemVer tag that triggered the release.
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      attestations: write
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/main
+          fetch-depth: 0
+      - uses: ./.github/actions/setup
+      - id: tag
+        run: |
+          [[ "$GITHUB_REF" == "refs/tags/$TAG" ]] || { echo "::error::release input does not match its tag ref"; exit 1; }
+          commit=$(just verify-tag "$TAG")
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+      - run: git checkout --detach "$COMMIT"
+        env:
+          COMMIT: ${{ steps.tag.outputs.commit }}
+      - run: just check
+      - run: just install-cosign
+      - run: just sign-release
+      - run: just verify-release-signatures "$IDENTITY"
+        env:
+          IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/release-trusted.yaml@refs/heads/main
+      - name: Attest release binaries
+        id: attest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-checksums: dist/checksums.txt
+      - run: just publish "$TAG" "$COMMIT" "$BUNDLE"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          COMMIT: ${{ steps.tag.outputs.commit }}
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+
+  smoke:
+    name: smoke test the draft release (${{ matrix.runner }})
+    needs: release
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            config: examples/minimal.toml
+          - runner: ubuntu-24.04-arm
+            config: tests/integration/aarch64.toml
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./
+        with:
+          version: ${{ inputs.tag }}
+          config: ${{ matrix.config }}
+
+  container:
+    needs: release
+    permissions:
+      attestations: write
+      contents: read
+      id-token: write
+      packages: write
+    uses: ./.github/workflows/container.yaml
+    with:
+      version: ${{ inputs.tag }}
+      push: true
+
+  container-manifest:
+    needs: [container, smoke]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      attestations: write
+      contents: read
+      id-token: write
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - run: just install-cosign
+      - run: just container-manifest "$TAG"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+      - id: image
+        run: just image-outputs "ghcr.io/$GITHUB_REPOSITORY:$TAG"
+        env:
+          TAG: ${{ inputs.tag }}
+      - run: just sign-container "$NAME" "$DIGEST"
+        env:
+          NAME: ${{ steps.image.outputs.name }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+      - name: Attest multi-architecture image
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-name: ${{ steps.image.outputs.name }}
+          subject-digest: ${{ steps.image.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
+
+  promote:
+    needs: [smoke, container-manifest]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - run: just promote "$TAG"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}

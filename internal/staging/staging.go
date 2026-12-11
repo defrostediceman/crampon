@@ -304,6 +304,22 @@ start() {
 	target=%s
 	wanted=%s
 	current=
+	old=
+	target_up=0
+	current_up=0
+	is_up() {
+		flags=$(cat "/sys/class/net/$1/flags" 2>/dev/null) || return 1
+		[ $((flags & 1)) -ne 0 ]
+	}
+	restore_old() {
+		[ -n "$old" ] || return 0
+		ip link set dev "$old" down >/dev/null 2>&1 || true
+		if ! ip link set dev "$old" name "$target"; then
+			ewarn "cannot restore interface name $target"
+			return 1
+		fi
+		[ "$target_up" -eq 0 ] || ip link set dev "$target" up
+	}
 	for address in /sys/class/net/*/address; do
 		[ -r "$address" ] || continue
 		IFS= read -r found < "$address"
@@ -320,19 +336,34 @@ start() {
 		eend 0
 		return 0
 	fi
+	is_up "$current" && current_up=1
 	if [ -e "/sys/class/net/$target" ]; then
+		is_up "$target" && target_up=1
 		n=0
 		old=crampon-old$n
 		while [ -e "/sys/class/net/$old" ]; do
 			n=$((n + 1))
 			old=crampon-old$n
 		done
-		if ! ip link set dev "$target" down || ! ip link set dev "$target" name "$old"; then
+		if ! ip link set dev "$target" down; then
+			eend 1 "cannot free interface name $target"
+			return 1
+		fi
+		if ! ip link set dev "$target" name "$old"; then
+			[ "$target_up" -eq 0 ] || ip link set dev "$target" up
 			eend 1 "cannot free interface name $target"
 			return 1
 		fi
 	fi
-	if ! ip link set dev "$current" down || ! ip link set dev "$current" name "$target"; then
+	if ! ip link set dev "$current" down; then
+		[ "$current_up" -eq 0 ] || ip link set dev "$current" up
+		restore_old || true
+		eend 1 "cannot rename $current to $target"
+		return 1
+	fi
+	if ! ip link set dev "$current" name "$target"; then
+		[ "$current_up" -eq 0 ] || ip link set dev "$current" up
+		restore_old || true
 		eend 1 "cannot rename $current to $target"
 		return 1
 	fi

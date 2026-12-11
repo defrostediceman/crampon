@@ -71,6 +71,9 @@ func TestNetworkNameService(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, name, "address"), []byte(mac+"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
+		if err := os.WriteFile(filepath.Join(dir, name, "flags"), []byte("0x1003\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	cfg := &config.Config{Network: config.Network{Interface: "eth0", MAC: "52:54:00:12:34:56"}}
 	service := strings.ReplaceAll(networkNameService(cfg), "/sys/class/net", dir)
@@ -87,6 +90,16 @@ func TestNetworkNameService(t *testing.T) {
 	guest := renderGuestScript(cfg)
 	if !strings.Contains(guest, `rc_need="${rc_need:+$rc_need }crampon-network-name"`) || !strings.Contains(guest, "rc-update add crampon-network-name boot") {
 		t.Fatal("networking does not require the naming service")
+	}
+	rollback := "ebegin() { :; }\neend() { return \"$1\"; }\newarn() { :; }\nip() { echo \"$*\"; [ \"$*\" != \"link set dev eth1 name eth0\" ]; }\n" + strings.TrimPrefix(service, "#!/sbin/openrc-run\n") + "\nstart\n"
+	out, err = exec.Command("sh", "-c", rollback).CombinedOutput()
+	if err == nil {
+		t.Fatal("injected rename failure succeeded")
+	}
+	for _, want := range []string{"link set dev eth1 up", "link set dev crampon-old0 name eth0", "link set dev eth0 up"} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("rollback missing %q in:\n%s", want, out)
+		}
 	}
 }
 

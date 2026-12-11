@@ -28,3 +28,18 @@ func TestInstalledPackageRecord(t *testing.T) {
 		t.Fatal("missing package record succeeded")
 	}
 }
+
+func TestParseOwnership(t *testing.T) {
+	data := []byte("dev=1a,ino=42,mode=100640,uid=1000,gid=1001,nlink=1,rdev=0\n")
+	stats, err := parseOwnership(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := stats[fakeFileID{dev: 0x1a, ino: 42}]
+	if !ok || got.mode != 0o100640 || got.uid != 1000 || got.gid != 1001 {
+		t.Fatalf("ownership record = %+v, present %v", got, ok)
+	}
+	if _, err := parseOwnership(append(data, []byte("dev=1a,ino=")...)); err == nil {
+		t.Fatal("partial ownership database accepted")
+	}
+}

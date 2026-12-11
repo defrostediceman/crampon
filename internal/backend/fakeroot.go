@@ -296,30 +296,31 @@ func (b *builder) snapshotOwnership() error {
 		return err
 	}
 	deadline := time.Now().Add(5 * time.Second)
-	var lastSize int64 = -1
-	stable := 0
 	for {
 		info, err := os.Stat(state)
 		if err == nil && info.Size() > 0 && (before.IsZero() || info.ModTime().After(before)) {
-			if info.Size() == lastSize {
-				stable++
-			} else {
-				lastSize, stable = info.Size(), 0
-			}
-			if stable == 5 {
-				break
-			}
+			break
 		}
 		if time.Now().After(deadline) {
 			return errors.New("fakeroot did not save its ownership database")
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+	// Exiting the daemon is the completion barrier for its save. File-size
+	// stability cannot prove that a writer paused between complete records.
+	if err := b.stopFakeroot(); err != nil {
+		return err
+	}
 	data, err := os.ReadFile(state)
 	if err != nil {
 		return err
 	}
-	b.fakeStats = make(map[fakeFileID]fakeStat)
+	b.fakeStats, err = parseOwnership(data)
+	return err
+}
+
+func parseOwnership(data []byte) (map[fakeFileID]fakeStat, error) {
+	stats := make(map[fakeFileID]fakeStat)
 	for n, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
 		if line == "" {
 			continue
@@ -328,7 +329,7 @@ func (b *builder) snapshotOwnership() error {
 		var ino, uid, gid, nlink, rdev uint64
 		fields := strings.Split(line, ",")
 		if len(fields) != 7 {
-			return fmt.Errorf("fakeroot database line %d: invalid record %q", n+1, line)
+			return nil, fmt.Errorf("fakeroot database line %d: invalid record %q", n+1, line)
 		}
 		value := func(field string) string {
 			_, value, _ := strings.Cut(field, "=")
@@ -336,7 +337,7 @@ func (b *builder) snapshotOwnership() error {
 		}
 		for _, field := range fields {
 			if _, _, ok := strings.Cut(field, "="); !ok {
-				return fmt.Errorf("fakeroot database line %d: invalid field", n+1)
+				return nil, fmt.Errorf("fakeroot database line %d: invalid field", n+1)
 			}
 		}
 		devHex, modeOct = value(fields[0]), value(fields[2])
@@ -346,23 +347,20 @@ func (b *builder) snapshotOwnership() error {
 			return err
 		}
 		if err := errors.Join(parse(fields[1], 10, &ino), parse(fields[3], 10, &uid), parse(fields[4], 10, &gid), parse(fields[5], 10, &nlink), parse(fields[6], 10, &rdev)); err != nil {
-			return fmt.Errorf("fakeroot database line %d: %w", n+1, err)
+			return nil, fmt.Errorf("fakeroot database line %d: %w", n+1, err)
 		}
 		dev, err1 := strconv.ParseUint(devHex, 16, 64)
 		mode, err2 := strconv.ParseUint(modeOct, 8, 32)
 		if err := errors.Join(err1, err2); err != nil {
-			return fmt.Errorf("fakeroot database line %d: %w", n+1, err)
+			return nil, fmt.Errorf("fakeroot database line %d: %w", n+1, err)
 		}
-		b.fakeStats[fakeFileID{dev: dev, ino: ino}] = fakeStat{mode: uint32(mode), uid: uint32(uid), gid: uint32(gid), rdev: rdev, nlink: nlink}
+		stats[fakeFileID{dev: dev, ino: ino}] = fakeStat{mode: uint32(mode), uid: uint32(uid), gid: uint32(gid), rdev: rdev, nlink: nlink}
 	}
-	return nil
+	return stats, nil
 }
 
 func (b *builder) normalizeOwnership(restart bool) error {
 	if err := b.snapshotOwnership(); err != nil {
-		return err
-	}
-	if err := b.stopFakeroot(); err != nil {
 		return err
 	}
 	live := make(map[fakeFileID]fakeStat)
