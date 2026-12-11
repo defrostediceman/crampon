@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/iotest"
 
@@ -134,6 +135,48 @@ func TestPublishNoReplace(t *testing.T) {
 	}
 	if err := publishNoReplace(secondWork, second, final); err == nil {
 		t.Fatal("publication replaced an existing destination")
+	}
+}
+
+func TestSecureWorkParent(t *testing.T) {
+	root := t.TempDir()
+	info, err := os.Stat(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uid := info.Sys().(*syscall.Stat_t).Uid
+	unsafe := filepath.Join(root, "unsafe")
+	if err := os.Mkdir(unsafe, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(unsafe, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	got, err := secureWorkParent(unsafe, uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != root {
+		t.Fatalf("work parent %s, want %s", got, root)
+	}
+
+	sticky := filepath.Join(root, "sticky")
+	if err := os.Mkdir(sticky, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(sticky, 0o777|os.ModeSticky); err != nil {
+		t.Fatal(err)
+	}
+	got, err = secureWorkParent(unsafe, uid, sticky)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != sticky {
+		t.Fatalf("sticky work parent %s, want %s", got, sticky)
+	}
+
+	if _, err := secureWorkParent(unsafe, ^uint32(0)); err == nil {
+		t.Fatal("untrusted file system accepted")
 	}
 }
 

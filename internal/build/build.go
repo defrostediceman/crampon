@@ -64,7 +64,11 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 			return err
 		}
 	}
-	work, err := os.MkdirTemp(parent, ".crampon-work-")
+	workParent, err := buildWorkParent(parent)
+	if err != nil {
+		return err
+	}
+	work, err := os.MkdirTemp(workParent, ".crampon-work-")
 	if err != nil {
 		return err
 	}
@@ -403,6 +407,75 @@ func missingDirs(dir string) []string {
 		}
 		dir = parent
 	}
+}
+
+// buildWorkParent keeps a direct root process's private work outside a
+// directory controlled by the output's owner. A sudo caller and a local
+// container caller already control the root process, so retaining the output
+// parent also preserves publication across bind-mount file systems.
+func buildWorkParent(outputParent string) (string, error) {
+	if os.Geteuid() != 0 || (os.Getenv("SUDO_UID") != "" && os.Getenv("SUDO_GID") != "") || inContainer() {
+		return outputParent, nil
+	}
+	parent, err := secureWorkParent(outputParent, 0, "/var/tmp", "/tmp")
+	if err != nil {
+		return "", fmt.Errorf("secure build work directory: %w", err)
+	}
+	return parent, nil
+}
+
+func inContainer() bool {
+	for _, path := range []string{"/run/.containerenv", "/.dockerenv"} {
+		if _, err := os.Stat(path); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// secureWorkParent finds a root-owned directory on the output file system.
+// A sticky directory is safe because other users cannot rename a root-owned
+// MkdirTemp child. Keeping the file system the same lets publication remain
+// one atomic rename.
+func secureWorkParent(outputParent string, trustedUID uint32, preferred ...string) (string, error) {
+	resolved, err := filepath.EvalSymlinks(outputParent)
+	if err != nil {
+		return "", err
+	}
+	outputInfo, err := os.Stat(resolved)
+	if err != nil {
+		return "", err
+	}
+	outputStat, ok := outputInfo.Sys().(*syscall.Stat_t)
+	if !ok {
+		return "", errors.New("output parent has no Unix ownership information")
+	}
+	safe := func(dir string) bool {
+		info, err := os.Stat(dir)
+		if err != nil || !info.IsDir() {
+			return false
+		}
+		st, ok := info.Sys().(*syscall.Stat_t)
+		if !ok || st.Dev != outputStat.Dev || st.Uid != trustedUID {
+			return false
+		}
+		return info.Mode().Perm()&0o022 == 0 || info.Mode()&os.ModeSticky != 0
+	}
+	for _, dir := range preferred {
+		if safe(dir) {
+			return dir, nil
+		}
+	}
+	for dir := resolved; ; dir = filepath.Dir(dir) {
+		if safe(dir) {
+			return dir, nil
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+	}
+	return "", fmt.Errorf("no trusted directory exists on the output file system containing %s", outputParent)
 }
 
 func publishNoReplace(work, artefact, final string) error {
