@@ -11,7 +11,9 @@ packages = ["curl", "example-agent=1.2.3-r0"]      # a name, or an exact version
 ```
 
 - Point releases such as `v3.25.1` are rejected. `latest-stable` is resolved
-  at build time and recorded in `manifest.json`.
+  at build time and recorded in `manifest.json`; it cannot resolve below the
+  `v3.25` branch trusted by this Crampon release. Select an older branch
+  explicitly when it is intentional.
 - `main` is required; `testing` is allowed on `edge` only. Third-party
   repositories are not supported, though a build hook can add them.
 - Packages are resolved at build time. Crampon adds what its features need,
