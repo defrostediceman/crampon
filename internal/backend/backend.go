@@ -52,57 +52,74 @@ type Options struct {
 	SkeletonDir       string            `json:"skeleton_dir"`        // files copied into the image
 	Script            string            `json:"script"`              // run in the chroot
 	Container         *ContainerOptions `json:"container,omitempty"` // an OCI image instead of a disk
+	VirtualOwnership  bool              `json:"virtual_ownership,omitempty"`
 }
 
 // Isolation describes how the build is isolated on this host.
 type Isolation struct {
-	Rootless bool
-	uid, gid int
-	subUID   int
-	subGID   int
+	Rootless         bool
+	virtualOwnership bool
+	uid, gid         int
+	subUID           int
+	subGID           int
 }
 
 func (i Isolation) String() string {
 	if i.Rootless {
+		if i.virtualOwnership {
+			return "rootless (user namespace, virtual ownership)"
+		}
 		return "rootless (user namespace)"
 	}
 	return "root"
 }
 
 // Detect reports how a build can run on this host: as root, or rootless in a
-// user namespace with the invoking user's subordinate ID ranges.
+// user namespace. Rootless builds prefer subordinate IDs and fall back to a
+// single-ID mapping backed by fuse-overlayfs when /dev/fuse is usable.
 func Detect() (Isolation, error) {
 	if os.Geteuid() == 0 {
 		return Isolation{}, nil
 	}
-	var problems []string
-	for _, tool := range []string{"newuidmap", "newgidmap"} {
-		if lookPath(tool) == "" {
-			problems = append(problems, tool+" is not installed")
-		}
-	}
+	var hostProblems []string
 	if b, err := os.ReadFile("/proc/sys/kernel/apparmor_restrict_unprivileged_userns"); err == nil && strings.TrimSpace(string(b)) == "1" {
-		problems = append(problems, "AppArmor restricts unprivileged user namespaces (kernel.apparmor_restrict_unprivileged_userns=1)")
+		hostProblems = append(hostProblems, "AppArmor restricts unprivileged user namespaces (kernel.apparmor_restrict_unprivileged_userns=1)")
 	}
 	if b, err := os.ReadFile("/proc/sys/user/max_user_namespaces"); err == nil && strings.TrimSpace(string(b)) == "0" {
-		problems = append(problems, "user namespaces are disabled (user.max_user_namespaces=0)")
+		hostProblems = append(hostProblems, "user namespaces are disabled (user.max_user_namespaces=0)")
+	}
+	if len(hostProblems) > 0 {
+		return Isolation{}, fmt.Errorf("a rootless build is not possible (%s); run the build as root instead", strings.Join(hostProblems, "; "))
 	}
 	u, err := user.Current()
 	if err != nil {
 		return Isolation{}, err
 	}
 	iso := Isolation{Rootless: true, uid: os.Getuid(), gid: os.Getgid()}
+	var mappedProblems []string
+	for _, tool := range []string{"newuidmap", "newgidmap"} {
+		if lookPath(tool) == "" {
+			mappedProblems = append(mappedProblems, tool+" is not installed")
+		}
+	}
 	if iso.subUID, err = subordinate("/etc/subuid", u.Username, iso.uid); err != nil {
-		problems = append(problems, err.Error())
+		mappedProblems = append(mappedProblems, err.Error())
 	}
 	// /etc/subgid, like /etc/subuid, is keyed by the user's name or UID.
 	if iso.subGID, err = subordinate("/etc/subgid", u.Username, iso.uid); err != nil {
-		problems = append(problems, err.Error())
+		mappedProblems = append(mappedProblems, err.Error())
 	}
-	if len(problems) > 0 {
-		return Isolation{}, fmt.Errorf("a rootless build is not possible (%s); run the build as root instead", strings.Join(problems, "; "))
+	if len(mappedProblems) == 0 {
+		return iso, nil
 	}
-	return iso, nil
+	fuse, fuseErr := os.OpenFile("/dev/fuse", os.O_RDWR, 0)
+	if fuseErr == nil {
+		_ = fuse.Close()
+		iso.virtualOwnership = true
+		return iso, nil
+	}
+	return Isolation{}, fmt.Errorf("a rootless build is not possible (subordinate-ID mode: %s; single-ID fallback: /dev/fuse: %v); run the build as root instead",
+		strings.Join(mappedProblems, "; "), fuseErr)
 }
 
 // subordinate returns the start of the first range of at least guestIDs IDs
@@ -140,6 +157,7 @@ func Run(ctx context.Context, iso Isolation, o Options, log io.Writer) error {
 	if !filepath.IsAbs(o.Work) || !filepath.IsAbs(o.Output) {
 		return errors.New("backend: work and output paths must be absolute")
 	}
+	o.VirtualOwnership = iso.virtualOwnership
 	return runHelper(ctx, iso, "build", o.Work, o, log)
 }
 
@@ -244,13 +262,28 @@ func startHelper(iso Isolation, args []string, stderr io.Writer) (*exec.Cmd, *os
 		return cmd, aliveW, nil
 	}
 	pid := strconv.Itoa(cmd.Process.Pid)
-	maps := [][]string{
-		{"newuidmap", pid, "0", strconv.Itoa(iso.uid), "1", "1", strconv.Itoa(iso.subUID), strconv.Itoa(guestIDs - 1)},
-		{"newgidmap", pid, "0", strconv.Itoa(iso.gid), "1", "1", strconv.Itoa(iso.subGID), strconv.Itoa(guestIDs - 1)},
-	}
-	for _, m := range maps {
-		if out, err := exec.Command(lookPath(m[0]), m[1:]...).CombinedOutput(); err != nil {
-			return fail(cmd, fmt.Errorf("%s: %v: %s", m[0], err, strings.TrimSpace(string(out))))
+	if iso.virtualOwnership {
+		maps := []struct {
+			name, value string
+		}{
+			{"uid_map", "0 " + strconv.Itoa(iso.uid) + " 1\n"},
+			{"setgroups", "deny\n"},
+			{"gid_map", "0 " + strconv.Itoa(iso.gid) + " 1\n"},
+		}
+		for _, m := range maps {
+			if err := os.WriteFile(filepath.Join("/proc", pid, m.name), []byte(m.value), 0o600); err != nil {
+				return fail(cmd, fmt.Errorf("write %s: %w", m.name, err))
+			}
+		}
+	} else {
+		maps := [][]string{
+			{"newuidmap", pid, "0", strconv.Itoa(iso.uid), "1", "1", strconv.Itoa(iso.subUID), strconv.Itoa(guestIDs - 1)},
+			{"newgidmap", pid, "0", strconv.Itoa(iso.gid), "1", "1", strconv.Itoa(iso.subGID), strconv.Itoa(guestIDs - 1)},
+		}
+		for _, m := range maps {
+			if out, err := exec.Command(lookPath(m[0]), m[1:]...).CombinedOutput(); err != nil {
+				return fail(cmd, fmt.Errorf("%s: %v: %s", m[0], err, strings.TrimSpace(string(out))))
+			}
 		}
 	}
 	if _, err := ready.Write([]byte{1}); err != nil {

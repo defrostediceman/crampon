@@ -39,7 +39,9 @@ the disk is assembled from it with tools installed from Alpine.
 
 **Namespaces.** Crampon re-runs itself as PID 1 of new PID and mount
 namespaces, so everything the build starts or mounts ends with it. Rootless, a
-user namespace maps root to you.
+user namespace maps root to you. It prefers a full subordinate-ID mapping; with
+only one mapped ID, a private `fuse-overlayfs` mount records guest ownership in
+extended attributes and presents it to APK, hooks, ext4 and OCI assembly.
 
 **Private work.** A direct root build keeps its work in a root-controlled
 directory on the output file system, then atomically publishes the completed
