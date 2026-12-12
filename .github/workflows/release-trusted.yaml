@@ -129,10 +129,6 @@ jobs:
 
   promote:
     needs: [smoke, container-manifest]
-    # one at a time, so that each sees the other when choosing the latest
-    concurrency:
-      group: release-promote
-      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
