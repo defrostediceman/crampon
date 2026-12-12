@@ -24,7 +24,21 @@ every user.
 For a pre-release, replace `latest/download` with `download/<tag>`. To check
 signatures and provenance too, see [verifying releases](verification.md).
 
-From source:
+## Fedora RPM
+
+Each release has an RPM for x86_64 and aarch64, which installs
+`/usr/bin/crampon`:
+
+```sh
+version=0.3.0   # the release, without the "v"
+sudo dnf install "https://github.com/defrostediceman/crampon/releases/download/v$version/crampon-$version-1.$(uname -m).rpm"
+```
+
+The RPMs are signed with Sigstore like the binaries, not with an RPM key, so
+`dnf` reports them as unsigned. To update, install the newer RPM:
+`crampon update` leaves an RPM's binary alone.
+
+## From source
 
 ```sh
 git clone https://github.com/defrostediceman/crampon.git

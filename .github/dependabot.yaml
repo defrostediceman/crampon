@@ -11,6 +11,17 @@ updates:
         patterns: ["*"]
     commit-message:
       prefix: "chore(deps)"
+  - package-ecosystem: gomod
+    directory: /tools/nfpm
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    allow:
+      - dependency-name: github.com/goreleaser/nfpm/v2
+        dependency-type: all
+    commit-message:
+      prefix: "chore(deps)"
   - package-ecosystem: github-actions
     directory: /
     schedule:
