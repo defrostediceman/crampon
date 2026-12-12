@@ -211,6 +211,63 @@ validate-version tag:
         done
     fi
 
+# The next release's tag, from the conventional commits since the last final
+# release, or nothing.
+[group('release')]
+release-next:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    last=$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude 'v*-*' 2>/dev/null) \
+        || { echo "no release tag to count from" >&2; exit 1; }
+    [[ $last =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] || { echo "the last release tag, $last, is not vMAJOR.MINOR.PATCH" >&2; exit 1; }
+    major=${BASH_REMATCH[1]} minor=${BASH_REMATCH[2]} patch=${BASH_REMATCH[3]}
+    # 1 a patch, 2 a minor, 3 a major
+    bump=0 re='^([a-z]+)(\([^)]*\))?(!)?: '
+    while IFS= read -r -d '' message; do
+        [[ ${message%%$'\n'*} =~ $re ]] || continue
+        b=0
+        if [[ -n ${BASH_REMATCH[3]} ]] || grep -qE '^BREAKING[ -]CHANGE: ' <<<"$message"; then b=3
+        elif [[ ${BASH_REMATCH[1]} == feat ]]; then b=2
+        elif [[ ${BASH_REMATCH[1]} =~ ^(fix|perf|revert)$ ]]; then b=1
+        fi
+        (( b <= bump )) || bump=$b
+    done < <(git log -z --format=%B "$last..HEAD")
+    # GitHub's Revert button
+    ! grep -q '^Revert "' < <(git log --format=%s "$last..HEAD") || (( bump >= 1 )) || bump=1
+    # before 1.0 a breaking change is a minor
+    (( major > 0 || bump < 3 )) || bump=2
+    case $bump in
+        3) echo "v$((major + 1)).0.0" ;;
+        2) echo "v$major.$((minor + 1)).0" ;;
+        1) echo "v$major.$minor.$((patch + 1))" ;;
+    esac
+
+# CI only: tags this commit with the next release's tag, if it calls for one,
+# and starts Release on it. Run again, it starts Release on a final tag here
+# that has neither a release nor a run.
+[group('release')]
+release-main:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tag=$(git tag --points-at HEAD --list 'v*' | grep -v -- - | sort -V | tail -1 || true)
+    if [[ -n $tag ]]; then
+        if gh release view "$tag" --repo {{ repo }} >/dev/null 2>&1; then echo "$tag is released"; exit 0; fi
+        running=$(gh run list --repo {{ repo }} --workflow release.yaml --branch "$tag" --json status --jq '[.[] | select(.status != "completed")] | length')
+        if (( running > 0 )); then echo "$tag is being released"; exit 0; fi
+        gh workflow run release.yaml --repo {{ repo }} --ref "$tag"
+        echo "started Release on $tag"
+        exit 0
+    fi
+    tag=$({{ just_executable() }} release-next)
+    [[ -n $tag ]] || { echo "nothing to release"; exit 0; }
+    {{ just_executable() }} validate-version "$tag"
+    commit=$(git rev-parse HEAD)
+    object=$(gh api "repos/{{ repo }}/git/tags" -f tag="$tag" -f message="$tag" -f object="$commit" -f type=commit --jq .sha)
+    # fails if the tag is there already
+    gh api "repos/{{ repo }}/git/refs" -f ref="refs/tags/$tag" -f sha="$object" >/dev/null
+    gh workflow run release.yaml --repo {{ repo }} --ref "$tag"
+    echo "tagged $commit $tag; Release publishes it"
+
 [group('release')]
 [positional-arguments]
 verify-tag tag: (validate-version tag)
@@ -222,8 +279,6 @@ verify-tag tag: (validate-version tag)
     info=$(gh api "repos/{{ repo }}/git/tags/$object")
     commit=$(jq -er --arg tag "$tag" 'select(.tag == $tag and .object.type == "commit") | .object.sha' <<<"$info") \
         || { echo "::error::$tag does not name a commit" >&2; exit 1; }
-    jq -e '.verification.verified == true' <<<"$info" >/dev/null \
-        || { reason=$(jq -r '.verification.reason // "unknown"' <<<"$info"); echo "::error::$tag is not a GitHub-verified signed tag ($reason)" >&2; exit 1; }
     git merge-base --is-ancestor "$commit" origin/main || { echo "::error::$tag is not on main" >&2; exit 1; }
     printf '%s\n' "$commit"
 
@@ -346,7 +401,13 @@ publish tag commit provenance:
 [group('release')]
 [positional-arguments]
 promote tag:
-    if [[ "$1" == *-* ]]; then gh release edit "$1" --draft=false --prerelease=true; else gh release edit "$1" --draft=false --prerelease=false --latest; fi
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tag=$1
+    if [[ $tag == *-* ]]; then gh release edit "$tag" --draft=false --prerelease=true; exit 0; fi
+    # only the highest final release is latest, which crampon update follows
+    newest=$( (gh release list --repo {{ repo }} --exclude-pre-releases --exclude-drafts --limit 1000 --json tagName --jq '.[].tagName'; echo "$tag") | sort -V | tail -1)
+    gh release edit "$tag" --draft=false --prerelease=false --latest="$([[ $newest == "$tag" ]] && echo true || echo false)"
 
 [group('deps')]
 [positional-arguments]

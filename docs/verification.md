@@ -1,6 +1,7 @@
 # Verifying releases
 
-Release tags are signed, and GitHub marks them verified.
+Release tags are annotated tags on `main`, made by the Tag workflow or, for a
+pre-release, by hand.
 
 Binaries and container images are signed with Sigstore, using the release
 workflow's GitHub identity rather than a key, and have signed SLSA build

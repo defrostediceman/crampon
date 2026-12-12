@@ -4,7 +4,7 @@ on:
   workflow_call:
     inputs:
       tag:
-        description: The signed annotated SemVer tag that triggered the release.
+        description: The annotated SemVer tag on main that started the release.
         required: true
         type: string
 
