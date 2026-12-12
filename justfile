@@ -51,7 +51,7 @@ check: verify-upstream test
 [group('ci')]
 ci: verify-upstream-remote check vuln build
     for config in examples/*.toml; do just go dist/crampon validate "$config"; done
-    ! just go readelf -l dist/crampon | grep -q "Requesting program interpreter"
+    headers=$(just go readelf -l dist/crampon) && ! grep -q "Requesting program interpreter" <<<"$headers"
 
 [group('ci')]
 [positional-arguments]
@@ -180,13 +180,13 @@ verify-tag tag: (validate-version tag)
     set -euo pipefail
     tag=$1
     object=$(gh api "repos/{{ repo }}/git/ref/tags/$tag" --jq 'select(.object.type == "tag") | .object.sha')
-    [[ -n $object ]] || { echo "::error::$tag is not an annotated tag"; exit 1; }
+    [[ -n $object ]] || { echo "::error::$tag is not an annotated tag" >&2; exit 1; }
     info=$(gh api "repos/{{ repo }}/git/tags/$object")
     commit=$(jq -er --arg tag "$tag" 'select(.tag == $tag and .object.type == "commit") | .object.sha' <<<"$info") \
-        || { echo "::error::$tag does not name a commit"; exit 1; }
+        || { echo "::error::$tag does not name a commit" >&2; exit 1; }
     jq -e '.verification.verified == true' <<<"$info" >/dev/null \
-        || { reason=$(jq -r '.verification.reason // "unknown"' <<<"$info"); echo "::error::$tag is not a GitHub-verified signed tag ($reason)"; exit 1; }
-    git merge-base --is-ancestor "$commit" origin/main || { echo "::error::$tag is not on main"; exit 1; }
+        || { reason=$(jq -r '.verification.reason // "unknown"' <<<"$info"); echo "::error::$tag is not a GitHub-verified signed tag ($reason)" >&2; exit 1; }
+    git merge-base --is-ancestor "$commit" origin/main || { echo "::error::$tag is not on main" >&2; exit 1; }
     printf '%s\n' "$commit"
 
 [group('release')]
@@ -233,10 +233,8 @@ container-test image config:
     #!/usr/bin/env bash
     set -euo pipefail
     image=$1 config=$2
-    {{ runtime }} tag "$image" crampon:dev
-    trap '{{ runtime }} rmi crampon:dev >/dev/null 2>&1 || true' EXIT
     mode_out=$PWD/dist/container-mode-$ARCH
-    "dist/crampon-linux-$ARCH" build --container --runtime {{ runtime }} --no-cache --set "image.output_dir=$mode_out" "$config"
+    "dist/crampon-linux-$ARCH" build --image "$image" --container --runtime {{ runtime }} --no-cache --set "image.output_dir=$mode_out" "$config"
     [[ -f $mode_out/manifest.json ]]
     run=({{ runtime }} run --rm --privileged -v "$PWD:/work" "$image")
     out=$("${run[@]}" validate --json "$config" | jq -r .effective.output_dir)

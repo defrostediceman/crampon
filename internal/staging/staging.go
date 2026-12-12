@@ -254,7 +254,7 @@ func renderGuestScript(c *config.Config) string {
 		b.WriteString("root_uuid=$(awk '$2 == \"/\" { sub(/^UUID=/, \"\", $1); print $1; exit }' /etc/fstab)\n[ -n \"$root_uuid\" ] || { echo 'Crampon: root UUID missing from /etc/fstab' >&2; exit 1; }\n")
 		fmt.Fprintf(&b, "printf 'GRUB_TIMEOUT=1\\nGRUB_DISABLE_OS_PROBER=true\\nGRUB_CMDLINE_LINUX_DEFAULT=\"root=UUID=%%s %s\"\\n' \"$root_uuid\" > /etc/default/grub\n", c.KernelArgs())
 	}
-	b.WriteString("echo 'Crampon: recording guest metadata'\napk --no-network --repositories-file /dev/null info -v > /mnt/packages.txt\nuname_kernel=$(ls /lib/modules 2>/dev/null | head -n1)\nprintf '{\"kernel_release\":\"%s\",\"root_uuid\":\"%s\"}\\n' \"$uname_kernel\" \"$root_uuid\" > /mnt/guest-report.json\nrm -f /etc/ssh/ssh_host_* /var/lib/dhcpcd/*.lease /var/lib/misc/random-seed\n")
+	b.WriteString("echo 'Crampon: recording guest metadata'\napk --no-network --repositories-file /dev/null info -v > /mnt/packages.txt\n" + providedScript(c) + "uname_kernel=$(ls /lib/modules 2>/dev/null | head -n1)\nprintf '{\"kernel_release\":\"%s\",\"root_uuid\":\"%s\"}\\n' \"$uname_kernel\" \"$root_uuid\" > /mnt/guest-report.json\nrm -f /etc/ssh/ssh_host_* /var/lib/dhcpcd/*.lease /var/lib/misc/random-seed\n")
 	return b.String()
 }
 
@@ -564,3 +564,15 @@ start() {
 	default_start
 }
 `
+
+// providedScript records which requested packages are installed under
+// another package's name, as openssh-client is by openssh-client-default.
+func providedScript(c *config.Config) string {
+	var names []string
+	for _, request := range c.EffectivePackages() {
+		if name, _, pinned := strings.Cut(request, "="); !pinned {
+			names = append(names, sh(name))
+		}
+	}
+	return "for p in " + strings.Join(names, " ") + "; do apk --no-network --repositories-file /dev/null info -e \"$p\" >/dev/null && echo \"$p\"; done > /mnt/provided.txt\n"
+}

@@ -16,6 +16,8 @@ import (
 	"sync/atomic"
 	"syscall"
 
+	"golang.org/x/mod/semver"
+
 	"github.com/defrostediceman/crampon/internal/backend"
 	buildrun "github.com/defrostediceman/crampon/internal/build"
 	"github.com/defrostediceman/crampon/internal/config"
@@ -117,12 +119,13 @@ func build(args []string, stdout, stderr io.Writer) int {
 	noCache := fs.Bool("no-cache", false, "do not reuse or keep downloaded packages")
 	container := fs.Bool("container", false, "run the build in Crampon's container image")
 	runtime := fs.String("runtime", "", "container runtime: podman or docker (default: auto-detect)")
+	image := fs.String("image", "", "container image to build in (default: this release's)")
 	overrides := setFlag(fs)
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: crampon build [--container] [--runtime podman|docker] [--no-cache] [--set table.key=value]... [config]")
+		fmt.Fprintln(stderr, "usage: crampon build [--container [--runtime podman|docker] [--image ref]] [--no-cache] [--set table.key=value]... [config]")
 	}
 	args, err := parseArgs(fs, args)
-	if err != nil || len(args) > 1 || (*runtime != "" && !*container) {
+	if err != nil || len(args) > 1 || ((*runtime != "" || *image != "") && !*container) {
 		if err == nil {
 			fs.Usage()
 		}
@@ -139,7 +142,7 @@ func build(args []string, stdout, stderr io.Writer) int {
 	}
 	config.WriteSummary(stderr, cfg)
 	if *container {
-		return containerBuild(cfg, *runtime, *noCache, *overrides, stdout, stderr)
+		return containerBuild(cfg, *runtime, *image, *noCache, *overrides, stdout, stderr)
 	}
 	if err := preflight.Check(cfg); err != nil {
 		fmt.Fprintf(stderr, "host requirements not met: %v\n", err)
@@ -182,40 +185,85 @@ func build(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+// releaseVersion is a SemVer release tag, as `just validate-version` and the
+// action accept it. sourceVersion is what git describe adds to one for a
+// build that is not of the tag itself.
 var (
-	releaseVersion     = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?$`)
-	gitDescribeVersion = regexp.MustCompile(`-[0-9]+-g[0-9a-f]+(?:-dirty)?$`)
+	releaseVersion = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$`)
+	sourceVersion  = regexp.MustCompile(`(-[0-9]+-g[0-9a-f]+|-dirty)$`)
 )
 
-func containerBuild(cfg *config.Config, requestedRuntime string, noCache bool, overrides []string, stdout, stderr io.Writer) int {
+// releaseTag reports whether v is a release tag.
+func releaseTag(v string) bool { return releaseVersion.MatchString(v) && semver.IsValid(v) }
+
+// isRelease reports whether v is the version of a published release.
+func isRelease(v string) bool { return releaseTag(v) && !sourceVersion.MatchString(v) }
+
+func containerBuild(cfg *config.Config, requestedRuntime, image string, noCache bool, overrides []string, stdout, stderr io.Writer) int {
 	runtime, kind, err := findContainerRuntime(requestedRuntime)
 	if err != nil {
 		fmt.Fprintf(stderr, "container build: %v\n", err)
 		return 3
 	}
-	image := containerImage(version)
+	if image == "" {
+		image = containerImage(version)
+	}
 	if err := os.MkdirAll(filepath.Dir(cfg.Image.OutputDir), 0o755); err != nil {
 		fmt.Fprintf(stderr, "container build: create output parent: %v\n", err)
 		return 1
 	}
-	args := containerBuildArgs(cfg, kind, image, noCache, overrides)
+	args := containerBuildArgs(cfg, image, noCache, overrides)
 	fmt.Fprintf(stderr, "running build with %s (%s)\n", kind, image)
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
-	defer stop()
-	cmd := exec.CommandContext(ctx, runtime, args...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, stdout, stderr
-	if err := cmd.Run(); err != nil {
-		if exit, ok := err.(*exec.ExitError); ok {
-			return exit.ExitCode()
-		}
+	return runForwardingSignals(exec.Command(runtime, args...), stdout, stderr)
+}
+
+// runForwardingSignals runs the container runtime's client and passes each
+// SIGINT, SIGTERM, SIGHUP and SIGQUIT on to it, which the client proxies to
+// the build in the container. The client gets its own process group, so a
+// terminal's Ctrl-C reaches it once, through here, rather than twice; it
+// writes through pipes, as a background group may not write to the terminal.
+func runForwardingSignals(cmd *exec.Cmd, stdout, stderr io.Writer) int {
+	cmd.Stdout, cmd.Stderr = struct{ io.Writer }{stdout}, struct{ io.Writer }{stderr}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	signals := make(chan os.Signal, 2)
+	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT)
+	defer signal.Stop(signals)
+	if err := cmd.Start(); err != nil {
 		fmt.Fprintf(stderr, "container build: %v\n", err)
 		return 1
 	}
-	return 0
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	code := 0
+	for {
+		select {
+		case sig := <-signals:
+			if code == 0 {
+				code = 128 + int(sig.(syscall.Signal))
+			}
+			_ = cmd.Process.Signal(sig)
+		case err := <-done:
+			var exit *exec.ExitError
+			switch {
+			case err == nil:
+				return 0
+			case !errors.As(err, &exit):
+				fmt.Fprintf(stderr, "container build: %v\n", err)
+				return 1
+			case exit.ExitCode() >= 0:
+				return exit.ExitCode()
+			case code != 0:
+				return code
+			}
+			status := exit.Sys().(syscall.WaitStatus)
+			fmt.Fprintf(stderr, "container build: the runtime's client was killed (%v)\n", status.Signal())
+			return 128 + int(status.Signal())
+		}
+	}
 }
 
 func containerImage(v string) string {
-	if releaseVersion.MatchString(v) && !gitDescribeVersion.MatchString(v) {
+	if isRelease(v) {
 		return "ghcr.io/defrostediceman/crampon:" + v
 	}
 	return "crampon:dev"
@@ -240,14 +288,11 @@ func findContainerRuntime(requested string) (string, string, error) {
 	return "", "", errors.New("podman or docker is required")
 }
 
-func containerBuildArgs(cfg *config.Config, runtime, image string, noCache bool, overrides []string) []string {
+func containerBuildArgs(cfg *config.Config, image string, noCache bool, overrides []string) []string {
 	args := []string{"run", "--rm", "--privileged", "--workdir", cfg.SourceDir}
 	for _, root := range containerBindRoots(cfg.SourceDir, filepath.Dir(cfg.Image.OutputDir)) {
-		mount := root + ":" + root
-		if runtime == "podman" {
-			mount += ":z"
-		}
-		args = append(args, "--volume", mount)
+		// No SELinux relabelling: a privileged container reads any label.
+		args = append(args, "--volume", root+":"+root)
 	}
 	if !noCache {
 		args = append(args, "--volume", "crampon-cache:/root/.cache/crampon")
@@ -376,7 +421,7 @@ func usage(w io.Writer) {
 
 Usage:
   crampon validate [--json] [--set table.key=value]... [config]
-  crampon build [--container] [--runtime podman|docker] [--no-cache] [--set table.key=value]... [config]
+  crampon build [--container [--runtime podman|docker] [--image ref]] [--no-cache] [--set table.key=value]... [config]
   crampon test [--no-cache] [--set table.key=value]... [--expect regex] [--timeout seconds] [--cidata dir] [config | output-dir]
   crampon update
   crampon --version

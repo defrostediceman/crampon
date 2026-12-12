@@ -1,12 +1,17 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"flag"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/defrostediceman/crampon/internal/config"
@@ -56,10 +61,10 @@ func TestContainerBuildArgs(t *testing.T) {
 		SourcePath: "/work/project/image.toml",
 		Image:      config.Image{OutputDir: "/work/project/dist/image"},
 	}
-	got := containerBuildArgs(cfg, "podman", "crampon:dev", false, []string{"image.arch=aarch64"})
+	got := containerBuildArgs(cfg, "crampon:dev", false, []string{"image.arch=aarch64"})
 	want := []string{
 		"run", "--rm", "--privileged", "--workdir", "/work/project",
-		"--volume", "/work/project:/work/project:z",
+		"--volume", "/work/project:/work/project",
 		"--volume", "crampon-cache:/root/.cache/crampon",
 		"crampon:dev", "build", "--set", "image.arch=aarch64", "/work/project/image.toml",
 	}
@@ -68,7 +73,7 @@ func TestContainerBuildArgs(t *testing.T) {
 	}
 
 	cfg.Image.OutputDir = "/output/image"
-	got = containerBuildArgs(cfg, "docker", "image:v1", true, nil)
+	got = containerBuildArgs(cfg, "image:v1", true, nil)
 	if !slices.Contains(got, "/work/project:/work/project") || !slices.Contains(got, "/output:/output") || slices.Contains(got, "crampon-cache:/root/.cache/crampon") {
 		t.Fatalf("separate output args: %q", got)
 	}
@@ -78,7 +83,10 @@ func TestContainerImage(t *testing.T) {
 	for v, want := range map[string]string{
 		"v0.2.0":            "ghcr.io/defrostediceman/crampon:v0.2.0",
 		"v0.3.0-rc.1":       "ghcr.io/defrostediceman/crampon:v0.3.0-rc.1",
+		"v1.0.0-rc-1":       "ghcr.io/defrostediceman/crampon:v1.0.0-rc-1",
 		"v0.2.0-12-gabc123": "crampon:dev",
+		"v0.2.0-dirty":      "crampon:dev",
+		"v1.0.0-rc.01":      "crampon:dev",
 		"devel":             "crampon:dev",
 	} {
 		if got := containerImage(v); got != want {
@@ -88,8 +96,35 @@ func TestContainerImage(t *testing.T) {
 }
 
 func TestRuntimeNeedsContainerMode(t *testing.T) {
-	var stdout, stderr bytes.Buffer
-	if code := run([]string{"build", "--runtime", "podman"}, &stdout, &stderr); code != 2 {
-		t.Fatalf("exit code %d, stderr %s", code, stderr.String())
+	for _, arg := range []string{"--runtime=podman", "--image=example"} {
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"build", arg}, &stdout, &stderr); code != 2 {
+			t.Fatalf("%s: exit code %d, stderr %s", arg, code, stderr.String())
+		}
+	}
+}
+
+// The client must be signalled, not killed, so it can stop the container.
+func TestRunForwardingSignals(t *testing.T) {
+	script := `trap 'echo stopped; exit 7' TERM; echo ready; while :; do sleep 0.05; done`
+	ready, stdout := io.Pipe()
+	result := make(chan int, 1)
+	var out bytes.Buffer
+	go func() {
+		result <- runForwardingSignals(exec.Command("sh", "-c", script), io.MultiWriter(stdout, &out), io.Discard)
+		stdout.Close()
+	}()
+	if line, err := bufio.NewReader(ready).ReadString('\n'); err != nil || line != "ready\n" {
+		t.Fatalf("client did not start: %q %v", line, err)
+	}
+	go func() { _, _ = io.Copy(io.Discard, ready) }()
+	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	if code := <-result; code != 7 || !strings.Contains(out.String(), "stopped") {
+		t.Fatalf("exit code %d, output %q: the client was not allowed to stop itself", code, out.String())
+	}
+	if code := runForwardingSignals(exec.Command("sh", "-c", "kill -KILL $$"), io.Discard, io.Discard); code != 137 {
+		t.Fatalf("a killed client gave exit code %d, want 137", code)
 	}
 }

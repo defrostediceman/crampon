@@ -24,7 +24,8 @@ crampon build --container --runtime docker image.toml
 ```
 
 Package downloads persist in the `crampon-cache` volume unless `--no-cache`
-is set. A development binary uses the locally built `crampon:dev` image.
+is set. A development binary uses the locally built `crampon:dev` image, and
+`--image` names any other.
 
 The equivalent direct runtime commands are below.
 
@@ -32,7 +33,7 @@ Mount the configuration's directory at `/work`, with `image.output_dir` inside
 it. Use a release tag instead of `latest` to pin one or run a pre-release.
 
 ```sh
-podman run --rm --privileged -v "$PWD:/work:z" ghcr.io/defrostediceman/crampon:latest build image.toml
+podman run --rm --privileged -v "$PWD:/work" ghcr.io/defrostediceman/crampon:latest build image.toml
 docker run --rm --privileged -v "$PWD:/work" ghcr.io/defrostediceman/crampon:latest build image.toml
 ```
 
