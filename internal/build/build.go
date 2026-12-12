@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -145,7 +146,11 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 	if err != nil {
 		return fmt.Errorf("package inventory: %w", err)
 	}
-	if err := verifyInventory(cfg, packages); err != nil {
+	provided, err := manifest.ReadPackages(filepath.Join(stage.HookDir, "provided.txt"))
+	if err != nil {
+		return fmt.Errorf("package inventory: %w", err)
+	}
+	if err := verifyInventory(cfg, packages, provided); err != nil {
 		return err
 	}
 	doc, err := manifest.New(opts.Version, cfg, resolution, stage.Inputs, packages, report, imagePath, manifest.Backend{
@@ -298,7 +303,9 @@ func verifyOCI(path string) error {
 	return nil
 }
 
-func verifyInventory(cfg *config.Config, installed []string) error {
+// verifyInventory checks that every requested package is installed: under
+// its own name, or for an unpinned request, as provided by another package.
+func verifyInventory(cfg *config.Config, installed, provided []string) error {
 	names, exact := make(map[string]bool, len(installed)), make(map[string]bool, len(installed))
 	for _, pkg := range installed {
 		exact[pkg], names[packageName(pkg)] = true, true
@@ -309,7 +316,7 @@ func verifyInventory(cfg *config.Config, installed []string) error {
 	}
 	for _, request := range requests {
 		name, version, pinned := strings.Cut(request, "=")
-		found := names[name]
+		found := names[name] || slices.Contains(provided, name)
 		if pinned {
 			found = exact[name+"-"+version]
 		}

@@ -64,7 +64,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     permissions:
-      contents: read
+      contents: write # a draft release is only visible with write access
     strategy:
       fail-fast: false
       matrix:
@@ -84,7 +84,7 @@ jobs:
     needs: release
     permissions:
       attestations: write
-      contents: read
+      contents: write # a draft release is only visible with write access
       id-token: write
       packages: write
     uses: ./.github/workflows/container.yaml

@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strings"
 	"time"
@@ -29,8 +28,6 @@ const repository = "defrostediceman/crampon"
 const releaseWorkflow = "https://github.com/defrostediceman/crampon/.github/workflows/release-trusted.yaml@refs/heads/main"
 
 var httpClient = &http.Client{Timeout: 5 * time.Minute}
-
-var releaseTag = regexp.MustCompile(`^v\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$`)
 
 type updateOptions struct {
 	Executable string
@@ -104,11 +101,14 @@ func update(args []string, stdout, stderr io.Writer) int {
 }
 
 func updateBinary(o updateOptions) (string, bool, error) {
+	if semver.IsValid(o.Version) && !isRelease(o.Version) {
+		return "", false, fmt.Errorf("%s is built from source, not a release: rebuild it to update", o.Version)
+	}
 	tag, err := o.Latest()
 	if err != nil {
 		return "", false, err
 	}
-	if !releaseTag.MatchString(tag) {
+	if !releaseVersion.MatchString(tag) {
 		return "", false, fmt.Errorf("GitHub returned an invalid release tag %q", tag)
 	}
 	if semver.IsValid(o.Version) && semver.Compare(tag, o.Version) <= 0 {
@@ -175,7 +175,7 @@ func latestRelease(pre bool) (string, error) {
 	}
 	best := ""
 	for _, r := range releases {
-		if !r.Draft && releaseTag.MatchString(r.Tag) && (best == "" || semver.Compare(r.Tag, best) > 0) {
+		if !r.Draft && releaseVersion.MatchString(r.Tag) && (best == "" || semver.Compare(r.Tag, best) > 0) {
 			best = r.Tag
 		}
 	}

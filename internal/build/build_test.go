@@ -26,18 +26,27 @@ func TestVerifyInventory(t *testing.T) {
 	}
 	cfg.Alpine.Packages = []string{"grub"}
 	installed := []string{"grub-2.12-r9", "grub-efi-2.12-r9", "linux-virt-7.3.7-r1"}
-	if err := verifyInventory(cfg, installed); err != nil {
+	if err := verifyInventory(cfg, installed, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := verifyInventory(cfg, installed[1:]); err == nil {
+	if err := verifyInventory(cfg, installed[1:], nil); err == nil {
 		t.Fatal("grub-efi satisfied a request for grub")
 	}
+	cfg.Alpine.Packages = []string{"openssh-client"}
+	if err := verifyInventory(cfg, installed, []string{"openssh-client"}); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Alpine.Packages = []string{"openssh-client=1-r0"}
+	if err := verifyInventory(cfg, installed, []string{"openssh-client"}); err == nil {
+		t.Fatal("a provider satisfied a pinned version")
+	}
+	cfg.Alpine.Packages = nil
 	cfg.Kernel.Version = "7.3.7-r1"
-	if err := verifyInventory(cfg, installed); err != nil {
+	if err := verifyInventory(cfg, installed, nil); err != nil {
 		t.Fatal(err)
 	}
 	cfg.Kernel.Version = "7.3.6-r0"
-	if err := verifyInventory(cfg, installed); err == nil {
+	if err := verifyInventory(cfg, installed, nil); err == nil {
 		t.Fatal("a different kernel version satisfied the pin")
 	}
 }

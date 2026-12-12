@@ -87,6 +87,11 @@ func TestUpdateBinaryNeverDowngrades(t *testing.T) {
 			t.Fatalf("%s: tag %q, changed %v, err %v", latest, tag, changed, err)
 		}
 	}
+	for _, v := range []string{"v0.2.0-17-g8f43d2e", "v0.2.0-dirty"} {
+		if _, _, err := updateBinary(updateOptions{Version: v, Latest: func() (string, error) { return "v0.2.0", nil }}); err == nil {
+			t.Fatalf("a source build %s was replaced by a release", v)
+		}
+	}
 	if _, _, err := updateBinary(updateOptions{Version: "v0.1.0", Latest: func() (string, error) { return "v1.0.0/../x", nil }}); err == nil {
 		t.Fatal("invalid tag accepted")
 	}
