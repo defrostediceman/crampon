@@ -39,15 +39,17 @@ Each `TestFactsMatchUpstream` failure names a behaviour to port in
 ## Releases
 
 Every push to `main` may release. The Tag workflow runs `just release-next`,
-which reads the conventional commit subjects since the last final release:
+which reads the conventional commits since the last final release:
 `fix`, `perf` and `revert` (or GitHub's `Revert "…"`) make a patch, `feat` a
 minor, and `!` or `BREAKING CHANGE` a major, which is a minor before 1.0.
 Other types release nothing. Merges are squashed, so the pull request title
-decides.
+decides, along with a `BREAKING CHANGE:` line in its description.
 
 When a release is due, `just release-main` makes an annotated tag on that
 commit and starts the Release workflow on it. Re-running Tag starts Release
-again for a final tag on that commit with no release and no run in progress.
+again for a final tag on that commit with no release, not even a draft, and no
+run in progress. A release that failed and left a draft is finished by
+re-running its Release run's failed jobs.
 
 For a pre-release, push an annotated tag on `main` by hand:
 
