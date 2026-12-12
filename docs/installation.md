@@ -40,7 +40,7 @@ container rather than on the host.
 `crampon update` replaces the binary with the newest release after checking
 its checksum and Sigstore signature. A final release follows final releases; a
 pre-release follows the newest of either kind. It never downgrades, and
-leaves a build from source alone.
+refuses to replace a build from source.
 
 v0.2.0 cannot verify later releases, whose signing identity changed: install
 the newer release by hand once.

@@ -101,17 +101,17 @@ func update(args []string, stdout, stderr io.Writer) int {
 }
 
 func updateBinary(o updateOptions) (string, bool, error) {
-	if semver.IsValid(o.Version) && !isRelease(o.Version) {
+	if !isRelease(o.Version) {
 		return "", false, fmt.Errorf("%s is built from source, not a release: rebuild it to update", o.Version)
 	}
 	tag, err := o.Latest()
 	if err != nil {
 		return "", false, err
 	}
-	if !releaseVersion.MatchString(tag) {
+	if !releaseTag(tag) {
 		return "", false, fmt.Errorf("GitHub returned an invalid release tag %q", tag)
 	}
-	if semver.IsValid(o.Version) && semver.Compare(tag, o.Version) <= 0 {
+	if semver.Compare(tag, o.Version) <= 0 {
 		return tag, false, nil
 	}
 	asset := "crampon-linux-" + o.Arch
@@ -175,7 +175,7 @@ func latestRelease(pre bool) (string, error) {
 	}
 	best := ""
 	for _, r := range releases {
-		if !r.Draft && releaseVersion.MatchString(r.Tag) && (best == "" || semver.Compare(r.Tag, best) > 0) {
+		if !r.Draft && releaseTag(r.Tag) && (best == "" || semver.Compare(r.Tag, best) > 0) {
 			best = r.Tag
 		}
 	}

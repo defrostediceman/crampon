@@ -33,7 +33,7 @@ Mount the configuration's directory at `/work`, with `image.output_dir` inside
 it. Use a release tag instead of `latest` to pin one or run a pre-release.
 
 ```sh
-podman run --rm --privileged -v "$PWD:/work:z" ghcr.io/defrostediceman/crampon:latest build image.toml
+podman run --rm --privileged -v "$PWD:/work" ghcr.io/defrostediceman/crampon:latest build image.toml
 docker run --rm --privileged -v "$PWD:/work" ghcr.io/defrostediceman/crampon:latest build image.toml
 ```
 

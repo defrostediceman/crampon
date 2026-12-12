@@ -86,6 +86,7 @@ func TestContainerImage(t *testing.T) {
 		"v1.0.0-rc-1":       "ghcr.io/defrostediceman/crampon:v1.0.0-rc-1",
 		"v0.2.0-12-gabc123": "crampon:dev",
 		"v0.2.0-dirty":      "crampon:dev",
+		"v1.0.0-rc.01":      "crampon:dev",
 		"devel":             "crampon:dev",
 	} {
 		if got := containerImage(v); got != want {
@@ -95,10 +96,10 @@ func TestContainerImage(t *testing.T) {
 }
 
 func TestRuntimeNeedsContainerMode(t *testing.T) {
-	for _, flag := range []string{"--runtime=podman", "--image=example"} {
+	for _, arg := range []string{"--runtime=podman", "--image=example"} {
 		var stdout, stderr bytes.Buffer
-		if code := run([]string{"build", flag}, &stdout, &stderr); code != 2 {
-			t.Fatalf("%s: exit code %d, stderr %s", flag, code, stderr.String())
+		if code := run([]string{"build", arg}, &stdout, &stderr); code != 2 {
+			t.Fatalf("%s: exit code %d, stderr %s", arg, code, stderr.String())
 		}
 	}
 }
@@ -122,5 +123,8 @@ func TestRunForwardingSignals(t *testing.T) {
 	}
 	if code := <-result; code != 7 || !strings.Contains(out.String(), "stopped") {
 		t.Fatalf("exit code %d, output %q: the client was not allowed to stop itself", code, out.String())
+	}
+	if code := runForwardingSignals(exec.Command("sh", "-c", "kill -KILL $$"), io.Discard, io.Discard); code != 137 {
+		t.Fatalf("a killed client gave exit code %d, want 137", code)
 	}
 }

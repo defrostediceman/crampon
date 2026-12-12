@@ -16,6 +16,8 @@ import (
 	"sync/atomic"
 	"syscall"
 
+	"golang.org/x/mod/semver"
+
 	"github.com/defrostediceman/crampon/internal/backend"
 	buildrun "github.com/defrostediceman/crampon/internal/build"
 	"github.com/defrostediceman/crampon/internal/config"
@@ -191,8 +193,11 @@ var (
 	sourceVersion  = regexp.MustCompile(`(-[0-9]+-g[0-9a-f]+|-dirty)$`)
 )
 
+// releaseTag reports whether v is a release tag.
+func releaseTag(v string) bool { return releaseVersion.MatchString(v) && semver.IsValid(v) }
+
 // isRelease reports whether v is the version of a published release.
-func isRelease(v string) bool { return releaseVersion.MatchString(v) && !sourceVersion.MatchString(v) }
+func isRelease(v string) bool { return releaseTag(v) && !sourceVersion.MatchString(v) }
 
 func containerBuild(cfg *config.Config, requestedRuntime, image string, noCache bool, overrides []string, stdout, stderr io.Writer) int {
 	runtime, kind, err := findContainerRuntime(requestedRuntime)
@@ -213,14 +218,15 @@ func containerBuild(cfg *config.Config, requestedRuntime, image string, noCache 
 }
 
 // runForwardingSignals runs the container runtime's client and passes each
-// SIGINT, SIGTERM and SIGHUP on to it, which the client proxies to the build
-// in the container. The client gets its own process group, so a terminal's
-// Ctrl-C reaches it once, through here, rather than twice.
+// SIGINT, SIGTERM, SIGHUP and SIGQUIT on to it, which the client proxies to
+// the build in the container. The client gets its own process group, so a
+// terminal's Ctrl-C reaches it once, through here, rather than twice; it
+// writes through pipes, as a background group may not write to the terminal.
 func runForwardingSignals(cmd *exec.Cmd, stdout, stderr io.Writer) int {
-	cmd.Stdout, cmd.Stderr = stdout, stderr
+	cmd.Stdout, cmd.Stderr = struct{ io.Writer }{stdout}, struct{ io.Writer }{stderr}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	signals := make(chan os.Signal, 2)
-	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT)
 	defer signal.Stop(signals)
 	if err := cmd.Start(); err != nil {
 		fmt.Fprintf(stderr, "container build: %v\n", err)
@@ -244,10 +250,14 @@ func runForwardingSignals(cmd *exec.Cmd, stdout, stderr io.Writer) int {
 			case !errors.As(err, &exit):
 				fmt.Fprintf(stderr, "container build: %v\n", err)
 				return 1
-			case exit.ExitCode() < 0 && code != 0:
+			case exit.ExitCode() >= 0:
+				return exit.ExitCode()
+			case code != 0:
 				return code
 			}
-			return exit.ExitCode()
+			status := exit.Sys().(syscall.WaitStatus)
+			fmt.Fprintf(stderr, "container build: the runtime's client was killed (%v)\n", status.Signal())
+			return 128 + int(status.Signal())
 		}
 	}
 }
