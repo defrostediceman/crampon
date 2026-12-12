@@ -1,0 +1,31 @@
+name: Tag
+
+# Tags main when the conventional commits since the last release call for one
+# (just release-next), and starts Release on that tag: a tag this workflow's
+# token pushes starts no workflow by itself.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tag
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup
+      - run: just release-main
+        env:
+          GH_TOKEN: ${{ github.token }}
