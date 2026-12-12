@@ -4,7 +4,9 @@ set ignore-comments
 root := justfile_directory()
 _pin := 'v=$(sed -nE "s/^FROM[[:space:]]+([^[:space:]]+)[[:space:]]+AS[[:space:]]+$2[[:space:]]*\r?$/\1/Ip" "$1"); [ -n "$v" ] && [ "$(printf "%s\n" "$v" | wc -l)" -eq 1 ] || { echo "$1: need exactly one FROM ... AS $2" >&2; exit 1; }; printf %s "$v"'
 go_image := shell(_pin, root / "tools/Containerfile", "go")
+fedora_image := shell(_pin, root / "tools/Containerfile", "fedora")
 go_volume := "crampon-go"
+nfpm := "go tool -modfile=tools/nfpm/go.mod nfpm"
 vm_image := "crampon-vm:dev"
 version := `git describe --tags --always --dirty 2>/dev/null || echo dev`
 ldflags := "-s -w -X main.version=" + version
@@ -49,7 +51,8 @@ check: verify-upstream test
     just go {{ golangci }} run ./...
 
 [group('ci')]
-ci: verify-upstream-remote check vuln build
+ci: verify-upstream-remote check vuln build rpm rpm-check
+    just go sh -c 'cd tools/nfpm && go mod tidy -diff && go mod verify'
     for config in examples/*.toml; do just go dist/crampon validate "$config"; done
     headers=$(just go readelf -l dist/crampon) && ! grep -q "Requesting program interpreter" <<<"$headers"
 
@@ -157,6 +160,41 @@ vm disk target=guest_arch memory="2G" cpus="2": vm-container
 release:
     for a in amd64 arm64; do CGO_ENABLED=0 GOOS=linux GOARCH=$a just go go build -trimpath -buildvcs=false -ldflags {{ quote(ldflags) }} -o dist/crampon-linux-$a ./cmd/crampon; done
     just go sh -c 'cd dist && sha256sum crampon-linux-amd64 crampon-linux-arm64 > checksums.txt'
+
+# An RPM of each binary, added to checksums.txt.
+[group('release')]
+rpm: release
+    #!/usr/bin/env bash
+    set -euo pipefail
+    v={{ version }}
+    v=${v#v}
+    [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ && ! $v =~ (-[0-9]+-g[0-9a-f]+|-dirty)$ ]] || v=0.0.0-dev
+    epoch=$(git log -1 --format=%ct)
+    rm -f dist/crampon-*.rpm
+    for a in amd64 arm64; do
+        case $a in amd64) rpmarch=x86_64 ;; arm64) rpmarch=aarch64 ;; esac
+        sed -e "s|@ARCH@|$a|" -e "s|@VERSION@|$v|" -e "s|@BIN@|dist/crampon-linux-$a|" packaging/nfpm.yaml > "dist/.nfpm-$a.yaml"
+        just go env SOURCE_DATE_EPOCH="$epoch" {{ nfpm }} package -f "dist/.nfpm-$a.yaml" -p rpm -t "dist/crampon-$v-1.$rpmarch.rpm"
+        rm "dist/.nfpm-$a.yaml"
+    done
+    just go sh -c 'cd dist && sha256sum crampon-linux-amd64 crampon-linux-arm64 crampon-*.rpm > checksums.txt'
+
+# The RPMs hold only files under /usr, and this machine's one installs with
+# dnf, which resolves what it needs, and runs in a clean Fedora.
+[group('release')]
+rpm-check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    {{ runtime }} run --rm -v "{{ root }}/dist:/rpms:ro,z" {{ fedora_image }} bash -euo pipefail -c '
+        shopt -s failglob
+        for r in /rpms/crampon-*.rpm; do
+            if rpm -qlp "$r" | grep -v "^/usr/"; then echo "$r: files outside /usr" >&2; exit 1; fi
+        done
+        dnf -q install -y /rpms/crampon-*."$(uname -m)".rpm
+        crampon --version
+        test -s /usr/share/licenses/crampon/LICENSE
+        if out=$(crampon update 2>&1) || [[ $out != *RPM* ]]; then echo "crampon update did not leave the RPM alone: $out" >&2; exit 1; fi
+        echo "rpm-check: $(ls /rpms/crampon-*.rpm | wc -l) RPMs"'
 
 [group('release')]
 [positional-arguments]
@@ -286,13 +324,13 @@ container-manifest tag:
     docker buildx imagetools create "${tags[@]}" "$image:$tag-amd64" "$image:$tag-arm64"
 
 [group('release')]
-sign-release: release
-    for artifact in dist/crampon-linux-amd64 dist/crampon-linux-arm64 dist/checksums.txt; do cosign sign-blob --yes --bundle "$artifact.sigstore.json" "$artifact"; done
+sign-release: rpm
+    for artifact in dist/crampon-linux-amd64 dist/crampon-linux-arm64 dist/crampon-*.rpm dist/checksums.txt; do cosign sign-blob --yes --bundle "$artifact.sigstore.json" "$artifact"; done
 
 [group('release')]
 [positional-arguments]
 verify-release-signatures identity:
-    for artifact in dist/crampon-linux-amd64 dist/crampon-linux-arm64 dist/checksums.txt; do cosign verify-blob --bundle "$artifact.sigstore.json" --certificate-identity "$1" --certificate-oidc-issuer https://token.actions.githubusercontent.com "$artifact"; done
+    for artifact in dist/crampon-linux-amd64 dist/crampon-linux-arm64 dist/crampon-*.rpm dist/checksums.txt; do cosign verify-blob --bundle "$artifact.sigstore.json" --certificate-identity "$1" --certificate-oidc-issuer https://token.actions.githubusercontent.com "$artifact"; done
 
 [group('release')]
 [positional-arguments]
@@ -303,7 +341,7 @@ publish tag commit provenance:
     cp -- "$3" "dist/crampon-$tag-provenance.sigstore.json"
     now=$(gh api "repos/{{ repo }}/commits/$tag" --jq .sha)
     [[ $now == "$commit" ]] || { echo "::error::$tag now names $now, not the $commit that was built"; exit 1; }
-    gh release create "$tag" dist/crampon-linux-{amd64,arm64}{,.sigstore.json} dist/checksums.txt{,.sigstore.json} "dist/crampon-$tag-provenance.sigstore.json" --verify-tag --generate-notes --draft
+    gh release create "$tag" dist/crampon-linux-{amd64,arm64}{,.sigstore.json} dist/crampon-*.rpm{,.sigstore.json} dist/checksums.txt{,.sigstore.json} "dist/crampon-$tag-provenance.sigstore.json" --verify-tag --generate-notes --draft
 
 [group('release')]
 [positional-arguments]

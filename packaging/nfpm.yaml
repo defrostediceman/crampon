@@ -1,0 +1,23 @@
+name: crampon
+arch: @ARCH@
+platform: linux
+version: @VERSION@
+version_schema: semver
+release: "1"
+maintainer: crampon authors
+description: Builds Alpine Linux VM and container images from one TOML file
+homepage: https://github.com/defrostediceman/crampon
+license: MIT
+contents:
+  - src: @BIN@
+    dst: /usr/bin/crampon
+    file_info:
+      mode: 0755
+  - src: LICENSE
+    dst: /usr/share/licenses/crampon/LICENSE
+    type: license
+    file_info:
+      mode: 0644
+overrides:
+  rpm:
+    recommends: [shadow-utils]

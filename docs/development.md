@@ -50,5 +50,5 @@ The tag workflow delegates to the trusted reusable workflow on protected
 `main`; code supplied only by the tag cannot obtain Crampon's trusted signing
 identity. The workflow rejects any unsigned tag or tag outside `main`. It keeps
 the release as a draft while it builds, signs, attests and smoke-tests the
-binaries and container image. Only a fully green final release becomes
+binaries, RPMs and container image. Only a fully green final release becomes
 `latest`; a fully green pre-release is then published as a pre-release.

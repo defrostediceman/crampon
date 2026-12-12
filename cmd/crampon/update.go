@@ -58,6 +58,11 @@ func update(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "update: resolve this executable: %v\n", err)
 		return 1
 	}
+	// An RPM's files belong to the package manager.
+	if exec.Command("rpm", "-qf", "--quiet", executable).Run() == nil {
+		fmt.Fprintf(stderr, "update: %s was installed from an RPM: install the newer RPM instead\n", executable)
+		return 1
+	}
 	o := updateOptions{
 		Executable: executable,
 		Arch:       runtime.GOARCH,
