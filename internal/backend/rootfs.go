@@ -531,10 +531,13 @@ func gettyScript(autologin, credentials bool) string {
 }
 
 // serialGetty sets port's getty in inittab, replacing its line, commented
-// or not, or adding one when Alpine ships none (ttyAMA0, hvc0).
+// or not, or adding one when Alpine ships none (ttyAMA0, hvc0). The entry
+// names no device: busybox init opens the one an entry names before running
+// its program, and reports a console the VM lacks on every respawn. The getty
+// opens the port itself.
 func serialGetty(inittab []byte, port, getty string) []byte {
 	line := regexp.MustCompile(`(?m)^[# ]*` + regexp.QuoteMeta(port) + `:.*$`)
-	entry := port + "::respawn:" + getty
+	entry := "::respawn:" + getty
 	if line.Match(inittab) {
 		return line.ReplaceAllLiteral(inittab, []byte(entry))
 	}
