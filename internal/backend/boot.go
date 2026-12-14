@@ -29,6 +29,7 @@ type TestOptions struct {
 	Repositories     string `json:"repositories"` // repositories providing QEMU (main and community)
 	Expect           string `json:"expect"`       // extended regular expression that must also appear
 	Timeout          int    `json:"timeout"`      // seconds to wait for the boot
+	Unpacked         uint64 `json:"unpacked"`     // bytes a UKI's root file system takes in memory
 	CIDATA           string `json:"cidata"`       // NoCloud seed directory in Work; "" for none
 	Cache            string `json:"cache"`        // apk cache directory for the QEMU root; "" for none
 	VirtualOwnership bool   `json:"virtual_ownership,omitempty"`
@@ -127,16 +128,14 @@ func bootTest(ctx context.Context, o *TestOptions, log io.Writer) (err error) {
 		// QEMU presents the directory, read-only, as a FAT disk labelled cidata.
 		seed = []string{"-blockdev", "driver=vvfat,node-name=cidata,dir=/cidata,label=cidata,read-only=on", "-device", "virtio-blk-pci,drive=cidata"}
 	}
-	// The firmware starts a UKI as the machine's kernel, with no disk. Its
-	// root file system unpacks into memory, beside the copies the firmware and
-	// the stub hold meanwhile.
+	// The firmware starts a UKI as the machine's kernel, with no disk.
 	memory, bootFrom := uint64(512), []string{"-kernel", b.inTools(image)}
 	if o.Format == FormatUKI {
 		info, err := os.Stat(image)
 		if err != nil {
 			return err
 		}
-		memory = max(memory, uint64(info.Size())*8>>20)
+		memory = max(memory, ukiMemory(o.Unpacked, uint64(info.Size())))
 	} else {
 		format := QemuFormat(o.Format)
 		if err := b.tool(nil, "qemu-img", "resize", "-q", "-f", format, b.inTools(image), "+"+growBy); err != nil {
@@ -373,4 +372,12 @@ func copyReadable(src, dst string) error {
 		}
 	}
 	return nil
+}
+
+// ukiMemory is the memory, in MiB, a UKI needs to boot: its root file system
+// unpacks into a tmpfs, which takes at most half the memory, while the
+// firmware and the stub each still hold the packed image.
+func ukiMemory(unpacked, packed uint64) uint64 {
+	const slack = 128 << 20
+	return (max(2*unpacked, unpacked+2*packed) + slack + 1<<20 - 1) >> 20
 }

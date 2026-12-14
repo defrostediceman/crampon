@@ -219,20 +219,23 @@ spawnah takes it as a VM's `uki`, QEMU as `-kernel` with UEFI firmware, and
 firmware starts it from an EFI system partition as `EFI/BOOT/BOOTX64.EFI`
 (`BOOTAA64.EFI` on aarch64).
 
-- The root file system lives in memory. A minimal image needs 512 MiB of RAM,
-  and a larger one more.
+- The root file system lives in memory, and may fill half of it. A minimal
+  image needs 512 MiB of RAM; `manifest.json` gives the unpacked size as
+  `virtual_size`.
+- No file may be 4 GiB or larger, nor the image as a whole.
 - Nothing written survives a power-off. Keep state on a data disk or over the
   network.
 - First-boot scripts therefore run at every boot, and SSH host keys are new
   each time.
-- Consoles, credentials, users, SSH, services, hooks and cloud initialisation
-  work as in a disk image.
+- Consoles, credentials, users, SSH, services and hooks work as in a disk
+  image.
+- File capabilities are not kept, and `/init` is Crampon's.
 - `image.size` and `kernel.initramfs_features` are ignored, and `grow_root` is
   rejected.
 - The image is not signed, so Secure Boot must be off.
 
-The EFI stub is systemd's, from the `systemd-efistub` package of the image's
-Alpine branch.
+The EFI stub is systemd's, from the `systemd-efistub` package of the configured
+Alpine repositories.
 
 ## Container images
 

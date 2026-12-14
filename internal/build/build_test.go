@@ -3,6 +3,7 @@ package build
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"io"
@@ -206,12 +207,47 @@ func TestVerifyImage(t *testing.T) {
 	}
 }
 
-func TestVerifyUKIRejectsOtherFiles(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "uki.efi")
-	if err := os.WriteFile(p, []byte("not a PE program"), 0o600); err != nil {
-		t.Fatal(err)
+// peFile is a PE32+ program with the named sections, each one block of data.
+func peFile(names ...string) []byte {
+	le := binary.LittleEndian
+	file := make([]byte, 0x400+0x200*len(names))
+	copy(file, "MZ")
+	le.PutUint32(file[0x3c:], 0x40)
+	copy(file[0x40:], "PE\x00\x00")
+	le.PutUint16(file[0x44:], 0x8664)
+	le.PutUint16(file[0x46:], uint16(len(names)))
+	le.PutUint16(file[0x54:], 0xf0)
+	le.PutUint16(file[0x58:], 0x20b)
+	le.PutUint32(file[0x58+108:], 16)
+	for i, name := range names {
+		h := file[0x148+40*i:]
+		copy(h, name)
+		le.PutUint32(h[8:], 0x200)
+		le.PutUint32(h[12:], uint32(0x1000*(i+1)))
+		le.PutUint32(h[16:], 0x200)
+		le.PutUint32(h[20:], uint32(0x400+0x200*i))
 	}
-	if err := verifyUKI(p); err == nil {
-		t.Fatal("a file that is not a UKI was accepted")
+	return file
+}
+
+func TestVerifyUKI(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "uki.efi")
+	for name, tc := range map[string]struct {
+		data []byte
+		ok   bool
+	}{
+		"a UKI":            {peFile(".text", ".osrel", ".cmdline", ".uname", ".initrd", ".linux"), true},
+		"no command line":  {peFile(".text", ".osrel", ".uname", ".initrd", ".linux"), true},
+		"no kernel":        {peFile(".text", ".osrel", ".cmdline", ".uname", ".initrd"), false},
+		"no initramfs":     {peFile(".text", ".osrel", ".cmdline", ".uname", ".linux"), false},
+		"the stub alone":   {peFile(".text"), false},
+		"not a PE program": {[]byte("not a PE program"), false},
+	} {
+		if err := os.WriteFile(p, tc.data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := verifyUKI(p); (err == nil) != tc.ok {
+			t.Fatalf("%s: got %v", name, err)
+		}
 	}
 }

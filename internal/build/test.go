@@ -25,6 +25,8 @@ import (
 // TestTarget is the image a boot test boots, as its manifest.json describes it.
 type TestTarget struct {
 	Image, Format, Arch, SHA256, Mirror string
+	// Unpacked is the size of a UKI's root file system in memory.
+	Unpacked uint64
 }
 
 // seedFiles are the NoCloud files a seed directory may hold.
@@ -66,7 +68,7 @@ func ResolveTestTarget(target string, overrides []string) (*TestTarget, error) {
 	case len(m.Image.SHA256) != 64:
 		return nil, errors.New("manifest.json: no image checksum")
 	}
-	return &TestTarget{Image: filepath.Join(dir, file), Format: m.Effective.Format, Arch: m.Effective.Architecture, SHA256: m.Image.SHA256, Mirror: mirror}, nil
+	return &TestTarget{Image: filepath.Join(dir, file), Format: m.Effective.Format, Arch: m.Effective.Architecture, SHA256: m.Image.SHA256, Mirror: mirror, Unpacked: m.Image.VirtualSize}, nil
 }
 
 // Test boots a copy of the target image with QEMU and UEFI firmware
@@ -111,6 +113,9 @@ func Test(ctx context.Context, t *TestTarget, o backend.TestOptions, stderr io.W
 		return err
 	}
 	o.Work, o.Image, o.Format, o.Arch = work, filepath.Join(work, "disk.img"), t.Format, t.Arch
+	if t.Format == backend.FormatUKI {
+		o.Unpacked = t.Unpacked
+	}
 	o.APK, o.KeysDir, o.Repositories = boot.apk, boot.keys, boot.repos
 	fmt.Fprintf(stderr, "copying and checking %s\n", t.Image)
 	sum, err := copyFile(t.Image, o.Image)

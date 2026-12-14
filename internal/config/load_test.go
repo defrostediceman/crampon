@@ -156,6 +156,7 @@ func TestInvalidConfigurations(t *testing.T) {
 		"oci uppercase name":              strings.Replace(minimal, `name = "test"`, "name = \"Test\"\nformat = \"oci\"", 1),
 		"uki with grow_root":              strings.Replace(strings.Replace(minimal, `name = "test"`, "name = \"test\"\nformat = \"uki\"", 1), "[system]", "[system]\ngrow_root = true", 1),
 		"uki with grub":                   strings.Replace(strings.Replace(minimal, `name = "test"`, "name = \"test\"\nformat = \"uki\"", 1), "[boot]", "[boot]\nloader = \"grub\"", 1),
+		"uki with its own init":           strings.Replace(minimal, `name = "test"`, "name = \"test\"\nformat = \"uki\"", 1) + "\n[[files]]\ncontent = \"x\"\ndestination = \"/init\"\n",
 		"disk without a boot loader":      strings.Replace(minimal, "[boot]", "[boot]\nloader = \"none\"", 1),
 		"control character in output_dir": strings.Replace(minimal, `name = "test"`, "name = \"test\"\noutput_dir = \"out\\nx\"", 1),
 		"unsupported arch":                strings.Replace(minimal, `name = "test"`, "name = \"test\"\narch = \"riscv64\"", 1),

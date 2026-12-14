@@ -232,7 +232,9 @@ func validate(c *Config) error {
 	if _, ok := serialPorts[c.Image.Arch]; !ok {
 		add("image.arch: must be x86_64 or aarch64")
 	}
-	if n, err := ParseSize(c.Image.Size); err != nil {
+	if c.IsUKI() {
+		// A UKI is as large as its contents.
+	} else if n, err := ParseSize(c.Image.Size); err != nil {
 		add("image.size: %v", err)
 	} else if n < 1<<30 {
 		add("image.size: must be at least 1GiB")
@@ -278,6 +280,12 @@ func validate(c *Config) error {
 	}
 	if c.IsUKI() && c.System.GrowRoot {
 		add("system.grow_root: a uki image has no disk")
+	}
+	for i, f := range c.Files {
+		// The kernel runs /init, which Crampon writes, as a UKI's first program.
+		if c.IsUKI() && f.Destination == "/init" {
+			add("files[%d].destination: path \"/init\" is managed or reserved", i)
+		}
 	}
 	if !hostRE.MatchString(c.System.Hostname) {
 		add("system.hostname: invalid short hostname")

@@ -88,14 +88,17 @@ func TestWriteUKIRejects(t *testing.T) {
 		stub     []byte
 		sections []ukiSection
 	}{
-		"not a program":      {[]byte("#!/bin/sh\n"), []ukiSection{section(".linux")}},
-		"truncated":          {testStub(0x400)[:0x60], []ukiSection{section(".linux")}},
-		"no room":            {testStub(0x200), []ukiSection{section(".a"), section(".b"), section(".c"), section(".d")}},
-		"section exists":     {testStub(0x400), []ukiSection{section(".text")}},
-		"long name":          {testStub(0x400), []ukiSection{section(".toolongname")}},
-		"empty section":      {testStub(0x400), []ukiSection{{name: ".linux", data: strings.NewReader("")}}},
-		"32-bit optional":    {func() []byte { s := testStub(0x400); s[0x58] = 0x0b; s[0x59] = 0x01; return s }(), []ukiSection{section(".linux")}},
-		"e_lfanew past file": {func() []byte { s := testStub(0x400); s[0x3e] = 0xff; return s }(), []ukiSection{section(".linux")}},
+		"not a program":         {[]byte("#!/bin/sh\n"), []ukiSection{section(".linux")}},
+		"truncated":             {testStub(0x400)[:0x60], []ukiSection{section(".linux")}},
+		"no room":               {testStub(0x200), []ukiSection{section(".a"), section(".b"), section(".c"), section(".d")}},
+		"section exists":        {testStub(0x400), []ukiSection{section(".text")}},
+		"long name":             {testStub(0x400), []ukiSection{section(".toolongname")}},
+		"empty section":         {testStub(0x400), []ukiSection{{name: ".linux", data: strings.NewReader("")}}},
+		"odd file alignment":    {func() []byte { s := testStub(0x400); s[0x58+36] = 0x01; return s }(), []ukiSection{section(".linux")}},
+		"huge file alignment":   {func() []byte { s := testStub(0x400); s[0x58+39] = 0x40; return s }(), []ukiSection{section(".linux")}},
+		"short optional header": {func() []byte { s := testStub(0x400); s[0x44+16] = 0x40; return s }(), []ukiSection{section(".linux")}},
+		"32-bit optional":       {func() []byte { s := testStub(0x400); s[0x58] = 0x0b; s[0x59] = 0x01; return s }(), []ukiSection{section(".linux")}},
+		"e_lfanew past file":    {func() []byte { s := testStub(0x400); s[0x3e] = 0xff; return s }(), []ukiSection{section(".linux")}},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -109,5 +112,20 @@ func TestWriteUKIRejects(t *testing.T) {
 	var out bytes.Buffer
 	if err := writeUKI(&out, testStub(0x200), []ukiSection{section(".a"), section(".b"), section(".c")}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestUKIMemory(t *testing.T) {
+	const mib = 1 << 20
+	for _, tc := range []struct{ unpacked, packed, want uint64 }{
+		// The tmpfs root may fill half the memory.
+		{150 * mib, 45 * mib, 428},
+		// Content that barely compresses: the packed copies count for more.
+		{100 * mib, 90 * mib, 408},
+		{1, 1, 129},
+	} {
+		if got := ukiMemory(tc.unpacked, tc.packed); got != tc.want {
+			t.Fatalf("ukiMemory(%d, %d) = %d, want %d", tc.unpacked, tc.packed, got, tc.want)
+		}
 	}
 }

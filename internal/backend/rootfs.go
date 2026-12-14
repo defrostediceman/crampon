@@ -119,6 +119,7 @@ func build(ctx context.Context, o *Options, log io.Writer) (err error) {
 		{"Preparing chroot", b.prepareChroot, every},
 		{"Installing kernel " + o.KernelPackage, b.installKernel, machine},
 		{"Installing and configuring mkinitfs", b.installMkinitfs, disk},
+		{"Fetching the EFI stub", b.fetchStub, uki},
 		{"Configuring system", b.configureSystem, machine},
 		{"Enabling base system services", b.enableServices, machine},
 		{"Installing additional packages", b.installPackages, every},
@@ -126,7 +127,7 @@ func build(ctx context.Context, o *Options, log io.Writer) (err error) {
 		{"Executing script in chroot", b.runScript, every},
 		{"Generating initramfs", b.generateInitramfs, disk},
 		{"Installing GRUB", b.installGRUB, disk},
-		{"Fetching the EFI stub", b.prepareUKI, uki},
+		{"Writing /init", b.writeInit, uki},
 		{"Finishing root file system", b.finish, every},
 	}
 	for _, s := range steps {
