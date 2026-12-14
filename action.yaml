@@ -38,7 +38,7 @@ outputs:
     description: Directory holding the image, manifest.json and SHA256SUMS.
     value: ${{ steps.build.outputs.output-dir }}
   image:
-    description: Path of the image (a disk, or image.tar for an OCI image).
+    description: Path of the image (a disk, uki.efi for a UKI, or image.tar for an OCI image).
     value: ${{ steps.build.outputs.image }}
   manifest:
     description: Path of manifest.json.

@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"debug/pe"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -130,15 +131,18 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 	if err != nil {
 		return err
 	}
-	if cfg.IsContainer() {
+	switch {
+	case cfg.IsContainer():
 		err = verifyOCI(imagePath)
-	} else {
+	case cfg.IsUKI():
+		err = verifyUKI(imagePath)
+	default:
 		err = verifyImage(filepath.Join(work, backend.ImageInfoFile), cfg)
 	}
 	if err != nil {
 		return err
 	}
-	report, err := manifest.ReadGuestReport(filepath.Join(stage.HookDir, "guest-report.json"), !cfg.IsContainer())
+	report, err := manifest.ReadGuestReport(filepath.Join(stage.HookDir, "guest-report.json"), !cfg.IsContainer(), cfg.HasDisk())
 	if err != nil {
 		return fmt.Errorf("guest report: %w", err)
 	}
@@ -227,10 +231,29 @@ func bootstrap(ctx context.Context, dir, mirror, branch string) (*apkBootstrap, 
 }
 
 func ImageFile(cfg *config.Config) string {
-	if cfg.IsContainer() {
+	switch {
+	case cfg.IsContainer():
 		return "image.tar"
+	case cfg.IsUKI():
+		return "uki.efi"
 	}
 	return "disk." + cfg.Image.Format
+}
+
+// verifyUKI checks that the image is a PE program with the sections a UKI
+// boots from.
+func verifyUKI(path string) error {
+	f, err := pe.Open(path)
+	if err != nil {
+		return fmt.Errorf("unified kernel image: %w", err)
+	}
+	defer f.Close()
+	for _, name := range []string{".linux", ".initrd", ".cmdline", ".osrel", ".uname"} {
+		if s := f.Section(name); s == nil || s.Size == 0 {
+			return fmt.Errorf("unified kernel image: no %s section", name)
+		}
+	}
+	return nil
 }
 
 // verifyOCI checks an OCI image archive: the layout marker, an index naming

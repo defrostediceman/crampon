@@ -1,0 +1,10 @@
+# The UKI integration configuration (uki.toml) for aarch64.
+extends = "uki.toml"
+
+[image]
+name = "crampon-uki-aarch64"
+output_dir = "../../dist/crampon-uki-aarch64"
+arch = "aarch64"
+
+[system]
+hostname = "crampon-uki"

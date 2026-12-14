@@ -14,6 +14,8 @@ backend (crampon re-run in private mount and PID namespaces,
     | initramfs and GRUB
     v
 ESP (mkfs.fat, mcopy) + ext4 (mkfs.ext4 -d) -> GPT disk -> qemu-img convert
+   or, for uki: the directory as an initramfs (cpio, zstd), appended with the
+                kernel to systemd's EFI stub as PE sections
    or, for oci: the directory as one layer of an OCI image archive
     v
 frontend: verify, write manifest.json and SHA256SUMS, publish

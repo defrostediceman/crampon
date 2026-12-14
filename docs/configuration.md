@@ -50,11 +50,12 @@ crampon build --set image.arch=aarch64 --set image.name=web-arm image.toml
 | --- | --- | --- |
 | `name` | required | Artefact name; for `oci`, the image name (lowercase, digits, `.` `_` `-`). |
 | `output_dir` | `dist/<name>` | A new directory for the output. |
-| `format` | `qcow2` | `qcow2`, `raw`, `vmdk`, `vhdx`, `vhd`, `vdi` or `oci`. |
+| `format` | `qcow2` | `qcow2`, `raw`, `vmdk`, `vhdx`, `vhd`, `vdi`, `uki` or `oci`. |
 | `size` | `2GiB` | Bytes, `MiB` or `GiB`; at least 1 GiB, a multiple of 512 bytes (1 MiB for `vhd`). |
 | `arch` | `x86_64` | `x86_64` or `aarch64`; see [other architectures](installation.md#other-architectures). |
 
-The output is `disk.<format>`, or `image.tar` for [`oci`](#container-images).
+The output is `disk.<format>`, `uki.efi` for [`uki`](#unified-kernel-images) or
+`image.tar` for [`oci`](#container-images).
 A disk is GPT with a 512 MiB EFI system partition, an ext4 root and GRUB at the
 removable-media path. BIOS and Secure Boot are not supported.
 
@@ -67,8 +68,8 @@ removable-media path. BIOS and Secure Boot are not supported.
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `boot.serial_console` | `true` (disk images) | Console and getty on `ttyS0` (x86_64) or `ttyAMA0` (aarch64). |
-| `boot.virtio_console` | `true` (disk images, `virt` kernel) | Console and getty on `hvc0`, used by `systemd-vmspawn`, spawnah and libvirt's virtio console. |
+| `boot.serial_console` | `true` (disk images and UKIs) | Console and getty on `ttyS0` (x86_64) or `ttyAMA0` (aarch64). |
+| `boot.virtio_console` | `true` (disk images and UKIs, `virt` kernel) | Console and getty on `hvc0`, used by `systemd-vmspawn`, spawnah and libvirt's virtio console. |
 | `boot.console_autologin` | `false` | Log root in on those consoles without a password. |
 
 Kernel messages go to every enabled console. Service and first-boot output go
@@ -89,12 +90,12 @@ Otherwise, log in as a user with an SSH key and become root with `doas` or
 | `system.hostname` | the image name, if valid | Short hostname. |
 | `system.timezone` | `UTC` | IANA timezone, such as `Europe/London`. |
 | `system.grow_root` | `false` | Grow the root partition and file system to the disk at every boot. Needs `community`. |
-| `system.import_credentials` | `true` (disk images) | Import the hypervisor's systemd credentials at every boot. |
+| `system.import_credentials` | `true` (disk images and UKIs) | Import the hypervisor's systemd credentials at every boot. |
 
 ### Hypervisor credentials
 
 `systemd-vmspawn` and spawnah pass settings as systemd credentials. Disk images
-copy them at boot to `/run/credentials/@system/NAME` (root only) and apply
+and UKIs copy them at boot to `/run/credentials/@system/NAME` (root only) and apply
 these:
 
 | Credential | Effect |
@@ -196,6 +197,42 @@ providers = ["aws", "nocloud"]   # tiny-cloud only; default all
 The image takes its hostname, SSH keys and user-data from the cloud's metadata,
 which can replace what the configuration set, such as the hostname or, with
 cloud-init, networking.
+
+## Unified kernel images
+
+`format = "uki"` writes one EFI program, `uki.efi`, holding the kernel, its
+command line and the whole root file system as the initramfs. It boots with no
+disk and no boot loader:
+
+```toml
+[image]
+name = "appliance"
+format = "uki"
+```
+
+```sh
+systemd-vmspawn --linux=dist/appliance/uki.efi --directory="$(mktemp -d)" \
+  --notify-ready=no
+```
+
+spawnah takes it as a VM's `uki`, QEMU as `-kernel` with UEFI firmware, and
+firmware starts it from an EFI system partition as `EFI/BOOT/BOOTX64.EFI`
+(`BOOTAA64.EFI` on aarch64).
+
+- The root file system lives in memory. A minimal image needs 512 MiB of RAM,
+  and a larger one more.
+- Nothing written survives a power-off. Keep state on a data disk or over the
+  network.
+- First-boot scripts therefore run at every boot, and SSH host keys are new
+  each time.
+- Consoles, credentials, users, SSH, services, hooks and cloud initialisation
+  work as in a disk image.
+- `image.size` and `kernel.initramfs_features` are ignored, and `grow_root` is
+  rejected.
+- The image is not signed, so Secure Boot must be off.
+
+The EFI stub is systemd's, from the `systemd-efistub` package of the image's
+Alpine branch.
 
 ## Container images
 

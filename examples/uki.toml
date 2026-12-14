@@ -1,0 +1,13 @@
+# A unified kernel image: one EFI program that boots with no disk, with the
+# whole root file system in memory.
+#
+#   systemd-vmspawn --linux=dist/alpine-uki/uki.efi --directory="$(mktemp -d)" --notify-ready=no
+schema_version = 1
+
+[image]
+name = "alpine-uki"
+output_dir = "../dist/alpine-uki"
+format = "uki"
+
+[alpine]
+branch = "v3.25"

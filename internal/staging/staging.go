@@ -244,8 +244,9 @@ func renderGuestScript(c *config.Config) string {
 	// password: it is locked unless a build hook set one. Console autologin
 	// (boot.console_autologin) does not need it.
 	b.WriteString("sed -i 's/^root::/root:*:/' /etc/shadow\n")
-	if c.IsContainer() {
-		// A container image has no root partition, kernel or boot loader.
+	if !c.HasDisk() {
+		// A container image has no root partition, kernel or boot loader, and
+		// a UKI no root partition or boot loader.
 		b.WriteString("root_uuid=\n")
 	} else {
 		// The backend installs GRUB with the same command line; grub-mkconfig

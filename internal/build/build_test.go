@@ -205,3 +205,13 @@ func TestVerifyImage(t *testing.T) {
 		}
 	}
 }
+
+func TestVerifyUKIRejectsOtherFiles(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "uki.efi")
+	if err := os.WriteFile(p, []byte("not a PE program"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyUKI(p); err == nil {
+		t.Fatal("a file that is not a UKI was accepted")
+	}
+}

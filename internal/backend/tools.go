@@ -24,7 +24,11 @@ var ownershipToolPackages = []string{"busybox", "fakeroot", "fuse-overlayfs"}
 const toolsWork = "/work"
 
 func (b *builder) installTools() error {
-	if err := b.installRoot("tools", toolPackages, false, HostArch()); err != nil {
+	packages := toolPackages
+	if b.o.Format == FormatUKI {
+		packages = ukiToolPackages
+	}
+	if err := b.installRoot("tools", packages, false, HostArch()); err != nil {
 		return err
 	}
 	if !b.o.VirtualOwnership {

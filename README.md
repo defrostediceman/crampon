@@ -1,7 +1,8 @@
 # crampon
 
 Crampon builds Alpine Linux images from one TOML file: bootable VM disks
-(qcow2, raw, vmdk, vhdx, vhd, vdi) or OCI container images.
+(qcow2, raw, vmdk, vhdx, vhd, vdi), unified kernel images or OCI container
+images.
 
 [Install](docs/installation.md) the static binary, then:
 

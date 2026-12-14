@@ -14,6 +14,8 @@ runs rootless or as root, and in the container image.
 - The copy must match `manifest.json`, and qcow2 and raw copies get 1 GiB more
   for `system.grow_root`.
 - KVM is used for the host's architecture when available; others are emulated.
+- A UKI boots as the VM's kernel, with no disk and enough memory for its root
+  file system.
 - An OCI image runs in Podman or Docker without a network.
 - With `--expect`, an OCI image's own command must print a match; otherwise a
   shell prints the Alpine release.
