@@ -154,6 +154,10 @@ func TestInvalidConfigurations(t *testing.T) {
 		"container without oci":           minimal + "\n[container]\ntag = \"x\"\n",
 		"oci bad env":                     strings.Replace(minimal, `name = "test"`, "name = \"test\"\nformat = \"oci\"", 1) + "\n[container]\nenv = [\"no equals\"]\n",
 		"oci uppercase name":              strings.Replace(minimal, `name = "test"`, "name = \"Test\"\nformat = \"oci\"", 1),
+		"uki with grow_root":              strings.Replace(strings.Replace(minimal, `name = "test"`, "name = \"test\"\nformat = \"uki\"", 1), "[system]", "[system]\ngrow_root = true", 1),
+		"uki with grub":                   strings.Replace(strings.Replace(minimal, `name = "test"`, "name = \"test\"\nformat = \"uki\"", 1), "[boot]", "[boot]\nloader = \"grub\"", 1),
+		"uki with its own init":           strings.Replace(minimal, `name = "test"`, "name = \"test\"\nformat = \"uki\"", 1) + "\n[[files]]\ncontent = \"x\"\ndestination = \"/init\"\n",
+		"disk without a boot loader":      strings.Replace(minimal, "[boot]", "[boot]\nloader = \"none\"", 1),
 		"control character in output_dir": strings.Replace(minimal, `name = "test"`, "name = \"test\"\noutput_dir = \"out\\nx\"", 1),
 		"unsupported arch":                strings.Replace(minimal, `name = "test"`, "name = \"test\"\narch = \"riscv64\"", 1),
 		"malformed package":               strings.Replace(minimal, `branch = "v3.25"`, "branch = \"v3.25\"\npackages = [\"--root\"]", 1),
@@ -277,5 +281,30 @@ func TestImportCredentialsDefault(t *testing.T) {
 	}
 	if !disk.ImportsCredentials() || oci.ImportsCredentials() || off.ImportsCredentials() {
 		t.Fatalf("disk %v, oci %v, off %v", disk.ImportsCredentials(), oci.ImportsCredentials(), off.ImportsCredentials())
+	}
+}
+
+func TestUKI(t *testing.T) {
+	cfg, err := Load(writeConfig(t, strings.Replace(minimal, `name = "test"`, "name = \"test\"\nformat = \"uki\"", 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A machine like a disk image, but with no disk: no root= or initramfs
+	// modules on the kernel command line, and no boot loader.
+	if !cfg.IsUKI() || cfg.IsContainer() || cfg.HasDisk() || !cfg.ImportsCredentials() || cfg.Boot.Loader != "none" {
+		t.Fatalf("uki %v, container %v, disk %v, credentials %v, loader %q", cfg.IsUKI(), cfg.IsContainer(), cfg.HasDisk(), cfg.ImportsCredentials(), cfg.Boot.Loader)
+	}
+	if got := cfg.KernelArgs(); got != "console=ttyS0,115200 console=hvc0" {
+		t.Fatalf("kernel arguments %q", got)
+	}
+	if got := cfg.EffectivePackages(); len(got) != 0 {
+		t.Fatalf("packages %q", got)
+	}
+	disk, err := Load(writeConfig(t, minimal))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !disk.HasDisk() || disk.Boot.Loader != "grub" || !strings.HasPrefix(disk.KernelArgs(), "modules=scsi,virtio console=") {
+		t.Fatalf("disk %v, loader %q, args %q", disk.HasDisk(), disk.Boot.Loader, disk.KernelArgs())
 	}
 }

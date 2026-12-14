@@ -42,6 +42,14 @@ jobs:
             runner: ubuntu-latest
             config: tests/integration/oci.toml
             expect: CRAMPON-OCI-OK app /home/app hi built-by-hook
+          - name: uki
+            runner: ubuntu-latest
+            config: tests/integration/uki.toml
+            expect: CRAMPON-UKI-OK x86_64
+          - name: uki aarch64
+            runner: ubuntu-24.04-arm
+            config: tests/integration/uki-aarch64.toml
+            expect: CRAMPON-UKI-OK aarch64
           - name: tiny-cloud
             runner: ubuntu-latest
             config: tests/integration/tiny-cloud.toml
@@ -101,6 +109,11 @@ jobs:
           tar -xOf "$image" "$layer" | gzip -dc | sudo tar --numeric-owner -xpf - -C "$RUNNER_TEMP/rootfs"
           [[ $(sudo stat -c '%u:%g:%a' "$RUNNER_TEMP/rootfs/home/app/config") == 1000:1000:640 ]]
           [[ $(sudo stat -c '%u:%g:%a' "$RUNNER_TEMP/rootfs/bin/bbsuid") == 0:0:4111 ]]
+      - name: Build a UKI with the single-ID fallback and check ownership in the booted image
+        shell: bash
+        run: |
+          dist/crampon build tests/integration/uki.toml
+          dist/crampon test --expect 'CRAMPON-UKI-OK x86_64' tests/integration/uki.toml
       - name: Build and boot a disk with the single-ID fallback
         shell: bash
         run: |

@@ -30,14 +30,14 @@ const (
 	defaultInterfaces = "auto eth0\niface eth0 inet dhcp\n\npost-up /etc/network/if-post-up.d/*\npost-down /etc/network/if-post-down.d/*\n"
 )
 
-// efiTarget is GRUB's UEFI platform and the removable-media loader path
-// (EFI/BOOT/<Loader>) for an architecture. These are Crampon's: upstream
-// writes startup.nsh rather than installing GRUB.
-type efiTarget struct{ Platform, Loader string }
+// efiTarget is GRUB's UEFI platform, the removable-media loader path
+// (EFI/BOOT/<Loader>) and systemd's EFI stub for an architecture. These are
+// Crampon's: upstream writes startup.nsh rather than installing GRUB.
+type efiTarget struct{ Platform, Loader, Stub string }
 
 var efiTargets = map[string]efiTarget{
-	"x86_64":  {Platform: "x86_64-efi", Loader: "BOOTX64.EFI"},
-	"aarch64": {Platform: "arm64-efi", Loader: "BOOTAA64.EFI"},
+	"x86_64":  {Platform: "x86_64-efi", Loader: "BOOTX64.EFI", Stub: "linuxx64.efi.stub"},
+	"aarch64": {Platform: "arm64-efi", Loader: "BOOTAA64.EFI", Stub: "linuxaa64.efi.stub"},
 }
 
 // grubTriggerConf disables the GRUB package's update-grub trigger while it

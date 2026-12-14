@@ -29,6 +29,7 @@ type TestOptions struct {
 	Repositories     string `json:"repositories"` // repositories providing QEMU (main and community)
 	Expect           string `json:"expect"`       // extended regular expression that must also appear
 	Timeout          int    `json:"timeout"`      // seconds to wait for the boot
+	Unpacked         uint64 `json:"unpacked"`     // bytes a UKI's root file system takes in memory
 	CIDATA           string `json:"cidata"`       // NoCloud seed directory in Work; "" for none
 	Cache            string `json:"cache"`        // apk cache directory for the QEMU root; "" for none
 	VirtualOwnership bool   `json:"virtual_ownership,omitempty"`
@@ -67,7 +68,7 @@ func Test(ctx context.Context, iso Isolation, o TestOptions, log io.Writer) erro
 	if _, ok := qemuPackages[o.Arch]; !ok {
 		return fmt.Errorf("cannot boot %s images", o.Arch)
 	}
-	if QemuFormat(o.Format) == "" {
+	if QemuFormat(o.Format) == "" && o.Format != FormatUKI {
 		return fmt.Errorf("cannot boot %s images", o.Format)
 	}
 	if _, err := regexp.Compile(o.Expect); err != nil {
@@ -127,9 +128,20 @@ func bootTest(ctx context.Context, o *TestOptions, log io.Writer) (err error) {
 		// QEMU presents the directory, read-only, as a FAT disk labelled cidata.
 		seed = []string{"-blockdev", "driver=vvfat,node-name=cidata,dir=/cidata,label=cidata,read-only=on", "-device", "virtio-blk-pci,drive=cidata"}
 	}
-	format := QemuFormat(o.Format)
-	if err := b.tool(nil, "qemu-img", "resize", "-q", "-f", format, b.inTools(image), "+"+growBy); err != nil {
-		fmt.Fprintf(log, "not enlarging the %s disk: %v\n", o.Format, err)
+	// The firmware starts a UKI as the machine's kernel, with no disk.
+	memory, bootFrom := uint64(512), []string{"-kernel", b.inTools(image)}
+	if o.Format == FormatUKI {
+		info, err := os.Stat(image)
+		if err != nil {
+			return err
+		}
+		memory = max(memory, ukiMemory(o.Unpacked, uint64(info.Size())))
+	} else {
+		format := QemuFormat(o.Format)
+		if err := b.tool(nil, "qemu-img", "resize", "-q", "-f", format, b.inTools(image), "+"+growBy); err != nil {
+			fmt.Fprintf(log, "not enlarging the %s disk: %v\n", o.Format, err)
+		}
+		bootFrom = []string{"-drive", "if=virtio,format=" + format + ",file=" + b.inTools(image)}
 	}
 	fw := firmware[o.Arch]
 	vars, err := os.ReadFile(filepath.Join(b.tools, fw[1]))
@@ -141,13 +153,14 @@ func bootTest(ctx context.Context, o *TestOptions, log io.Writer) (err error) {
 		return err
 	}
 	args := machineArgs(o.Arch, kvm)
-	args = append(args, "-smp", "2", "-m", "512M", "-nodefaults",
+	args = append(args, "-smp", "2", "-m", fmt.Sprintf("%dM", memory), "-nodefaults",
 		"-chardev", "stdio,id=serial0,signal=off")
 	args = append(args, serialDevice(o.Arch)...)
 	args = append(args,
 		"-drive", "if=pflash,format=raw,unit=0,readonly=on,file="+fw[0],
-		"-drive", "if=pflash,format=raw,unit=1,file="+b.inTools(varsPath),
-		"-drive", "if=virtio,format="+format+",file="+b.inTools(image),
+		"-drive", "if=pflash,format=raw,unit=1,file="+b.inTools(varsPath))
+	args = append(args, bootFrom...)
+	args = append(args,
 		"-netdev", "user,id=net0,restrict=on", "-device", "virtio-net-pci,netdev=net0,mac=52:54:00:12:34:56",
 		"-device", "virtio-rng-pci", "-display", "none", "-monitor", "none", "-no-reboot",
 		"-sandbox", "on,obsolete=deny,spawn=deny,resourcecontrol=deny")
@@ -359,4 +372,12 @@ func copyReadable(src, dst string) error {
 		}
 	}
 	return nil
+}
+
+// ukiMemory is the memory, in MiB, a UKI needs to boot: its root file system
+// unpacks into a tmpfs, which takes at most half the memory, while the
+// firmware and the stub each still hold the packed image.
+func ukiMemory(unpacked, packed uint64) uint64 {
+	const slack = 128 << 20
+	return (max(2*unpacked, unpacked+2*packed) + slack + 1<<20 - 1) >> 20
 }

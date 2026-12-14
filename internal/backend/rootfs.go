@@ -95,30 +95,43 @@ func build(ctx context.Context, o *Options, log io.Writer) (err error) {
 	if b.rootUUID, err = newUUID(); err != nil {
 		return err
 	}
-	// A container image (o.Container) is the root file system alone: it
-	// skips the disk-only steps (image tools, kernel, boot loader, VM
-	// configuration such as fstab and OpenRC base services).
+	// A container image (o.Container) is the root file system alone: it has
+	// only the steps for every image. A machine also gets the image tools, a
+	// kernel and VM configuration such as fstab and OpenRC base services: a
+	// disk with its own initramfs and a boot loader, a UKI with the EFI stub.
+	const (
+		every = iota
+		machine
+		disk
+		uki
+	)
+	kind := disk
+	if o.Format == FormatUKI {
+		kind = uki
+	}
 	steps := []struct {
-		name     string
-		run      func() error
-		diskOnly bool
+		name string
+		run  func() error
+		on   int
 	}{
-		{"Installing image tools", b.installTools, true},
-		{"Installing base system", b.installBase, false},
-		{"Preparing chroot", b.prepareChroot, false},
-		{"Installing kernel " + o.KernelPackage, b.installKernel, true},
-		{"Installing and configuring mkinitfs", b.installMkinitfs, true},
-		{"Configuring system", b.configureSystem, true},
-		{"Enabling base system services", b.enableServices, true},
-		{"Installing additional packages", b.installPackages, false},
-		{"Copying content of the skeleton into image", b.copySkeleton, false},
-		{"Executing script in chroot", b.runScript, false},
-		{"Generating initramfs", b.generateInitramfs, true},
-		{"Installing GRUB", b.installGRUB, true},
-		{"Finishing root file system", b.finish, false},
+		{"Installing image tools", b.installTools, machine},
+		{"Installing base system", b.installBase, every},
+		{"Preparing chroot", b.prepareChroot, every},
+		{"Installing kernel " + o.KernelPackage, b.installKernel, machine},
+		{"Installing and configuring mkinitfs", b.installMkinitfs, disk},
+		{"Fetching the EFI stub", b.fetchStub, uki},
+		{"Configuring system", b.configureSystem, machine},
+		{"Enabling base system services", b.enableServices, machine},
+		{"Installing additional packages", b.installPackages, every},
+		{"Copying content of the skeleton into image", b.copySkeleton, every},
+		{"Executing script in chroot", b.runScript, every},
+		{"Generating initramfs", b.generateInitramfs, disk},
+		{"Installing GRUB", b.installGRUB, disk},
+		{"Writing /init", b.writeInit, uki},
+		{"Finishing root file system", b.finish, every},
 	}
 	for _, s := range steps {
-		if s.diskOnly && o.Container != nil {
+		if o.Container != nil && s.on != every || s.on > machine && s.on != kind {
 			continue
 		}
 		if err := ctx.Err(); err != nil {
@@ -143,6 +156,10 @@ func build(ctx context.Context, o *Options, log io.Writer) (err error) {
 	if o.Container != nil {
 		fmt.Fprintf(log, "\n> Creating OCI image %s:%s\n", o.Container.Name, o.Container.Tag)
 		return b.writeOCI(dir, o.Output)
+	}
+	if o.Format == FormatUKI {
+		fmt.Fprintln(log, "\n> Creating unified kernel image")
+		return b.assembleUKI()
 	}
 	fmt.Fprintf(log, "\n> Creating %s disk image\n", o.Format)
 	return b.assemble()
@@ -337,7 +354,7 @@ func (b *builder) installBase() error {
 	if err := b.apk("add", "--update-cache", "--initdb", basePackage); err != nil {
 		return err
 	}
-	if b.o.Container != nil {
+	if b.o.Container != nil || b.o.Format == FormatUKI {
 		return nil
 	}
 	// The disk's file systems need their fsck tools.
@@ -446,8 +463,12 @@ func initfsFeatures(extra []string) []string {
 }
 
 func (b *builder) configureSystem() error {
-	fstab := fmt.Sprintf("# <fs>\t\t<mountpoint>\t<type>\t<opts>\t\t<dump/pass>\nUUID=%s\t/\t\t%s\t%s\t0 1\nLABEL=%s\t/boot\t\tvfat\t%s\t0 2\n",
-		b.rootUUID, rootfsType, fstabRootOptions, espLabel, fstabESPOptions)
+	fstab := "# <fs>\t\t<mountpoint>\t<type>\t<opts>\t\t<dump/pass>\n"
+	// A UKI's root is its initramfs, and it has no EFI system partition.
+	if b.o.Format != FormatUKI {
+		fstab += fmt.Sprintf("UUID=%s\t/\t\t%s\t%s\t0 1\nLABEL=%s\t/boot\t\tvfat\t%s\t0 2\n",
+			b.rootUUID, rootfsType, fstabRootOptions, espLabel, fstabESPOptions)
+	}
 	if err := b.writeFile("etc/fstab", []byte(fstab), 0o644); err != nil {
 		return err
 	}
@@ -650,14 +671,11 @@ func (b *builder) runScript() error {
 
 // generateInitramfs rebuilds the initramfs once everything is configured.
 func (b *builder) generateInitramfs() error {
-	entries, err := fs.ReadDir(b.root.FS(), "lib/modules")
+	release, err := b.kernelRelease()
 	if err != nil {
 		return err
 	}
-	if len(entries) != 1 || !entries[0].IsDir() {
-		return fmt.Errorf("expected exactly one kernel in /lib/modules, found %d", len(entries))
-	}
-	return b.chroot("/", "mkinitfs "+shellQuote(entries[0].Name()))
+	return b.chroot("/", "mkinitfs "+shellQuote(release))
 }
 
 // installGRUB lays out what grub-install --removable would: the EFI image at

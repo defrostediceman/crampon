@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"debug/pe"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -130,15 +131,21 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 	if err != nil {
 		return err
 	}
-	if cfg.IsContainer() {
+	var unpacked uint64
+	switch {
+	case cfg.IsContainer():
 		err = verifyOCI(imagePath)
-	} else {
+	case cfg.IsUKI():
+		if err = verifyUKI(imagePath); err == nil {
+			unpacked, err = ukiUnpacked(filepath.Join(work, backend.ImageInfoFile))
+		}
+	default:
 		err = verifyImage(filepath.Join(work, backend.ImageInfoFile), cfg)
 	}
 	if err != nil {
 		return err
 	}
-	report, err := manifest.ReadGuestReport(filepath.Join(stage.HookDir, "guest-report.json"), !cfg.IsContainer())
+	report, err := manifest.ReadGuestReport(filepath.Join(stage.HookDir, "guest-report.json"), !cfg.IsContainer(), cfg.HasDisk())
 	if err != nil {
 		return fmt.Errorf("guest report: %w", err)
 	}
@@ -163,6 +170,10 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 	})
 	if err != nil {
 		return err
+	}
+	if cfg.IsUKI() {
+		// What a UKI grows to is its root file system in memory.
+		doc.Image.VirtualSize = unpacked
 	}
 	if err := manifest.Write(artefact, doc); err != nil {
 		return err
@@ -227,10 +238,43 @@ func bootstrap(ctx context.Context, dir, mirror, branch string) (*apkBootstrap, 
 }
 
 func ImageFile(cfg *config.Config) string {
-	if cfg.IsContainer() {
+	switch {
+	case cfg.IsContainer():
 		return "image.tar"
+	case cfg.IsUKI():
+		return "uki.efi"
 	}
 	return "disk." + cfg.Image.Format
+}
+
+// ukiUnpacked reads the size of a UKI's root file system from the backend's
+// report (backend.ImageInfoFile).
+func ukiUnpacked(infoPath string) (uint64, error) {
+	data, err := os.ReadFile(infoPath)
+	if err != nil {
+		return 0, fmt.Errorf("image info: %w", err)
+	}
+	var info backend.UKIInfo
+	if err := json.Unmarshal(data, &info); err != nil || info.Unpacked == 0 {
+		return 0, fmt.Errorf("image info: no unpacked size (%v)", err)
+	}
+	return info.Unpacked, nil
+}
+
+// verifyUKI checks that the image is a PE program with the sections a UKI
+// boots from.
+func verifyUKI(path string) error {
+	f, err := pe.Open(path)
+	if err != nil {
+		return fmt.Errorf("unified kernel image: %w", err)
+	}
+	defer f.Close()
+	for _, name := range []string{".linux", ".initrd", ".osrel", ".uname"} {
+		if s := f.Section(name); s == nil || s.Size == 0 {
+			return fmt.Errorf("unified kernel image: no %s section", name)
+		}
+	}
+	return nil
 }
 
 // verifyOCI checks an OCI image archive: the layout marker, an index naming

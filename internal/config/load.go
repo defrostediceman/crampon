@@ -40,12 +40,20 @@ const DefaultMirror = "https://dl-cdn.alpinelinux.org/alpine"
 
 // ImageFormats are the image formats Crampon writes: qcow2 and raw for
 // QEMU/KVM, vmdk for VMware, vhdx for Hyper-V, vhd (fixed size) for Azure, vdi
-// for VirtualBox, and oci, a container image.
-var ImageFormats = []string{"qcow2", "raw", "vmdk", "vhdx", "vhd", "vdi", "oci"}
+// for VirtualBox, uki, a unified kernel image, and oci, a container image.
+var ImageFormats = []string{"qcow2", "raw", "vmdk", "vhdx", "vhd", "vdi", "uki", "oci"}
 
 // IsContainer reports whether the configuration builds an OCI container
 // image (a root file system without kernel, boot loader or disk).
 func (c *Config) IsContainer() bool { return c.Image.Format == "oci" }
+
+// IsUKI reports whether the configuration builds a unified kernel image: a
+// machine that boots from one EFI program, whose root file system is its
+// initramfs, with no disk or boot loader.
+func (c *Config) IsUKI() bool { return c.Image.Format == "uki" }
+
+// HasDisk reports whether the configuration builds a disk image.
+func (c *Config) HasDisk() bool { return !c.IsContainer() && !c.IsUKI() }
 
 // ImportsCredentials reports whether the image imports the hypervisor's
 // credentials (system.import_credentials).
@@ -160,7 +168,7 @@ func applyDefaults(c *Config) {
 		c.Boot.Mode = "uefi"
 	}
 	if c.Boot.Loader == "" {
-		c.Boot.Loader = "grub"
+		c.Boot.Loader = c.bootLoader()
 	}
 	if c.System.Hostname == "" && hostRE.MatchString(c.Image.Name) {
 		c.System.Hostname = c.Image.Name
@@ -224,7 +232,9 @@ func validate(c *Config) error {
 	if _, ok := serialPorts[c.Image.Arch]; !ok {
 		add("image.arch: must be x86_64 or aarch64")
 	}
-	if n, err := ParseSize(c.Image.Size); err != nil {
+	if c.IsUKI() {
+		// A UKI is as large as its contents.
+	} else if n, err := ParseSize(c.Image.Size); err != nil {
 		add("image.size: %v", err)
 	} else if n < 1<<30 {
 		add("image.size: must be at least 1GiB")
@@ -265,8 +275,17 @@ func validate(c *Config) error {
 	if c.Boot.Mode != "uefi" {
 		add("boot.mode: only uefi is supported")
 	}
-	if c.Boot.Loader != "grub" {
-		add("boot.loader: only grub is supported")
+	if c.Boot.Loader != c.bootLoader() {
+		add("boot.loader: must be %s for image.format = %q", c.bootLoader(), c.Image.Format)
+	}
+	if c.IsUKI() && c.System.GrowRoot {
+		add("system.grow_root: a uki image has no disk")
+	}
+	for i, f := range c.Files {
+		// The kernel runs /init, which Crampon writes, as a UKI's first program.
+		if c.IsUKI() && f.Destination == "/init" {
+			add("files[%d].destination: path \"/init\" is managed or reserved", i)
+		}
 	}
 	if !hostRE.MatchString(c.System.Hostname) {
 		add("system.hostname: invalid short hostname")
@@ -646,7 +665,12 @@ func (c *Config) Summary() Summary {
 }
 func WriteSummary(w io.Writer, c *Config) {
 	s := c.Summary()
-	fmt.Fprintf(w, "image: %s (%s, %s, %s)\noutput: %s\nalpine: %s\n", s.Name, s.Architecture, s.Format, s.Size, s.OutputDir, s.AlpineBranch)
+	// A UKI has no size to configure.
+	what := s.Architecture + ", " + s.Format
+	if !c.IsUKI() {
+		what += ", " + s.Size
+	}
+	fmt.Fprintf(w, "image: %s (%s)\noutput: %s\nalpine: %s\n", s.Name, what, s.OutputDir, s.AlpineBranch)
 	if !c.IsContainer() {
 		fmt.Fprintf(w, "kernel: %s\nboot: %s\n", s.Kernel, s.Boot)
 	}
@@ -673,19 +697,32 @@ func (c *Config) Consoles() []string {
 	return out
 }
 
+// bootLoader is what starts the kernel: GRUB on a disk, and the firmware
+// itself for a UKI.
+func (c *Config) bootLoader() string {
+	if c.IsUKI() {
+		return "none"
+	}
+	return "grub"
+}
+
 // KernelArgs returns the kernel command line after root=UUID=...: the
 // initramfs modules to load and the consoles. The last console the VM has
-// becomes /dev/console: hvc0 under vmspawn, otherwise the serial port.
+// becomes /dev/console: hvc0 under vmspawn, otherwise the serial port. A UKI
+// has no root= and no Alpine initramfs to load modules.
 func (c *Config) KernelArgs() string {
-	args := "modules=" + strings.Join(c.Kernel.InitramfsFeatures, ",")
+	var args []string
+	if !c.IsUKI() {
+		args = append(args, "modules="+strings.Join(c.Kernel.InitramfsFeatures, ","))
+	}
 	for _, port := range c.Consoles() {
 		if port == virtioConsole {
-			args += " console=" + port
+			args = append(args, "console="+port)
 		} else {
-			args += " console=" + port + ",115200"
+			args = append(args, "console="+port+",115200")
 		}
 	}
-	return args
+	return strings.Join(args, " ")
 }
 
 // EffectivePackages returns user requests plus feature packages owned by
@@ -704,7 +741,7 @@ func (c *Config) EffectivePackages() []string {
 			}
 		}
 	}
-	if !c.IsContainer() {
+	if c.HasDisk() {
 		add("grub", "grub-efi")
 	}
 	if c.System.GrowRoot {
