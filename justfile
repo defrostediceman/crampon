@@ -283,7 +283,7 @@ sysext:
     just _checksums
 
 # Each sysext image holds its binary, the licence and an extension-release for
-# its architecture, and this machine's binary runs. Given a release's tag, the
+# its architecture, with their SELinux labels, and this machine's binary runs. Given a release's tag, the
 # images must be that release's.
 [group('release')]
 [positional-arguments]
@@ -295,11 +295,15 @@ sysext-check tag="":
         want=$(printf '%s\n' "dist/crampon-${tag#v}-arm64.raw" "dist/crampon-${tag#v}-x86-64.raw")
         [[ $(ls dist/crampon-*.raw) == "$want" ]] || { echo "dist does not hold exactly the sysext images of $tag" >&2; exit 1; }
     fi
-    {{ runtime }} run --rm -v "{{ root }}/dist:/dist:ro,z" {{ fedora_image }} bash -euo pipefail -c '
+    {{ runtime }} run --rm -e "RELEASE=$tag" -v "{{ root }}/dist:/dist:ro,z" -v "{{ root }}/LICENSE:/LICENSE:ro,z" {{ fedora_image }} bash -euo pipefail -c '
         dnf -q install -y squashfs-tools >/dev/null
         fail() { echo "sysext-check: $1" >&2; exit 1; }
         id=usr/lib/extension-release.d/extension-release.crampon
         want=$(printf "%s\n" usr/bin/crampon "$id" usr/share/licenses/crampon/LICENSE)
+        labels=$(for l in usr:usr_t usr/bin:bin_t usr/bin/crampon:bin_t usr/lib:lib_t usr/lib/extension-release.d:lib_t "$id:lib_t" \
+            usr/share:usr_t usr/share/licenses:usr_t usr/share/licenses/crampon:usr_t usr/share/licenses/crampon/LICENSE:usr_t; do
+            echo "${l%:*} x security.selinux=system_u:object_r:${l#*:}:s0"
+        done; echo "$id x user.extension-release.strict=false")
         case $(uname -m) in x86_64) native=x86-64 ;; aarch64) native=arm64 ;; esac
         cd /dist
         sha256sum --quiet -c SHA256SUMS
@@ -316,8 +320,13 @@ sysext-check tag="":
             [[ $(<"$out/root/$id") == "ID=_any"$'\''\n'\''"ARCHITECTURE=$arch"$'\''\n'\''"SYSEXT_SCOPE=system" ]] || fail "${raw[0]}: $id says: $(<"$out/root/$id")"
             [[ $(sha256sum < "$out/root/usr/bin/crampon") == "$(sha256sum < "crampon-linux-$a")" ]] || fail "${raw[0]} does not hold crampon-linux-$a"
             [[ $(stat -c %u:%g:%a "$out/root/usr/bin/crampon" "$out/root/usr" | sort -u) == 0:0:755 ]] || fail "${raw[0]}: wrong owner or mode"
-            (( $(unsquashfs -s "${raw[0]}" | sed -n "s/^Number of xattr ids //p") >= 4 )) || fail "${raw[0]} has no labels"
-            [[ $arch != "$native" ]] || "$out/root/usr/bin/crampon" --version
+            [[ $(sha256sum < "$out/root/usr/share/licenses/crampon/LICENSE") == "$(sha256sum < /LICENSE)" ]] || fail "${raw[0]} does not hold LICENSE"
+            got=$(unsquashfs -pf /dev/stdout "${raw[0]}" | grep -aE "^usr[^ ]* x (security|user)\." | LC_ALL=C sort)
+            [[ $got == "$(LC_ALL=C sort <<<"$labels")" ]] || fail "${raw[0]} has the extended attributes: $got"
+            [[ $arch != "$native" ]] || continue
+            version=$("$out/root/usr/bin/crampon" --version)
+            echo "$version"
+            [[ -z $RELEASE || $version == "crampon $RELEASE "* ]] || fail "${raw[0]} holds $version, not $RELEASE"
         done
         echo "sysext-check: $(ls crampon-*.raw | wc -l) images"'
 
@@ -336,7 +345,7 @@ sysext-merge-test:
     sudo install -D -m 0644 "${raw[0]}" "/run/extensions.d/${raw[0]##*/}"
     sudo mkdir -p /run/extensions
     sudo ln -s "../extensions.d/${raw[0]##*/}" /run/extensions/crampon.raw
-    trap 'sudo systemd-sysext unmerge; sudo rm -f /run/extensions/crampon.raw "/run/extensions.d/${raw[0]##*/}"' EXIT
+    trap 'sudo systemd-sysext unmerge || true; sudo rm -f /run/extensions/crampon.raw "/run/extensions.d/${raw[0]##*/}"' EXIT
     sudo systemd-sysext refresh
     systemd-sysext status
     /usr/bin/crampon --version

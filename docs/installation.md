@@ -48,7 +48,7 @@ image for x86_64 and aarch64: `crampon-X.Y.Z-x86-64.raw` and
 distribution.
 
 [systemd-sysupdate](https://www.freedesktop.org/software/systemd/man/latest/systemd-sysupdate.html)
-installs it and keeps it up to date:
+installs it and keeps it up to date, with systemd 257 or newer:
 
 ```sh
 arch=$(uname -m | sed 's/^x86_64$/x86-64/;s/^aarch64$/arm64/')

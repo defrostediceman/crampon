@@ -62,14 +62,15 @@ func update(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "update: resolve this executable: %v\n", err)
 		return 1
 	}
+	// A sysext image is read-only, and replaced as a whole. It is looked for
+	// first: it hides an RPM's binary.
+	if _, err := os.Stat(sysextRelease); err == nil && executable == "/usr/bin/crampon" {
+		fmt.Fprintf(stderr, "update: %s is in a systemd-sysext image: install the newer image instead\n", executable)
+		return 1
+	}
 	// An RPM's files belong to the package manager.
 	if exec.Command("rpm", "-qf", "--quiet", executable).Run() == nil {
 		fmt.Fprintf(stderr, "update: %s was installed from an RPM: install the newer RPM instead\n", executable)
-		return 1
-	}
-	// A sysext image is read-only, and replaced as a whole.
-	if _, err := os.Stat(sysextRelease); err == nil && strings.HasPrefix(executable, "/usr/") {
-		fmt.Fprintf(stderr, "update: %s is in a systemd-sysext image: install the newer image instead\n", executable)
 		return 1
 	}
 	o := updateOptions{
