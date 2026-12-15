@@ -30,11 +30,11 @@ Each release has an RPM for x86_64 and aarch64, which installs
 `/usr/bin/crampon`:
 
 ```sh
-version=0.6.0   # the release, without the "v"
+version=0.6.1   # the release, without the "v"
 sudo dnf install "https://github.com/defrostediceman/crampon/releases/download/v$version/crampon-$version-1.$(uname -m).rpm"
 ```
 
-From v0.6.0 the RPMs are signed with a hybrid post-quantum OpenPGP key,
+From v0.6.1 the RPMs are signed with a hybrid post-quantum OpenPGP key,
 ML-DSA-65+Ed25519, shared by defrostediceman's packages. It needs Fedora 45
 or later. Import it once, and `dnf` then checks every RPM against it:
 

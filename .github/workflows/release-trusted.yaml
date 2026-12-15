@@ -7,6 +7,12 @@ on:
         description: The annotated SemVer tag on main that started the release.
         required: true
         type: string
+    secrets:
+      # The caller must pass it even though it lives in the release
+      # environment: unpassed, it reaches the release job as an empty string.
+      RPM_SIGNING_KEY:
+        description: The OpenPGP private key that signs the RPMs (packaging/RPM-GPG-KEY-defrostediceman is its public half).
+        required: true
 
 permissions:
   contents: read
