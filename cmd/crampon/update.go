@@ -27,6 +27,10 @@ import (
 const repository = "defrostediceman/crampon"
 const releaseWorkflow = "https://github.com/defrostediceman/crampon/.github/workflows/release-trusted.yaml@refs/heads/main"
 
+// sysextRelease is the file by which a crampon sysext image is known (just
+// sysext).
+const sysextRelease = "/usr/lib/extension-release.d/extension-release.crampon"
+
 var httpClient = &http.Client{Timeout: 5 * time.Minute}
 
 type updateOptions struct {
@@ -61,6 +65,11 @@ func update(args []string, stdout, stderr io.Writer) int {
 	// An RPM's files belong to the package manager.
 	if exec.Command("rpm", "-qf", "--quiet", executable).Run() == nil {
 		fmt.Fprintf(stderr, "update: %s was installed from an RPM: install the newer RPM instead\n", executable)
+		return 1
+	}
+	// A sysext image is read-only, and replaced as a whole.
+	if _, err := os.Stat(sysextRelease); err == nil && strings.HasPrefix(executable, "/usr/") {
+		fmt.Fprintf(stderr, "update: %s is in a systemd-sysext image: install the newer image instead\n", executable)
 		return 1
 	}
 	o := updateOptions{
