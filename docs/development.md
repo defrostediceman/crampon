@@ -19,6 +19,10 @@ just container              # crampon:dev, with Podman
 Unit tests need no root. Image builds and boot tests run in the Integration
 workflow through the repository's own action.
 
+Every step of Crampon's workflows is a `just` recipe or an action. The
+`justfile` holds what the recipes share, and imports one file per area from
+`just/`: `dev`, `ci`, `release`, `rpm`, `sysext`, `container` and `deps`.
+
 Dependencies, Actions and the base image are pinned. Dependabot proposes
 updates weekly; patch and minor ones merge once the checks pass.
 
