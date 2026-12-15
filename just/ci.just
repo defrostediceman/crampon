@@ -62,3 +62,24 @@ rootless-boot-test:
     dist/crampon test --expect 'CRAMPON-UKI-OK x86_64' tests/integration/uki.toml
     dist/crampon build examples/minimal.toml
     dist/crampon test examples/minimal.toml
+
+# A pull request's workflow under act, on this host, with the shared recipe:
+# JOB is all, list or a job's name. Steps that would change the host are off.
+[doc("Run a workflow's JOB (or all, or list them) on this machine with act")]
+[group('ci')]
+[positional-arguments]
+act job="all" workflow=".github/workflows/pr-validation.yaml" event="pull_request":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    actions=$({{ just_executable() }} _actions)
+    # the shared actions at the same commit as the recipe
+    ACTIONS=$actions exec {{ just_executable() }} --justfile "$actions/just/shared.just" --working-directory "{{ root }}" act "$@"
+
+[doc("Check a pull request TITLE as CI does")]
+[group('ci')]
+[positional-arguments]
+lint-title title:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    actions=$({{ just_executable() }} _actions)
+    TITLE=$1 exec {{ just_executable() }} --justfile "$actions/just/shared.just" --working-directory "{{ root }}" lint

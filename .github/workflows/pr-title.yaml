@@ -1,0 +1,24 @@
+name: PR title
+
+# A squashed pull request's title is the commit main gets, which decides the
+# next release's version.
+on:
+  pull_request:
+    # edited: a renamed pull request is linted again
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  title:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: defrostediceman/actions/lint@main
+        with:
+          title: ${{ github.event.pull_request.title }}

@@ -19,6 +19,15 @@ just container              # crampon:dev, with Podman
 Unit tests need no root. Image builds and boot tests run in the Integration
 workflow through the repository's own action.
 
+Pull requests are squashed, so a pull request's title becomes the commit on
+`main`. CI checks that it is a conventional commit of at most 100 characters;
+`just lint-title "TITLE"` does the same here.
+
+`just act` runs the PR validation workflow on this machine with
+[act](https://github.com/nektos/act), and `just act list` names its jobs. The
+steps run as you, so run only branches you trust. Steps that would change the
+machine are skipped.
+
 Every step of Crampon's workflows is a `just` recipe or an action. The
 `justfile` holds what the recipes share, and imports one file per area from
 `just/`: `dev`, `ci`, `release`, `rpm`, `sysext`, `container` and `deps`.
