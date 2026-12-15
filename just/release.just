@@ -23,6 +23,7 @@ _package-version:
 
 # In a release's run: checks out the commit that the shared verify-tag action
 # found the run's tag to name. The tag the release was asked for must be it.
+[doc("In a release's run: check out the commit of its verified tag")]
 [group('release')]
 [positional-arguments]
 release-checkout tag verified commit:

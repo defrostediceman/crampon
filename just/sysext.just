@@ -4,6 +4,7 @@
 # for any distribution, and one architecture, built by the shared sysext
 # recipe. It needs the binaries of just release. The images are added to
 # checksums.txt and listed alone in SHA256SUMS, which systemd-sysupdate reads.
+[doc("Build a systemd-sysext image of each binary, after release")]
 [group('release')]
 sysext:
     #!/usr/bin/env bash
@@ -30,6 +31,7 @@ sysext:
 # Each sysext image holds its binary, the licence and an extension-release for
 # its architecture, with their SELinux labels, and this machine's binary runs. Given a release's tag, the
 # images must be that release's.
+[doc("Check the sysext images, as TAG's if given")]
 [group('release')]
 [positional-arguments]
 sysext-check tag="":
@@ -75,13 +77,14 @@ sysext-check tag="":
         done
         echo "sysext-check: $(ls crampon-*.raw | wc -l) images"'
 
-# CI runners only: merges this machine's sysext image into /usr with
+# GitHub's runners only: merges this machine's sysext image into /usr with
 # systemd-sysext, runs crampon from it, and unmerges it.
+[doc("GitHub's runners only: merge this machine's sysext image into /usr & run crampon from it")]
 [group('ci')]
 sysext-merge-test:
     #!/usr/bin/env bash
     set -euo pipefail
-    [[ "${CI:-}" == true ]] || { echo "sysext-merge-test changes /usr: it is for CI runners only" >&2; exit 1; }
+    [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted ]] || { echo "sysext-merge-test changes /usr: GitHub's runners only" >&2; exit 1; }
     [[ "${ACT:-}" != true ]] || { echo "sysext-merge-test changes /usr: not under act, which runs on this host" >&2; exit 1; }
     case {{ arch }} in amd64) arch=x86-64 ;; arm64) arch=arm64 ;; esac
     shopt -s failglob

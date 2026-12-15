@@ -29,7 +29,7 @@ vuln:
 rootless-setup:
     #!/usr/bin/env bash
     set -euo pipefail
-    [[ "${CI:-}" == true && "${ACT:-}" != true ]] || { echo "rootless-setup removes this host's subordinate IDs: GitHub's runners only" >&2; exit 1; }
+    [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && "${ACT:-}" != true ]] || { echo "rootless-setup removes this host's subordinate IDs: GitHub's runners only" >&2; exit 1; }
     sudo modprobe fuse
     [[ -e /dev/fuse ]] || sudo mknod -m 0666 /dev/fuse c 10 229
     sudo chmod 0666 /dev/fuse

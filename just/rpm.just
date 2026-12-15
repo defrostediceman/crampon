@@ -5,6 +5,7 @@ nfpm := "go tool -modfile=tools/nfpm/go.mod nfpm"
 
 # An RPM of each binary, added to checksums.txt. With RPM_SIGNING_KEY, the
 # armoured private key whose public half is {{ rpm_key }}, they are signed.
+[doc("Build an RPM of each binary, signed if RPM_SIGNING_KEY is set")]
 [group('release')]
 rpm: release
     #!/usr/bin/env bash
@@ -33,6 +34,7 @@ rpm: release
 # dnf, which resolves what it needs, and runs in a clean Fedora. A signed RPM
 # must verify with {{ rpm_key }}, which dnf then checks it against. Given a
 # release's tag, the RPMs must be that release's, and signed.
+[doc("Check the RPMs & install this machine's, as TAG's if given")]
 [group('release')]
 [positional-arguments]
 rpm-check tag="":
@@ -68,6 +70,7 @@ rpm-check tag="":
 
 # Signs the RPMs with a post-quantum key made for the occasion and checks them,
 # as a release does with the real one.
+[doc("Sign the RPMs with a throwaway key & check them")]
 [group('release')]
 rpm-sign-test:
     #!/usr/bin/env bash
