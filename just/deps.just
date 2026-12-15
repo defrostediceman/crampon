@@ -97,8 +97,8 @@ upstream-sync:
     [[ $(gh pr list --head "$branch" --state all --json number --jq length) == 0 ]] || { echo "$tag already handled"; exit 0; }
     title="chore(deps): update alpine-make-vm-image to $tag"
     facts=true trusted=true
-    just go go test ./third_party/... ./internal/backend/... || { facts=false; title+=" (backend needs porting)"; }
-    [[ $(trust) == "$before" ]] || { trusted=false; title+=" (trust material changed)"; echo "::warning::$tag changes the signing keys or the apk-tools pin"; }
+    just go go test ./third_party/... ./internal/backend/... || { facts=false; title+=" (needs porting)"; }
+    [[ $(trust) == "$before" ]] || { trusted=false; title+=" (new trust keys)"; echo "::warning::$tag changes the signing keys or the apk-tools pin"; }
     { echo "## alpine-make-vm-image $tag"; echo '```diff'; diff -u "$old" "$script" || true; echo '```'; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
     git config user.name "github-actions[bot]"
     git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -106,6 +106,7 @@ upstream-sync:
     git commit -qam "chore(deps): update alpine-make-vm-image to $tag"
     git push -q --force origin "$branch"
     gh pr create -B main -H "$branch" -t "$title" -b ""
+    gh workflow run pr-title.yaml --ref "$branch" -f title="$title"
     gh workflow run pr-validation.yaml --ref "$branch"
     gh workflow run integration.yaml --ref "$branch"
     if $facts && $trusted; then gh pr merge "$branch" --auto --squash || echo "::warning::auto-merge is unavailable"; fi

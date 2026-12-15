@@ -6,12 +6,19 @@ on:
   pull_request:
     # edited: a renamed pull request is linted again
     types: [opened, synchronize, reopened, edited]
+  # A pull request a workflow opens starts none itself: just upstream-sync
+  # starts this one on its branch.
+  workflow_dispatch:
+    inputs:
+      title:
+        description: The pull request's title
+        required: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -21,4 +28,4 @@ jobs:
     steps:
       - uses: defrostediceman/actions/lint@main
         with:
-          title: ${{ github.event.pull_request.title }}
+          title: ${{ github.event.pull_request.title || inputs.title }}

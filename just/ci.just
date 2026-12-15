@@ -64,7 +64,8 @@ rootless-boot-test:
     dist/crampon test examples/minimal.toml
 
 # A pull request's workflow under act, on this host, with the shared recipe:
-# JOB is all, list or a job's name. Steps that would change the host are off.
+# JOB is all, list or a job's name. Nothing in PR validation changes the host;
+# Integration would, with sudo & Docker.
 [doc("Run a workflow's JOB (or all, or list them) on this machine with act")]
 [group('ci')]
 [positional-arguments]

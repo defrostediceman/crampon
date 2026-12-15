@@ -25,8 +25,10 @@ Pull requests are squashed, so a pull request's title becomes the commit on
 
 `just act` runs the PR validation workflow on this machine with
 [act](https://github.com/nektos/act), and `just act list` names its jobs. The
-steps run as you, so run only branches you trust. Steps that would change the
-machine are skipped.
+steps run as you, so run only branches you trust.
+
+The steps of PR validation that would change the machine are skipped. Those of
+Integration are not: it builds images with `sudo` and Docker.
 
 Every step of Crampon's workflows is a `just` recipe or an action. The
 `justfile` holds what the recipes share, and imports one file per area from
