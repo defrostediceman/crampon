@@ -355,6 +355,7 @@ sysext-merge-test:
     #!/usr/bin/env bash
     set -euo pipefail
     [[ "${CI:-}" == true ]] || { echo "sysext-merge-test changes /usr: it is for CI runners only" >&2; exit 1; }
+    [[ "${ACT:-}" != true ]] || { echo "sysext-merge-test changes /usr: not under act, which runs on this host" >&2; exit 1; }
     case {{ arch }} in amd64) arch=x86-64 ;; arm64) arch=arm64 ;; esac
     shopt -s failglob
     raw=(dist/crampon-*-"$arch".raw)
