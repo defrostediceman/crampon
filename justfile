@@ -475,7 +475,8 @@ verify-tag tag: (validate-version tag)
     info=$(gh api "repos/{{ repo }}/git/tags/$object")
     commit=$(jq -er --arg tag "$tag" 'select(.tag == $tag and .object.type == "commit") | .object.sha' <<<"$info") \
         || { echo "::error::$tag does not name a commit" >&2; exit 1; }
-    git merge-base --is-ancestor "$commit" origin/main || { echo "::error::$tag is not on main" >&2; exit 1; }
+    # by its full name: a tag called origin/main would be found before the branch
+    git merge-base --is-ancestor "$commit" refs/remotes/origin/main || { echo "::error::$tag is not on main" >&2; exit 1; }
     printf '%s\n' "$commit"
 
 [group('release')]
