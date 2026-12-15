@@ -24,6 +24,7 @@ vuln:
 
 # GitHub's runners only: takes this host's subordinate IDs away and lets every
 # user open /dev/fuse, so that a build must use the single-ID fallback.
+[doc("GitHub's runners only: remove this host's subordinate IDs, to force the fallback")]
 [group('ci')]
 rootless-setup:
     #!/usr/bin/env bash
@@ -36,6 +37,7 @@ rootless-setup:
 
 # After rootless-setup: an image built with the fallback gives its files the
 # owners and modes the guest set.
+[doc("After rootless-setup: build an OCI image & check its file owners")]
 [group('ci')]
 rootless-oci-test:
     #!/usr/bin/env bash
@@ -53,6 +55,7 @@ rootless-oci-test:
 
 # After rootless-setup: a UKI, which checks its own files' owners, and a disk,
 # each built with the fallback and booted.
+[doc("After rootless-setup: build & boot a UKI and a disk")]
 [group('ci')]
 rootless-boot-test:
     dist/crampon build tests/integration/uki.toml
