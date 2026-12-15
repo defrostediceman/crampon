@@ -207,8 +207,7 @@ rpm: release
 # The RPMs hold only files under /usr, and this machine's one installs with
 # dnf, which resolves what it needs, and runs in a clean Fedora. A signed RPM
 # must verify with {{ rpm_key }}, which dnf then checks it against. Given a
-# release's tag, the RPMs must be that release's, and signed once that key is
-# in the repository.
+# release's tag, the RPMs must be that release's, and signed.
 [group('release')]
 [positional-arguments]
 rpm-check tag="":
