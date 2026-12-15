@@ -69,9 +69,15 @@ green pre-release is published as a pre-release.
 ### RPM signing key
 
 The release signs the RPMs with the OpenPGP key in the `RPM_SIGNING_KEY`
-secret: an armoured private key with no passphrase. Its public half is
+secret: an armoured RSA private key with no passphrase. Its public half is
 `packaging/RPM-GPG-KEY-crampon`.
 
-Once that file is in the repository, a release without the secret fails, and
-`just rpm-check` verifies each signed RPM against it. To replace the key, change
-the secret and the file together.
+- Without that file nothing is signed, whatever the secret holds. Set the
+  secret first, then merge the file.
+- With it, a release fails without the secret, or if its RPMs do not verify
+  against the file. `just rpm-sign-test` proves the signing path in CI with a
+  key made for the test.
+- To replace the key, change the secret and the file together.
+
+Anyone who can push a tag or a branch to the repository can read the secret,
+unlike the Sigstore identity, which only the workflow on `main` obtains.

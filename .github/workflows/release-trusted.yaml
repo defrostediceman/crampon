@@ -46,10 +46,14 @@ jobs:
           COMMIT: ${{ steps.tag.outputs.commit }}
       - run: just check
       - run: just install-cosign
-      - run: just sign-release
+      - run: just rpm
         env:
           RPM_SIGNING_KEY: ${{ secrets.RPM_SIGNING_KEY }}
-      - run: just rpm-check
+      # Before anything is signed into the public transparency log.
+      - run: just rpm-check "$TAG"
+        env:
+          TAG: ${{ inputs.tag }}
+      - run: just sign-release
       - run: just verify-release-signatures "$IDENTITY"
         env:
           IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/release-trusted.yaml@refs/heads/main
