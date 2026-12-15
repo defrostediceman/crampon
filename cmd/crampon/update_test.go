@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/sigstore/sigstore-go/pkg/fulcio/certificate"
 )
 
 func TestUpdateBinary(t *testing.T) {
@@ -94,5 +96,43 @@ func TestUpdateBinaryNeverDowngrades(t *testing.T) {
 	}
 	if _, _, err := updateBinary(updateOptions{Version: "v0.1.0", Latest: func() (string, error) { return "v1.0.0/../x", nil }}); err == nil {
 		t.Fatal("invalid tag accepted")
+	}
+}
+
+func TestReleaseIdentities(t *testing.T) {
+	const (
+		own    = "https://github.com/defrostediceman/crampon/.github/workflows/release-trusted.yaml@refs/heads/main"
+		shared = "https://github.com/defrostediceman/actions/.github/workflows/release.yaml@refs/heads/main"
+		repo   = "https://github.com/defrostediceman/crampon"
+		github = "https://token.actions.githubusercontent.com"
+	)
+	ids, err := releaseIdentities("v1.2.3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name, workflow, repository, ref, issuer string
+		ok                                      bool
+	}{
+		{"own workflow", own, repo, "refs/tags/v1.2.3", github, true},
+		{"shared workflow", shared, repo, "refs/tags/v1.2.3", github, true},
+		{"shared workflow, another repository", shared, "https://github.com/defrostediceman/spawnah", "refs/tags/v1.2.3", github, false},
+		{"shared workflow, no repository", shared, "", "refs/tags/v1.2.3", github, false},
+		{"shared workflow, another tag", shared, repo, "refs/tags/v1.2.2", github, false},
+		{"shared workflow, a branch", shared, repo, "refs/heads/v1.2.3", github, false},
+		{"shared workflow at another ref", "https://github.com/defrostediceman/actions/.github/workflows/release.yaml@refs/heads/other", repo, "refs/tags/v1.2.3", github, false},
+		{"own workflow, another tag", own, repo, "refs/tags/v1.2.2", github, false},
+		{"another workflow", repo + "/.github/workflows/release.yaml@refs/tags/v1.2.3", repo, "refs/tags/v1.2.3", github, false},
+		{"another issuer", shared, repo, "refs/tags/v1.2.3", "https://accounts.example.invalid", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := ids.Verify(certificate.Summary{
+				SubjectAlternativeName: tt.workflow,
+				Extensions:             certificate.Extensions{Issuer: tt.issuer, SourceRepositoryURI: tt.repository, SourceRepositoryRef: tt.ref},
+			})
+			if (err == nil) != tt.ok {
+				t.Errorf("Verify() = %v, want ok %v", err, tt.ok)
+			}
+		})
 	}
 }
