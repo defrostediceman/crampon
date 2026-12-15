@@ -7,10 +7,6 @@ on:
         description: The annotated SemVer tag on main that started the release.
         required: true
         type: string
-    secrets:
-      RPM_SIGNING_KEY:
-        description: The OpenPGP private key that signs the RPMs (packaging/RPM-GPG-KEY-crampon is its public half).
-        required: false
 
 permissions:
   contents: read
@@ -23,6 +19,8 @@ jobs:
   release:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # Holds RPM_SIGNING_KEY, and only v* tags may use it.
+    environment: release
     permissions:
       attestations: write
       contents: write

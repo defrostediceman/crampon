@@ -6,7 +6,7 @@ _pin := 'v=$(sed -nE "s/^FROM[[:space:]]+([^[:space:]]+)[[:space:]]+AS[[:space:]
 go_image := shell(_pin, root / "tools/Containerfile", "go")
 fedora_image := shell(_pin, root / "tools/Containerfile", "fedora")
 go_volume := "crampon-go"
-rpm_key := "packaging/RPM-GPG-KEY-crampon"
+rpm_key := "packaging/RPM-GPG-KEY-defrostediceman"
 nfpm := "go tool -modfile=tools/nfpm/go.mod nfpm"
 vm_image := "crampon-vm:dev"
 version := `git describe --tags --always --dirty 2>/dev/null || echo dev`
@@ -186,9 +186,10 @@ rpm: release
     v=$({{ just_executable() }} _package-version)
     epoch=$(git log -1 --format=%ct)
     rm -f dist/crampon-*.rpm
-    # RPM_SIGNING_KEY is the armoured OpenPGP private key (RSA, with no
-    # passphrase) whose public half is {{ rpm_key }}. The RPMs are signed once
-    # that file is in the repository, and a release's must be.
+    # RPM_SIGNING_KEY is the armoured OpenPGP v6 private key, hybrid
+    # ML-DSA-65+Ed25519 with no password, whose public half is {{ rpm_key }}.
+    # The RPMs are signed once that file is in the repository, and a release's
+    # must be.
     key=dist/.rpm-signing.key
     rm -f -- "$key"
     trap 'rm -f -- "$key" dist/.nfpm-*.yaml' EXIT
@@ -200,9 +201,20 @@ rpm: release
     for a in amd64 arm64; do
         case $a in amd64) rpmarch=x86_64 ;; arm64) rpmarch=aarch64 ;; esac
         sed -e "s|@ARCH@|$a|" -e "s|@VERSION@|$v|" -e "s|@BIN@|dist/crampon-linux-$a|" packaging/nfpm.yaml > "dist/.nfpm-$a.yaml"
-        [[ ! -e $key ]] || printf 'rpm:\n  signature:\n    key_file: %s\n' "$key" >> "dist/.nfpm-$a.yaml"
         just go env SOURCE_DATE_EPOCH="$epoch" {{ nfpm }} package -f "dist/.nfpm-$a.yaml" -p rpm -t "dist/crampon-$v-1.$rpmarch.rpm"
     done
+    # nfpm signs only with RSA in v4 signatures: rpm 6's rpmsign adds the v6
+    # signature that a post-quantum key needs, through Sequoia's sq.
+    if [[ -e $key ]]; then
+        {{ runtime }} run --rm -v "{{ root }}/dist:/dist:z" -v "{{ root }}/$key:/key:ro,z" {{ fedora_image }} bash -euo pipefail -c '
+            dnf -q install -y rpm-sign sequoia-sq >/dev/null
+            export HOME=$(mktemp -d)
+            sq key import /key >/dev/null 2>&1
+            fpr=$(sq inspect /key 2>/dev/null | sed -n "s/^ *Fingerprint: *//p" | head -1)
+            [[ -n $fpr ]] || { echo "RPM_SIGNING_KEY is not an OpenPGP key" >&2; exit 1; }
+            shopt -s failglob
+            rpmsign --rpmv6 --define "_openpgp_sign sq" --define "_openpgp_sign_id $fpr" --addsign /dist/crampon-*.rpm >/dev/null'
+    fi
     just _checksums
 
 # The RPMs hold only files under /usr, and this machine's one installs with
@@ -232,6 +244,8 @@ rpm-check tag="":
             if [[ ! $signature =~ ^(\(none\))*$ ]]; then
                 [[ -e /key ]] || { echo "$r is signed, but there is no {{ rpm_key }} to check it with" >&2; exit 1; }
                 rpmkeys --checksig "$r" | grep -q "signatures OK" || { echo "$r: its signature does not verify with {{ rpm_key }}" >&2; rpmkeys --checksig -v "$r" >&2 || true; exit 1; }
+                algorithms=$(rpm -qp --nosignature --qf "[%{OPENPGP:pgpsig}\n]" "$r" | cut -d, -f1 | sort -u)
+                [[ $algorithms == ML-DSA-65+Ed25519/* ]] || { echo "$r: not signed with a post-quantum key: $algorithms" >&2; exit 1; }
                 check=1
             elif [[ -e /key && -n $RELEASE ]]; then
                 echo "$r is a release RPM with no signature" >&2; exit 1
@@ -353,8 +367,8 @@ sysext-merge-test:
     if out=$(/usr/bin/crampon update 2>&1) || [[ $out != *sysext* ]]; then echo "crampon update did not leave the sysext image alone: $out" >&2; exit 1; fi
     echo "sysext-merge-test: $out"
 
-# Signs the RPMs with a key made for the occasion and checks them, as a
-# release does with the real one.
+# Signs the RPMs with a post-quantum key made for the occasion and checks them,
+# as a release does with the real one.
 [group('release')]
 rpm-sign-test:
     #!/usr/bin/env bash
@@ -362,10 +376,12 @@ rpm-sign-test:
     dir=$(mktemp -d dist/.sign-test.XXXXXX)
     trap 'rm -rf -- "$dir"' EXIT
     {{ runtime }} run --rm -v "{{ root }}/$dir:/out:z" {{ fedora_image }} bash -euo pipefail -c '
-        export GNUPGHOME=$(mktemp -d)
-        gpg --batch --quiet --passphrase "" --quick-generate-key "crampon rpm-sign-test" rsa3072 sign 1d
-        gpg --armor --export > /out/public
-        gpg --armor --export-secret-keys > /out/private'
+        dnf -q install -y sequoia-sq >/dev/null
+        export HOME=$(mktemp -d)
+        sq key generate --batch --own-key --without-password --profile rfc9580 --cipher-suite mldsa65-ed25519 \
+            --can-sign --cannot-encrypt --cannot-authenticate --name "crampon rpm-sign-test" --expiration 1d \
+            --output /out/private --rev-cert "$HOME/rev" 2>/dev/null
+        sq key delete --cert-file /out/private --output /out/public 2>/dev/null'
     RPM_SIGNING_KEY=$(<"$dir/private") {{ just_executable() }} rpm_key="$dir/public" rpm
     {{ just_executable() }} rpm_key="$dir/public" rpm-check
     # Signed with a key that is now gone.
