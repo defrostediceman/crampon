@@ -22,6 +22,15 @@ workflow through the repository's own action.
 Dependencies, Actions and the base image are pinned. Dependabot proposes
 updates weekly; patch and minor ones merge once the checks pass.
 
+The shared actions and recipes of
+[defrostediceman/actions](https://github.com/defrostediceman/actions) are the
+exception: workflows use them at `main`, so a change there reaches every
+repository at once.
+
+- `just sysext` builds the sysext images with the shared `sysext` recipe. It
+  fetches that repository's `main` into `~/.cache/defrostediceman-actions`.
+- `ACTIONS=<path>` uses a local copy instead, to test a change to it.
+
 ## The alpine-make-vm-image reference
 
 The Upstream sync workflow checks for a new release every Monday and opens a
