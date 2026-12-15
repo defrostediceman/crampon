@@ -179,7 +179,7 @@ func TestGettyScript(t *testing.T) {
 		autologin, credentials, plain, cred bool
 	}{{true, true, false, false}, {false, true, true, true}, {false, false, true, false}} {
 		s := gettyScript(c.autologin, c.credentials)
-		if !strings.HasPrefix(s, "#!/bin/sh\n[ -c \"/dev/$1\" ] && [ \"$(cat \"/sys/class/tty/$1/type\" 2>/dev/null)\" != 0 ] || exec sleep 3600\n") ||
+		if !strings.HasPrefix(s, "#!/bin/sh\nuntil [ -c \"/dev/$1\" ] && [ \"$(cat \"/sys/class/tty/$1/type\" 2>/dev/null)\" != 0 ]; do sleep 60; done\n") ||
 			strings.Contains(s, "-l /"+autologinPath) != (c.autologin || c.credentials) ||
 			strings.Contains(s, "getty -L 0") != c.plain || strings.Contains(s, cred) != c.cred {
 			t.Fatalf("autologin %v, credentials %v: %q", c.autologin, c.credentials, s)
