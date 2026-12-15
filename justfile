@@ -209,7 +209,7 @@ rpm: release
         {{ runtime }} run --rm -v "{{ root }}/dist:/dist:z" -v "{{ root }}/$key:/key:ro,z" {{ fedora_image }} bash -euo pipefail -c '
             dnf -q install -y rpm-sign sequoia-sq >/dev/null
             export HOME=$(mktemp -d)
-            sq key import /key >/dev/null 2>&1
+            sq key import /key >/dev/null
             fpr=$(sq inspect /key 2>/dev/null | sed -n "s/^ *Fingerprint: *//p" | head -1)
             [[ -n $fpr ]] || { echo "RPM_SIGNING_KEY is not an OpenPGP key" >&2; exit 1; }
             shopt -s failglob
@@ -244,8 +244,12 @@ rpm-check tag="":
             if [[ ! $signature =~ ^(\(none\))*$ ]]; then
                 [[ -e /key ]] || { echo "$r is signed, but there is no {{ rpm_key }} to check it with" >&2; exit 1; }
                 rpmkeys --checksig "$r" | grep -q "signatures OK" || { echo "$r: its signature does not verify with {{ rpm_key }}" >&2; rpmkeys --checksig -v "$r" >&2 || true; exit 1; }
-                algorithms=$(rpm -qp --nosignature --qf "[%{OPENPGP:pgpsig}\n]" "$r" | cut -d, -f1 | sort -u)
-                [[ $algorithms == ML-DSA-65+Ed25519/* ]] || { echo "$r: not signed with a post-quantum key: $algorithms" >&2; exit 1; }
+                # Every signature, and no legacy one, is post-quantum.
+                algorithms=$(rpm -qp --nosignature --qf "[%{OPENPGP:pgpsig}\n]" "$r" | cut -d, -f1)
+                legacy=$(rpm -qp --nosignature --qf "%{RSAHEADER:pgpsig}%{DSAHEADER:pgpsig}" "$r")
+                if [[ -z $algorithms || $legacy != "(none)(none)" ]] || grep -qv "^ML-DSA-65+Ed25519/" <<<"$algorithms"; then
+                    echo "$r: not signed with post-quantum keys only: $algorithms $legacy" >&2; exit 1
+                fi
                 check=1
             elif [[ -e /key && -n $RELEASE ]]; then
                 echo "$r is a release RPM with no signature" >&2; exit 1

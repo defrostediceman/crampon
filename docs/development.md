@@ -77,12 +77,14 @@ projects.
 
 - nfpm builds the RPMs unsigned. `rpmsign --rpmv6` then signs them through
   Sequoia's `sq`, in the pinned Fedora 45 container.
-- Fedora 44 and later, and CentOS Stream 10, verify the signature. Fedora 45
-  is the supported floor.
+- Fedora 45 is the supported floor. Fedora 44 and CentOS Stream 10 verified
+  the signature too when tested.
+- Set the key as a secret of the `release` environment, never as a
+  repository secret, which every workflow could read.
 - Without that file nothing is signed, whatever the secret holds. Set the
   secret first, then merge the file.
 - With it, a release fails without the secret, or if its RPMs are not signed
-  with an ML-DSA-65+Ed25519 key that verifies against the file.
+  only with ML-DSA-65+Ed25519 signatures that verify against the file.
 - `just rpm-sign-test` proves the signing path in CI with a key made for the
   test.
 - To replace the key, change the secret and the file together.
@@ -97,6 +99,10 @@ sq key generate --own-key --without-password \
   --output private.pgp --rev-cert revocation.pgp
 sq key delete --cert-file private.pgp --output RPM-GPG-KEY-defrostediceman
 ```
+
+`--own-key` also keeps a copy in the local `sq` key store. Once the secret
+is set and the files are backed up, delete that copy with
+`sq key delete --cert <fingerprint>`.
 
 The secret belongs to the `release` environment, which only `v*` tags may
 use. Pull requests, Dependabot and runs on `main` cannot read it. Anyone who
