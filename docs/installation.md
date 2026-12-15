@@ -30,13 +30,34 @@ Each release has an RPM for x86_64 and aarch64, which installs
 `/usr/bin/crampon`:
 
 ```sh
-version=0.3.0   # the release, without the "v"
+version=0.6.0   # the release, without the "v"
 sudo dnf install "https://github.com/defrostediceman/crampon/releases/download/v$version/crampon-$version-1.$(uname -m).rpm"
 ```
 
-The RPMs are signed with Sigstore like the binaries, not with an RPM key, so
-`dnf` reports them as unsigned. To update, install the newer RPM:
-`crampon update` leaves an RPM's binary alone.
+From v0.6.0 the RPMs are signed with a hybrid post-quantum OpenPGP key,
+ML-DSA-65+Ed25519, shared by defrostediceman's packages. It needs Fedora 45
+or later. Import it once, and `dnf` then checks every RPM against it:
+
+```sh
+curl -fsSLo /tmp/RPM-GPG-KEY-defrostediceman \
+  https://raw.githubusercontent.com/defrostediceman/crampon/main/packaging/RPM-GPG-KEY-defrostediceman
+sudo rpm --import /tmp/RPM-GPG-KEY-defrostediceman
+rpm -q gpg-pubkey --qf '%{version} %{summary}\n' | grep defrostediceman
+```
+
+The last line must print this fingerprint:
+
+```text
+e3319381aa1f348d60172dd3b390925606d84e2cd2b8793b439f6918ef6ebb26
+```
+
+- Installing a local RPM file checks nothing by default. Add
+  `--setopt=localpkg_gpgcheck=1` to make `dnf` refuse an unsigned or altered
+  one.
+- The RPMs are also signed with Sigstore like the binaries; see
+  [verifying releases](verification.md).
+- To update, install the newer RPM: `crampon update` leaves an RPM's binary
+  alone.
 
 ## systemd-sysext image
 

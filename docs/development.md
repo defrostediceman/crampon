@@ -70,15 +70,41 @@ release; a fully green pre-release is published as a pre-release.
 ### RPM signing key
 
 The release signs the RPMs with the OpenPGP key in the `RPM_SIGNING_KEY`
-secret: an armoured RSA private key with no passphrase. Its public half is
-`packaging/RPM-GPG-KEY-crampon`.
+secret: an armoured OpenPGP v6 private key, hybrid post-quantum
+ML-DSA-65+Ed25519, with no password. Its public half is
+`packaging/RPM-GPG-KEY-defrostediceman`, shared by defrostediceman's
+projects.
 
+- nfpm builds the RPMs unsigned. `rpmsign --rpmv6` then signs them through
+  Sequoia's `sq`, in the pinned Fedora 45 container.
+- Fedora 45 is the supported floor. Fedora 44 and CentOS Stream 10 verified
+  the signature too when tested.
+- Set the key as a secret of the `release` environment, never as a
+  repository secret, which every workflow could read.
 - Without that file nothing is signed, whatever the secret holds. Set the
   secret first, then merge the file.
-- With it, a release fails without the secret, or if its RPMs do not verify
-  against the file. `just rpm-sign-test` proves the signing path in CI with a
-  key made for the test.
+- With it, a release fails without the secret, or if its RPMs are not signed
+  only with ML-DSA-65+Ed25519 signatures that verify against the file.
+- `just rpm-sign-test` proves the signing path in CI with a key made for the
+  test.
 - To replace the key, change the secret and the file together.
 
-Anyone who can push a tag or a branch to the repository can read the secret,
-unlike the Sigstore identity, which only the workflow on `main` obtains.
+The key was made with:
+
+```sh
+sq key generate --own-key --without-password \
+  --profile rfc9580 --cipher-suite mldsa65-ed25519 \
+  --can-sign --cannot-encrypt --cannot-authenticate \
+  --name "defrostediceman package signing" --expiration 2y \
+  --output private.pgp --rev-cert revocation.pgp
+sq key delete --cert-file private.pgp --output RPM-GPG-KEY-defrostediceman
+```
+
+`--own-key` also keeps a copy in the local `sq` key store. Once the secret
+is set and the files are backed up, delete that copy with
+`sq key delete --cert <fingerprint>`.
+
+The secret belongs to the `release` environment, which only `v*` tags may
+use. Pull requests, Dependabot and runs on `main` cannot read it. Anyone who
+can push a `v*` tag still can, unlike the Sigstore identity, which only the
+workflow on `main` obtains.

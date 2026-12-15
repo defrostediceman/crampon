@@ -21,5 +21,3 @@ jobs:
     uses: defrostediceman/crampon/.github/workflows/release-trusted.yaml@main
     with:
       tag: ${{ github.ref_name }}
-    secrets:
-      RPM_SIGNING_KEY: ${{ secrets.RPM_SIGNING_KEY }}
