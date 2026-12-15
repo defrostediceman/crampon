@@ -323,7 +323,7 @@ sysext-check tag="":
             [[ $(sha256sum < "$out/root/usr/share/licenses/crampon/LICENSE") == "$(sha256sum < /LICENSE)" ]] || fail "${raw[0]} does not hold LICENSE"
             got=$(unsquashfs -pf /dev/stdout "${raw[0]}" | grep -aE "^usr[^ ]* x (security|user)\." | LC_ALL=C sort)
             [[ $got == "$(LC_ALL=C sort <<<"$labels")" ]] || fail "${raw[0]} has the extended attributes: $got"
-            [[ $arch != "$native" ]] || continue
+            [[ $arch == "$native" ]] || continue
             version=$("$out/root/usr/bin/crampon" --version)
             echo "$version"
             [[ -z $RELEASE || $version == "crampon $RELEASE "* ]] || fail "${raw[0]} holds $version, not $RELEASE"
