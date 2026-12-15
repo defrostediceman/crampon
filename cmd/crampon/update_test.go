@@ -121,6 +121,8 @@ func TestReleaseIdentities(t *testing.T) {
 		{"shared workflow, another tag", shared, repo, "refs/tags/v1.2.2", github, false},
 		{"shared workflow, a branch", shared, repo, "refs/heads/v1.2.3", github, false},
 		{"shared workflow at another ref", "https://github.com/defrostediceman/actions/.github/workflows/release.yaml@refs/heads/other", repo, "refs/tags/v1.2.3", github, false},
+		{"shared workflow, no ref", shared, repo, "", github, false},
+		{"own workflow, another repository", own, "https://github.com/defrostediceman/spawnah", "refs/tags/v1.2.3", github, false},
 		{"own workflow, another tag", own, repo, "refs/tags/v1.2.2", github, false},
 		{"another workflow", repo + "/.github/workflows/release.yaml@refs/tags/v1.2.3", repo, "refs/tags/v1.2.3", github, false},
 		{"another issuer", shared, repo, "refs/tags/v1.2.3", "https://accounts.example.invalid", false},
