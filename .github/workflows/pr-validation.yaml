@@ -22,4 +22,6 @@ jobs:
       - uses: defrostediceman/actions/setup-just@main
       - uses: defrostediceman/actions/setup-podman@main
       - run: just ci
-      - run: just sysext-merge-test
+      # It merges an image into /usr, so on GitHub's throwaway runners only.
+      - if: ${{ !env.ACT }}
+        run: just sysext-merge-test

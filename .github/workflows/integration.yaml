@@ -91,7 +91,10 @@ jobs:
       - uses: defrostediceman/actions/setup-just@main
       - uses: defrostediceman/actions/setup-podman@main
       - run: just build
+      # The rest takes this host's subordinate IDs away to force the fallback,
+      # so it runs on GitHub's throwaway runners only, never under act.
       - name: Disable subordinate IDs and enable FUSE
+        if: ${{ !env.ACT }}
         shell: bash
         run: |
           sudo modprobe fuse
@@ -99,9 +102,11 @@ jobs:
           sudo chmod 0666 /dev/fuse
           sudo sed -i "/^${USER}:/d" /etc/subuid /etc/subgid
       - name: Build with the single-ID fallback
+        if: ${{ !env.ACT }}
         shell: bash
         run: dist/crampon build tests/integration/oci.toml
       - name: Verify guest ownership in the OCI layer
+        if: ${{ !env.ACT }}
         shell: bash
         run: |
           image=dist/crampon-oci/image.tar
@@ -111,11 +116,13 @@ jobs:
           [[ $(sudo stat -c '%u:%g:%a' "$RUNNER_TEMP/rootfs/home/app/config") == 1000:1000:640 ]]
           [[ $(sudo stat -c '%u:%g:%a' "$RUNNER_TEMP/rootfs/bin/bbsuid") == 0:0:4111 ]]
       - name: Build a UKI with the single-ID fallback and check ownership in the booted image
+        if: ${{ !env.ACT }}
         shell: bash
         run: |
           dist/crampon build tests/integration/uki.toml
           dist/crampon test --expect 'CRAMPON-UKI-OK x86_64' tests/integration/uki.toml
       - name: Build and boot a disk with the single-ID fallback
+        if: ${{ !env.ACT }}
         shell: bash
         run: |
           dist/crampon build examples/minimal.toml
