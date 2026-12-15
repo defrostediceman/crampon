@@ -185,8 +185,8 @@ func build(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// releaseVersion is a SemVer release tag, as `just validate-version` and the
-// action accept it. sourceVersion is what git describe adds to one for a
+// releaseVersion is a SemVer release tag, as the shared verify-tag action and
+// the action accept it. sourceVersion is what git describe adds to one for a
 // build that is not of the tag itself.
 var (
 	releaseVersion = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$`)

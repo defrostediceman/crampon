@@ -48,18 +48,24 @@ Each `TestFactsMatchUpstream` failure names a behaviour to port in
 
 ## Releases
 
-Every push to `main` may release. The Tag workflow runs `just release-next`,
-which reads the conventional commits since the last final release:
-`fix`, `perf` and `revert` (or GitHub's `Revert "…"`) make a patch, `feat` a
-minor, and `!` or `BREAKING CHANGE` a major, which is a minor before 1.0.
-Other types release nothing. Merges are squashed, so the pull request title
-decides, along with a `BREAKING CHANGE:` line in its description.
+Every push to `main` may release. The Tag workflow runs the shared
+`release-tag` action, which reads the conventional commits since the last
+final release:
 
-When a release is due, `just release-main` makes an annotated tag on that
-commit and starts the Release workflow on it. Re-running Tag starts Release
-again for a final tag on that commit with no release, not even a draft, and no
-run in progress. A release that failed and left a draft is finished by
-re-running its Release run's failed jobs.
+- `fix`, `perf` and `revert` (or GitHub's `Revert "…"`) make a patch;
+- `feat` makes a minor;
+- `!` or `BREAKING CHANGE` makes a major, or a minor before 1.0;
+- other types release nothing.
+
+Merges are squashed, so the pull request title decides, along with a
+`BREAKING CHANGE:` line in its description.
+
+When a release is due, it makes an annotated tag on that commit and starts the
+Release workflow on it. Re-running Tag starts Release again for a final tag on
+that commit with no release, not even a draft, and no run in progress.
+
+A release that failed and left a draft is finished by re-running its Release
+run's failed jobs.
 
 For a pre-release, push an annotated tag on `main` by hand:
 
@@ -85,15 +91,13 @@ ML-DSA-65+Ed25519, with no password. Its public half is
 `packaging/RPM-GPG-KEY-defrostediceman`, shared by defrostediceman's
 projects.
 
-- nfpm builds the RPMs unsigned. `rpmsign --rpmv6` then signs them through
-  Sequoia's `sq`, in the pinned Fedora 45 container.
+- nfpm builds the RPMs unsigned. The shared `rpm-sign` recipe then signs them
+  with `rpmsign` and Sequoia's `sq`, and checks them against that file.
 - Fedora 45 is the supported floor. Fedora 44 and CentOS Stream 10 verified
   the signature too when tested.
 - Set the key as a secret of the `release` environment, never as a
   repository secret, which every workflow could read.
-- Without that file nothing is signed, whatever the secret holds. Set the
-  secret first, then merge the file.
-- With it, a release fails without the secret, or if its RPMs are not signed
+- A release fails without the secret, or if its RPMs are not signed
   only with ML-DSA-65+Ed25519 signatures that verify against the file.
 - `just rpm-sign-test` proves the signing path in CI with a key made for the
   test.
