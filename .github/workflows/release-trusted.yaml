@@ -39,15 +39,11 @@ jobs:
       - uses: defrostediceman/actions/setup-just@main
       - uses: defrostediceman/actions/setup-podman@main
       - id: tag
-        run: |
-          [[ "$GITHUB_REF" == "refs/tags/$TAG" ]] || { echo "::error::release input does not match its tag ref"; exit 1; }
-          commit=$(just verify-tag "$TAG")
-          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+        uses: defrostediceman/actions/verify-tag@main
+      - run: just release-checkout "$TAG" "$VERIFIED" "$COMMIT"
         env:
-          GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
-      - run: git checkout --detach "$COMMIT"
-        env:
+          VERIFIED: ${{ steps.tag.outputs.tag }}
           COMMIT: ${{ steps.tag.outputs.commit }}
       - run: just check
       - run: just install-cosign

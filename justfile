@@ -178,7 +178,8 @@ _package-version:
     [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ && ! $v =~ (-[0-9]+-g[0-9a-f]+|-dirty)$ ]] || v=0.0.0-dev
     echo "$v"
 
-# An RPM of each binary, added to checksums.txt.
+# An RPM of each binary, added to checksums.txt. With RPM_SIGNING_KEY, the
+# armoured private key whose public half is {{ rpm_key }}, they are signed.
 [group('release')]
 rpm: release
     #!/usr/bin/env bash
@@ -186,34 +187,20 @@ rpm: release
     v=$({{ just_executable() }} _package-version)
     epoch=$(git log -1 --format=%ct)
     rm -f dist/crampon-*.rpm
-    # RPM_SIGNING_KEY is the armoured OpenPGP v6 private key, hybrid
-    # ML-DSA-65+Ed25519 with no password, whose public half is {{ rpm_key }}.
-    # The RPMs are signed once that file is in the repository, and a release's
-    # must be.
-    key=dist/.rpm-signing.key
-    rm -f -- "$key"
-    trap 'rm -f -- "$key" dist/.nfpm-*.yaml' EXIT
-    if [[ -e {{ rpm_key }} && -n ${RPM_SIGNING_KEY:-} ]]; then
-        (umask 077 && printf '%s\n' "$RPM_SIGNING_KEY" > "$key")
-    elif [[ -e {{ rpm_key }} && $v != 0.0.0-dev ]]; then
-        echo "RPM_SIGNING_KEY is not set: a release's RPMs are signed" >&2; exit 1
-    fi
+    # A release's RPMs are signed.
+    [[ -n ${RPM_SIGNING_KEY:-} || $v == 0.0.0-dev ]] || { echo "RPM_SIGNING_KEY is not set: a release's RPMs are signed" >&2; exit 1; }
+    trap 'rm -f -- dist/.nfpm-*.yaml' EXIT
     for a in amd64 arm64; do
         case $a in amd64) rpmarch=x86_64 ;; arm64) rpmarch=aarch64 ;; esac
         sed -e "s|@ARCH@|$a|" -e "s|@VERSION@|$v|" -e "s|@BIN@|dist/crampon-linux-$a|" packaging/nfpm.yaml > "dist/.nfpm-$a.yaml"
         just go env SOURCE_DATE_EPOCH="$epoch" {{ nfpm }} package -f "dist/.nfpm-$a.yaml" -p rpm -t "dist/crampon-$v-1.$rpmarch.rpm"
     done
-    # nfpm signs only with RSA in v4 signatures: rpm 6's rpmsign adds the v6
-    # signature that a post-quantum key needs, through Sequoia's sq.
-    if [[ -e $key ]]; then
-        {{ runtime }} run --rm -v "{{ root }}/dist:/dist:z" -v "{{ root }}/$key:/key:ro,z" {{ fedora_image }} bash -euo pipefail -c '
-            dnf -q install -y rpm-sign sequoia-sq >/dev/null
-            export HOME=$(mktemp -d)
-            sq key import /key >/dev/null
-            fpr=$(sq inspect /key 2>/dev/null | sed -n "s/^ *Fingerprint: *//p" | head -1)
-            [[ -n $fpr ]] || { echo "RPM_SIGNING_KEY is not an OpenPGP key" >&2; exit 1; }
-            shopt -s failglob
-            rpmsign --rpmv6 --define "_openpgp_sign sq" --define "_openpgp_sign_id $fpr" --addsign /dist/crampon-*.rpm >/dev/null'
+    # nfpm cannot sign with a post-quantum key: the shared rpm-sign recipe does,
+    # and checks each RPM against {{ rpm_key }}.
+    if [[ -n ${RPM_SIGNING_KEY:-} ]]; then
+        actions=$({{ just_executable() }} _actions)
+        RPM_SIGN_TEST= {{ just_executable() }} --justfile "$actions/just/shared.just" --working-directory "{{ root }}" \
+            rpm_key="{{ root }}/{{ rpm_key }}" rpm-sign dist
     fi
     just _checksums
 
@@ -244,12 +231,6 @@ rpm-check tag="":
             if [[ ! $signature =~ ^(\(none\))*$ ]]; then
                 [[ -e /key ]] || { echo "$r is signed, but there is no {{ rpm_key }} to check it with" >&2; exit 1; }
                 rpmkeys --checksig "$r" | grep -q "signatures OK" || { echo "$r: its signature does not verify with {{ rpm_key }}" >&2; rpmkeys --checksig -v "$r" >&2 || true; exit 1; }
-                # Every signature, and no legacy one, is post-quantum.
-                algorithms=$(rpm -qp --nosignature --qf "[%{OPENPGP:pgpsig}\n]" "$r" | cut -d, -f1)
-                legacy=$(rpm -qp --nosignature --qf "%{RSAHEADER:pgpsig}%{DSAHEADER:pgpsig}" "$r")
-                if [[ -z $algorithms || $legacy != "(none)(none)" ]] || grep -qv "^ML-DSA-65+Ed25519/" <<<"$algorithms"; then
-                    echo "$r: not signed with post-quantum keys only: $algorithms $legacy" >&2; exit 1
-                fi
                 check=1
             elif [[ -e /key && -n $RELEASE ]]; then
                 echo "$r is a release RPM with no signature" >&2; exit 1
@@ -408,92 +389,15 @@ rpm-sign-test:
     # Signed with a key that is now gone.
     rm -f dist/crampon-*.rpm
 
+# In a release's run: checks out the commit that the shared verify-tag action
+# found the run's tag to name. The tag the release was asked for must be it.
 [group('release')]
 [positional-arguments]
-validate-version tag:
+release-checkout tag verified commit:
     #!/usr/bin/env bash
     set -euo pipefail
-    tag=$1
-    [[ $tag =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]] || { echo "not a SemVer release tag: $tag" >&2; exit 2; }
-    if [[ $tag == *-* ]]; then
-        prerelease=${tag#*-}
-        IFS=. read -ra identifiers <<< "$prerelease"
-        for identifier in "${identifiers[@]}"; do
-            [[ ! $identifier =~ ^0[0-9]+$ ]] || { echo "numeric prerelease identifier has a leading zero: $identifier" >&2; exit 2; }
-        done
-    fi
-
-# The next release's tag, from the conventional commits since the last final
-# release, or nothing.
-[group('release')]
-release-next:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    last=$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude 'v*-*' 2>/dev/null) \
-        || { echo "no release tag to count from" >&2; exit 1; }
-    [[ $last =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] || { echo "the last release tag, $last, is not vMAJOR.MINOR.PATCH" >&2; exit 1; }
-    major=${BASH_REMATCH[1]} minor=${BASH_REMATCH[2]} patch=${BASH_REMATCH[3]}
-    # 1 a patch, 2 a minor, 3 a major
-    bump=0 re='^([a-z]+)(\([^)]*\))?(!)?: '
-    while IFS= read -r -d '' message; do
-        [[ ${message%%$'\n'*} =~ $re ]] || continue
-        b=0
-        if [[ -n ${BASH_REMATCH[3]} ]] || grep -qE '^BREAKING[ -]CHANGE: ' <<<"$message"; then b=3
-        elif [[ ${BASH_REMATCH[1]} == feat ]]; then b=2
-        elif [[ ${BASH_REMATCH[1]} =~ ^(fix|perf|revert)$ ]]; then b=1
-        fi
-        (( b <= bump )) || bump=$b
-    done < <(git log -z --format=%B "$last..HEAD")
-    # GitHub's Revert button
-    ! grep -q '^Revert "' < <(git log --format=%s "$last..HEAD") || (( bump >= 1 )) || bump=1
-    # before 1.0 a breaking change is a minor
-    (( major > 0 || bump < 3 )) || bump=2
-    case $bump in
-        3) echo "v$((major + 1)).0.0" ;;
-        2) echo "v$major.$((minor + 1)).0" ;;
-        1) echo "v$major.$minor.$((patch + 1))" ;;
-    esac
-
-# CI only: tags this commit with the next release's tag, if it calls for one,
-# and starts Release on it. Run again, it starts Release on a final tag here
-# that has neither a release nor a run.
-[group('release')]
-release-main:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    tag=$(git tag --points-at HEAD --list 'v*' | grep -v -- - | sort -V | tail -1 || true)
-    if [[ -n $tag ]]; then
-        if gh release view "$tag" --repo {{ repo }} >/dev/null 2>&1; then echo "$tag is released"; exit 0; fi
-        running=$(gh run list --repo {{ repo }} --workflow release.yaml --branch "$tag" --json status --jq '[.[] | select(.status != "completed")] | length')
-        if (( running > 0 )); then echo "$tag is being released"; exit 0; fi
-        gh workflow run release.yaml --repo {{ repo }} --ref "$tag"
-        echo "started Release on $tag"
-        exit 0
-    fi
-    tag=$({{ just_executable() }} release-next)
-    [[ -n $tag ]] || { echo "nothing to release"; exit 0; }
-    {{ just_executable() }} validate-version "$tag"
-    commit=$(git rev-parse HEAD)
-    object=$(gh api "repos/{{ repo }}/git/tags" -f tag="$tag" -f message="$tag" -f object="$commit" -f type=commit --jq .sha)
-    # fails if the tag is there already
-    gh api "repos/{{ repo }}/git/refs" -f ref="refs/tags/$tag" -f sha="$object" >/dev/null
-    gh workflow run release.yaml --repo {{ repo }} --ref "$tag"
-    echo "tagged $commit $tag; Release publishes it"
-
-[group('release')]
-[positional-arguments]
-verify-tag tag: (validate-version tag)
-    #!/usr/bin/env bash
-    set -euo pipefail
-    tag=$1
-    object=$(gh api "repos/{{ repo }}/git/ref/tags/$tag" --jq 'select(.object.type == "tag") | .object.sha')
-    [[ -n $object ]] || { echo "::error::$tag is not an annotated tag" >&2; exit 1; }
-    info=$(gh api "repos/{{ repo }}/git/tags/$object")
-    commit=$(jq -er --arg tag "$tag" 'select(.tag == $tag and .object.type == "commit") | .object.sha' <<<"$info") \
-        || { echo "::error::$tag does not name a commit" >&2; exit 1; }
-    # by its full name: a tag called origin/main would be found before the branch
-    git merge-base --is-ancestor "$commit" refs/remotes/origin/main || { echo "::error::$tag is not on main" >&2; exit 1; }
-    printf '%s\n' "$commit"
+    [[ -n $1 && $1 == "$2" ]] || { echo "::error::the release is of $1, but this run's tag is $2" >&2; exit 1; }
+    git checkout -q --detach "$3"
 
 [group('release')]
 install-cosign:
