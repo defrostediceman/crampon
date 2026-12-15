@@ -11,14 +11,14 @@ provenance. Use the tag of the release you are installing.
 
 ```sh
 arch=amd64       # or arm64
-version=v0.6.1   # the release you are installing
+version=v0.8.0   # the release you are installing
 base="https://github.com/defrostediceman/crampon/releases/download/$version"
 for f in "crampon-linux-$arch" checksums.txt; do
   curl -fsSLO "$base/$f"
   curl -fsSLO "$base/$f.sigstore.json"
 done
 
-identity="https://github.com/defrostediceman/crampon/.github/workflows/release-trusted.yaml@refs/heads/main"
+identity="https://github.com/defrostediceman/actions/.github/workflows/release.yaml@refs/heads/main"
 repository=defrostediceman/crampon
 for f in checksums.txt "crampon-linux-$arch"; do
   cosign verify-blob "$f" --bundle "$f.sigstore.json" \
@@ -33,16 +33,14 @@ gh attestation verify "crampon-linux-$arch" --repo "$repository" \
   --cert-identity "$identity" --source-ref "refs/tags/$version"
 ```
 
-Crampon's releases are moving to a workflow shared with other repositories.
-For a release whose binaries it signed, use this identity instead:
+That identity is of a workflow which signs for every repository that calls it,
+so the checks of the repository and the tag matter as much.
+
+v0.7.0 and older were signed by Crampon's own workflow. For those, use:
 
 ```sh
-identity="https://github.com/defrostediceman/actions/.github/workflows/release.yaml@refs/heads/main"
+identity="https://github.com/defrostediceman/crampon/.github/workflows/release-trusted.yaml@refs/heads/main"
 ```
-
-It signs for every repository that calls it, so the checks above of the
-repository and the tag matter as much as the identity. Container images keep
-the first identity.
 
 ## Container image
 

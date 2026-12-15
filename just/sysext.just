@@ -3,7 +3,8 @@
 # A systemd-sysext image of each binary, for image-based hosts such as bootc:
 # for any distribution, and one architecture, built by the shared sysext
 # recipe. It needs the binaries of just release. The images are added to
-# checksums.txt and listed alone in SHA256SUMS, which systemd-sysupdate reads.
+# checksums.txt, and listed alone in a SHA256SUMS that only sysext-check reads:
+# a release's lists every file.
 [doc("Build a systemd-sysext image of each binary, after release")]
 [group('release')]
 sysext:

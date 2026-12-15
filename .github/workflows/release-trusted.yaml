@@ -1,15 +1,14 @@
 name: Trusted release
 
+# Releases the run's tag. The shared workflow of defrostediceman/actions checks
+# it, builds & signs its files & leaves a draft. The jobs here try that draft &
+# make the container images, whose signatures name this workflow at main. Then
+# the shared one publishes it.
 on:
   workflow_call:
-    inputs:
-      tag:
-        description: The annotated SemVer tag on main that started the release.
-        required: true
-        type: string
     secrets:
-      # The caller must pass it even though it lives in the release
-      # environment: unpassed, it reaches the release job as an empty string.
+      # Each caller must pass it even though it lives in the release
+      # environment: unpassed, it reaches the job that signs as an empty string.
       RPM_SIGNING_KEY:
         description: The OpenPGP private key that signs the RPMs (packaging/RPM-GPG-KEY-defrostediceman is its public half).
         required: true
@@ -18,61 +17,22 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ inputs.tag }}
+  group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   release:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    # Holds RPM_SIGNING_KEY, and only v* tags may use it.
-    environment: release
     permissions:
       attestations: write
       contents: write
       id-token: write
-    steps:
-      - uses: defrostediceman/actions/checkout@main
-        with:
-          ref: refs/heads/main
-          fetch-depth: 0
-      - uses: defrostediceman/actions/setup-just@main
-      - uses: defrostediceman/actions/setup-podman@main
-      - id: tag
-        uses: defrostediceman/actions/verify-tag@main
-      - run: just release-checkout "$TAG" "$VERIFIED" "$COMMIT"
-        env:
-          TAG: ${{ inputs.tag }}
-          VERIFIED: ${{ steps.tag.outputs.tag }}
-          COMMIT: ${{ steps.tag.outputs.commit }}
-      - run: just check
-      - run: just install-cosign
-      - run: just rpm
-        env:
-          RPM_SIGNING_KEY: ${{ secrets.RPM_SIGNING_KEY }}
-      # Before anything is signed into the public transparency log.
-      - run: just rpm-check "$TAG"
-        env:
-          TAG: ${{ inputs.tag }}
-      - run: just sysext
-      - run: just sysext-check "$TAG"
-        env:
-          TAG: ${{ inputs.tag }}
-      - run: just sign-release
-      - run: just verify-release-signatures "$IDENTITY"
-        env:
-          IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/release-trusted.yaml@refs/heads/main
-      - name: Attest release binaries
-        id: attest
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
-        with:
-          subject-checksums: dist/checksums.txt
-      - run: just publish "$TAG" "$COMMIT" "$BUNDLE"
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag }}
-          COMMIT: ${{ steps.tag.outputs.commit }}
-          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+    uses: defrostediceman/actions/.github/workflows/release.yaml@main
+    with:
+      check: check
+      assets: release-assets
+      promote: false
+    secrets:
+      RPM_SIGNING_KEY: ${{ secrets.RPM_SIGNING_KEY }}
 
   smoke:
     name: smoke test the draft release (${{ matrix.runner }})
@@ -93,9 +53,15 @@ jobs:
       - uses: defrostediceman/actions/checkout@main
         with:
           persist-credentials: false
+      - uses: defrostediceman/actions/setup-just@main
+      - uses: defrostediceman/actions/setup-podman@main
+      - run: just rpm-draft-check "$TAG"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release.outputs.tag }}
       - uses: ./
         with:
-          version: ${{ inputs.tag }}
+          version: ${{ needs.release.outputs.tag }}
           config: ${{ matrix.config }}
 
   container:
@@ -107,11 +73,11 @@ jobs:
       packages: write
     uses: ./.github/workflows/container.yaml
     with:
-      version: ${{ inputs.tag }}
+      version: ${{ needs.release.outputs.tag }}
       push: true
 
   container-manifest:
-    needs: [container, smoke]
+    needs: [release, container, smoke]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -127,11 +93,11 @@ jobs:
       - run: just container-manifest "$TAG"
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag }}
+          TAG: ${{ needs.release.outputs.tag }}
       - id: image
         run: just image-outputs "ghcr.io/$GITHUB_REPOSITORY:$TAG"
         env:
-          TAG: ${{ inputs.tag }}
+          TAG: ${{ needs.release.outputs.tag }}
       - run: just sign-container "$NAME" "$DIGEST"
         env:
           NAME: ${{ steps.image.outputs.name }}
@@ -145,16 +111,9 @@ jobs:
           create-storage-record: false
 
   promote:
-    needs: [smoke, container-manifest]
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+    needs: [release, smoke, container-manifest]
     permissions:
       contents: write
-    steps:
-      - uses: defrostediceman/actions/checkout@main
-      - uses: defrostediceman/actions/setup-just@main
-      - uses: defrostediceman/actions/setup-podman@main
-      - run: just promote "$TAG"
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag }}
+    uses: defrostediceman/actions/.github/workflows/promote.yaml@main
+    with:
+      sums: ${{ needs.release.outputs.sums }}
