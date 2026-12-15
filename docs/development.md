@@ -65,3 +65,19 @@ rejects a tag that is not annotated, does not name a commit or is outside
 smoke-tests the binaries, RPMs and container image. A fully green final
 release becomes `latest` only if it is the highest final release; a fully
 green pre-release is published as a pre-release.
+
+### RPM signing key
+
+The release signs the RPMs with the OpenPGP key in the `RPM_SIGNING_KEY`
+secret: an armoured RSA private key with no passphrase. Its public half is
+`packaging/RPM-GPG-KEY-crampon`.
+
+- Without that file nothing is signed, whatever the secret holds. Set the
+  secret first, then merge the file.
+- With it, a release fails without the secret, or if its RPMs do not verify
+  against the file. `just rpm-sign-test` proves the signing path in CI with a
+  key made for the test.
+- To replace the key, change the secret and the file together.
+
+Anyone who can push a tag or a branch to the repository can read the secret,
+unlike the Sigstore identity, which only the workflow on `main` obtains.

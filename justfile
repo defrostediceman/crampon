@@ -6,6 +6,7 @@ _pin := 'v=$(sed -nE "s/^FROM[[:space:]]+([^[:space:]]+)[[:space:]]+AS[[:space:]
 go_image := shell(_pin, root / "tools/Containerfile", "go")
 fedora_image := shell(_pin, root / "tools/Containerfile", "fedora")
 go_volume := "crampon-go"
+rpm_key := "packaging/RPM-GPG-KEY-crampon"
 nfpm := "go tool -modfile=tools/nfpm/go.mod nfpm"
 vm_image := "crampon-vm:dev"
 version := `git describe --tags --always --dirty 2>/dev/null || echo dev`
@@ -51,7 +52,7 @@ check: verify-upstream test
     just go {{ golangci }} run ./...
 
 [group('ci')]
-ci: verify-upstream-remote check vuln build rpm rpm-check
+ci: verify-upstream-remote check vuln build rpm rpm-check rpm-sign-test
     just go sh -c 'cd tools/nfpm && go mod tidy -diff && go mod verify'
     for config in examples/*.toml; do just go dist/crampon validate "$config"; done
     headers=$(just go readelf -l dist/crampon) && ! grep -q "Requesting program interpreter" <<<"$headers"
@@ -171,30 +172,80 @@ rpm: release
     [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ && ! $v =~ (-[0-9]+-g[0-9a-f]+|-dirty)$ ]] || v=0.0.0-dev
     epoch=$(git log -1 --format=%ct)
     rm -f dist/crampon-*.rpm
+    # RPM_SIGNING_KEY is the armoured OpenPGP private key (RSA, with no
+    # passphrase) whose public half is {{ rpm_key }}. The RPMs are signed once
+    # that file is in the repository, and a release's must be.
+    key=dist/.rpm-signing.key
+    rm -f -- "$key"
+    trap 'rm -f -- "$key" dist/.nfpm-*.yaml' EXIT
+    if [[ -e {{ rpm_key }} && -n ${RPM_SIGNING_KEY:-} ]]; then
+        (umask 077 && printf '%s\n' "$RPM_SIGNING_KEY" > "$key")
+    elif [[ -e {{ rpm_key }} && $v != 0.0.0-dev ]]; then
+        echo "RPM_SIGNING_KEY is not set: a release's RPMs are signed" >&2; exit 1
+    fi
     for a in amd64 arm64; do
         case $a in amd64) rpmarch=x86_64 ;; arm64) rpmarch=aarch64 ;; esac
         sed -e "s|@ARCH@|$a|" -e "s|@VERSION@|$v|" -e "s|@BIN@|dist/crampon-linux-$a|" packaging/nfpm.yaml > "dist/.nfpm-$a.yaml"
+        [[ ! -e $key ]] || printf 'rpm:\n  signature:\n    key_file: %s\n' "$key" >> "dist/.nfpm-$a.yaml"
         just go env SOURCE_DATE_EPOCH="$epoch" {{ nfpm }} package -f "dist/.nfpm-$a.yaml" -p rpm -t "dist/crampon-$v-1.$rpmarch.rpm"
-        rm "dist/.nfpm-$a.yaml"
     done
     just go sh -c 'cd dist && sha256sum crampon-linux-amd64 crampon-linux-arm64 crampon-*.rpm > checksums.txt'
 
 # The RPMs hold only files under /usr, and this machine's one installs with
-# dnf, which resolves what it needs, and runs in a clean Fedora.
+# dnf, which resolves what it needs, and runs in a clean Fedora. A signed RPM
+# must verify with {{ rpm_key }}, which dnf then checks it against. Given a
+# release's tag, the RPMs must be that release's, and signed once that key is
+# in the repository.
 [group('release')]
-rpm-check:
+[positional-arguments]
+rpm-check tag="":
     #!/usr/bin/env bash
     set -euo pipefail
-    {{ runtime }} run --rm -v "{{ root }}/dist:/rpms:ro,z" {{ fedora_image }} bash -euo pipefail -c '
+    tag=${1:-}
+    if [[ -n $tag ]]; then
+        want=$(printf '%s\n' "dist/crampon-${tag#v}-1.aarch64.rpm" "dist/crampon-${tag#v}-1.x86_64.rpm")
+        [[ $(ls dist/crampon-*.rpm) == "$want" ]] || { echo "dist does not hold exactly the RPMs of $tag" >&2; exit 1; }
+    fi
+    keys=()
+    [[ ! -e {{ rpm_key }} ]] || keys=(-v "{{ root }}/{{ rpm_key }}:/key:ro,z")
+    {{ runtime }} run --rm -e "RELEASE=$tag" -v "{{ root }}/dist:/rpms:ro,z" "${keys[@]}" {{ fedora_image }} bash -euo pipefail -c '
         shopt -s failglob
+        [[ ! -e /key ]] || rpm --import /key
+        check=0
         for r in /rpms/crampon-*.rpm; do
-            if rpm -qlp "$r" | grep -v "^/usr/"; then echo "$r: files outside /usr" >&2; exit 1; fi
+            if rpm -qlp --nosignature "$r" | grep -v "^/usr/"; then echo "$r: files outside /usr" >&2; exit 1; fi
+            signature=$(rpm -qp --nosignature --qf "%{RSAHEADER:pgpsig}%{DSAHEADER:pgpsig}%{OPENPGP}" "$r")
+            if [[ ! $signature =~ ^(\(none\))*$ ]]; then
+                [[ -e /key ]] || { echo "$r is signed, but there is no {{ rpm_key }} to check it with" >&2; exit 1; }
+                rpmkeys --checksig "$r" | grep -q "signatures OK" || { echo "$r: its signature does not verify with {{ rpm_key }}" >&2; rpmkeys --checksig -v "$r" >&2 || true; exit 1; }
+                check=1
+            elif [[ -e /key && -n $RELEASE ]]; then
+                echo "$r is a release RPM with no signature" >&2; exit 1
+            fi
         done
-        dnf -q install -y /rpms/crampon-*."$(uname -m)".rpm
+        dnf -q install -y --setopt=localpkg_gpgcheck=$check /rpms/crampon-*."$(uname -m)".rpm
         crampon --version
         test -s /usr/share/licenses/crampon/LICENSE
         if out=$(crampon update 2>&1) || [[ $out != *RPM* ]]; then echo "crampon update did not leave the RPM alone: $out" >&2; exit 1; fi
         echo "rpm-check: $(ls /rpms/crampon-*.rpm | wc -l) RPMs"'
+
+# Signs the RPMs with a key made for the occasion and checks them, as a
+# release does with the real one.
+[group('release')]
+rpm-sign-test:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    dir=$(mktemp -d dist/.sign-test.XXXXXX)
+    trap 'rm -rf -- "$dir"' EXIT
+    {{ runtime }} run --rm -v "{{ root }}/$dir:/out:z" {{ fedora_image }} bash -euo pipefail -c '
+        export GNUPGHOME=$(mktemp -d)
+        gpg --batch --quiet --passphrase "" --quick-generate-key "crampon rpm-sign-test" rsa3072 sign 1d
+        gpg --armor --export > /out/public
+        gpg --armor --export-secret-keys > /out/private'
+    RPM_SIGNING_KEY=$(<"$dir/private") {{ just_executable() }} rpm_key="$dir/public" rpm
+    {{ just_executable() }} rpm_key="$dir/public" rpm-check
+    # Signed with a key that is now gone.
+    rm -f dist/crampon-*.rpm
 
 [group('release')]
 [positional-arguments]
@@ -379,8 +430,8 @@ container-manifest tag:
     docker buildx imagetools create "${tags[@]}" "$image:$tag-amd64" "$image:$tag-arm64"
 
 [group('release')]
-sign-release: rpm
-    for artifact in dist/crampon-linux-amd64 dist/crampon-linux-arm64 dist/crampon-*.rpm dist/checksums.txt; do cosign sign-blob --yes --bundle "$artifact.sigstore.json" "$artifact"; done
+sign-release:
+    shopt -s failglob; for artifact in dist/crampon-linux-amd64 dist/crampon-linux-arm64 dist/crampon-*.rpm dist/checksums.txt; do cosign sign-blob --yes --bundle "$artifact.sigstore.json" "$artifact"; done
 
 [group('release')]
 [positional-arguments]

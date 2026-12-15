@@ -7,6 +7,10 @@ on:
         description: The annotated SemVer tag on main that started the release.
         required: true
         type: string
+    secrets:
+      RPM_SIGNING_KEY:
+        description: The OpenPGP private key that signs the RPMs (packaging/RPM-GPG-KEY-crampon is its public half).
+        required: false
 
 permissions:
   contents: read
@@ -42,6 +46,13 @@ jobs:
           COMMIT: ${{ steps.tag.outputs.commit }}
       - run: just check
       - run: just install-cosign
+      - run: just rpm
+        env:
+          RPM_SIGNING_KEY: ${{ secrets.RPM_SIGNING_KEY }}
+      # Before anything is signed into the public transparency log.
+      - run: just rpm-check "$TAG"
+        env:
+          TAG: ${{ inputs.tag }}
       - run: just sign-release
       - run: just verify-release-signatures "$IDENTITY"
         env:
