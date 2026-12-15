@@ -28,11 +28,12 @@ jobs:
       contents: write
       id-token: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: defrostediceman/actions/checkout@main
         with:
           ref: refs/heads/main
           fetch-depth: 0
-      - uses: ./.github/actions/setup
+      - uses: defrostediceman/actions/setup-just@main
+      - uses: defrostediceman/actions/setup-podman@main
       - id: tag
         run: |
           [[ "$GITHUB_REF" == "refs/tags/$TAG" ]] || { echo "::error::release input does not match its tag ref"; exit 1; }
@@ -89,7 +90,7 @@ jobs:
           - runner: ubuntu-24.04-arm
             config: tests/integration/aarch64.toml
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: defrostediceman/actions/checkout@main
         with:
           persist-credentials: false
       - uses: ./
@@ -119,8 +120,9 @@ jobs:
       id-token: write
       packages: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup
+      - uses: defrostediceman/actions/checkout@main
+      - uses: defrostediceman/actions/setup-just@main
+      - uses: defrostediceman/actions/setup-podman@main
       - run: just install-cosign
       - run: just container-manifest "$TAG"
         env:
@@ -149,8 +151,9 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup
+      - uses: defrostediceman/actions/checkout@main
+      - uses: defrostediceman/actions/setup-just@main
+      - uses: defrostediceman/actions/setup-podman@main
       - run: just promote "$TAG"
         env:
           GH_TOKEN: ${{ github.token }}
