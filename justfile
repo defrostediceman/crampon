@@ -531,7 +531,20 @@ image-outputs image:
 [group('release')]
 [positional-arguments]
 container-digest image:
-    @docker buildx imagetools inspect "$1" --raw | sha256sum | awk '{print "sha256:" $1}'
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # The registry may not serve an image for a moment after it is pushed.
+    raw=$(mktemp)
+    trap 'rm -f -- "$raw"' EXIT
+    for try in 1 2 3 4 5; do
+        if docker buildx imagetools inspect "$1" --raw > "$raw" && [[ -s $raw ]]; then
+            sha256sum < "$raw" | awk '{print "sha256:" $1}'
+            exit 0
+        fi
+        sleep $((try * 5))
+    done
+    echo "could not read $1 from its registry" >&2
+    exit 1
 
 [group('release')]
 [positional-arguments]
