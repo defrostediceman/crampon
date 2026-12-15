@@ -62,10 +62,10 @@ Release delegates to the trusted reusable workflow on protected `main`; code
 supplied only by the tag cannot obtain Crampon's trusted signing identity. It
 rejects a tag that is not annotated, does not name a commit or is outside
 `main`. It keeps the release as a draft while it builds, signs, attests and
-smoke-tests the binaries, RPMs, sysext images and container image. A fully
-green final
-release becomes `latest` only if it is the highest final release; a fully
-green pre-release is published as a pre-release.
+smoke-tests the binaries, RPMs, sysext images and container image.
+
+A fully green final release becomes `latest` only if it is the highest final
+release; a fully green pre-release is published as a pre-release.
 
 ### RPM signing key
 
