@@ -53,6 +53,10 @@ jobs:
       - run: just rpm-check "$TAG"
         env:
           TAG: ${{ inputs.tag }}
+      - run: just sysext
+      - run: just sysext-check "$TAG"
+        env:
+          TAG: ${{ inputs.tag }}
       - run: just sign-release
       - run: just verify-release-signatures "$IDENTITY"
         env:

@@ -52,7 +52,7 @@ check: verify-upstream test
     just go {{ golangci }} run ./...
 
 [group('ci')]
-ci: verify-upstream-remote check vuln build rpm rpm-check rpm-sign-test
+ci: verify-upstream-remote check vuln build rpm rpm-check rpm-sign-test sysext sysext-check
     just go sh -c 'cd tools/nfpm && go mod tidy -diff && go mod verify'
     for config in examples/*.toml; do just go dist/crampon validate "$config"; done
     headers=$(just go readelf -l dist/crampon) && ! grep -q "Requesting program interpreter" <<<"$headers"
@@ -159,17 +159,31 @@ vm disk target=guest_arch memory="2G" cpus="2": vm-container
 
 [group('release')]
 release:
+    rm -f dist/crampon-*.rpm dist/crampon-*.raw dist/SHA256SUMS
     for a in amd64 arm64; do CGO_ENABLED=0 GOOS=linux GOARCH=$a just go go build -trimpath -buildvcs=false -ldflags {{ quote(ldflags) }} -o dist/crampon-linux-$a ./cmd/crampon; done
-    just go sh -c 'cd dist && sha256sum crampon-linux-amd64 crampon-linux-arm64 > checksums.txt'
+    just _checksums
+
+# checksums.txt lists the binaries and whichever packages of them are built.
+[private]
+_checksums:
+    just go sh -c 'cd dist && sha256sum crampon-linux-amd64 crampon-linux-arm64 $(ls crampon-*.rpm crampon-*.raw 2>/dev/null) > checksums.txt'
+
+# The version a package carries: the release's, or 0.0.0-dev between releases.
+[private]
+_package-version:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    v={{ version }}
+    v=${v#v}
+    [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ && ! $v =~ (-[0-9]+-g[0-9a-f]+|-dirty)$ ]] || v=0.0.0-dev
+    echo "$v"
 
 # An RPM of each binary, added to checksums.txt.
 [group('release')]
 rpm: release
     #!/usr/bin/env bash
     set -euo pipefail
-    v={{ version }}
-    v=${v#v}
-    [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ && ! $v =~ (-[0-9]+-g[0-9a-f]+|-dirty)$ ]] || v=0.0.0-dev
+    v=$({{ just_executable() }} _package-version)
     epoch=$(git log -1 --format=%ct)
     rm -f dist/crampon-*.rpm
     # RPM_SIGNING_KEY is the armoured OpenPGP private key (RSA, with no
@@ -189,7 +203,7 @@ rpm: release
         [[ ! -e $key ]] || printf 'rpm:\n  signature:\n    key_file: %s\n' "$key" >> "dist/.nfpm-$a.yaml"
         just go env SOURCE_DATE_EPOCH="$epoch" {{ nfpm }} package -f "dist/.nfpm-$a.yaml" -p rpm -t "dist/crampon-$v-1.$rpmarch.rpm"
     done
-    just go sh -c 'cd dist && sha256sum crampon-linux-amd64 crampon-linux-arm64 crampon-*.rpm > checksums.txt'
+    just _checksums
 
 # The RPMs hold only files under /usr, and this machine's one installs with
 # dnf, which resolves what it needs, and runs in a clean Fedora. A signed RPM
@@ -228,6 +242,116 @@ rpm-check tag="":
         test -s /usr/share/licenses/crampon/LICENSE
         if out=$(crampon update 2>&1) || [[ $out != *RPM* ]]; then echo "crampon update did not leave the RPM alone: $out" >&2; exit 1; fi
         echo "rpm-check: $(ls /rpms/crampon-*.rpm | wc -l) RPMs"'
+
+# A systemd-sysext image of each binary, for image-based hosts such as bootc:
+# for any distribution, and one architecture. It needs the binaries of just
+# release. The images are added to checksums.txt and listed alone in
+# SHA256SUMS, which systemd-sysupdate reads.
+[group('release')]
+sysext:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    v=$({{ just_executable() }} _package-version)
+    epoch=$(git log -1 --format=%ct)
+    for a in amd64 arm64; do
+        [[ -s dist/crampon-linux-$a ]] || { echo "dist/crampon-linux-$a is missing: run just release first" >&2; exit 1; }
+    done
+    rm -f dist/crampon-*.raw dist/SHA256SUMS
+    {{ runtime }} run --rm -e "V=$v" -e "EPOCH=$epoch" -v "{{ root }}/dist:/dist:z" -v "{{ root }}/LICENSE:/LICENSE:ro,z" {{ fedora_image }} bash -euo pipefail -c '
+        dnf -q install -y squashfs-tools >/dev/null
+        id=usr/lib/extension-release.d/extension-release.crampon
+        for pair in amd64:x86-64 arm64:arm64; do
+            a=${pair%:*} arch=${pair#*:}
+            tree=$(mktemp -d)
+            chmod 0755 "$tree"
+            install -D -m 0755 "/dist/crampon-linux-$a" "$tree/usr/bin/crampon"
+            install -D -m 0644 /LICENSE "$tree/usr/share/licenses/crampon/LICENSE"
+            mkdir -p "$tree/${id%/*}"
+            printf "ID=_any\nARCHITECTURE=%s\nSYSEXT_SCOPE=system\n" "$arch" > "$tree/$id"
+            # The SELinux labels these paths have in every policy that has
+            # them, so that a confined host runs the binary.
+            (cd "$tree" && find usr | LC_ALL=C sort) | while read -r path; do
+                case $path in usr/bin*) type=bin_t ;; usr/lib*) type=lib_t ;; *) type=usr_t ;; esac
+                printf "%s x security.selinux=system_u:object_r:%s:s0\n" "$path" "$type"
+            done > "$tree.pseudo"
+            # The image is found by a name that has its version too.
+            printf "%s x user.extension-release.strict=false\n" "$id" >> "$tree.pseudo"
+            mksquashfs "$tree" "/dist/crampon-$V-$arch.raw" -quiet -no-progress -all-root -comp zstd \
+                -xattrs-exclude ".*" -pf "$tree.pseudo" -mkfs-time "$EPOCH" -all-time "$EPOCH"
+        done
+        cd /dist && sha256sum crampon-*.raw > SHA256SUMS'
+    just _checksums
+
+# Each sysext image holds its binary, the licence and an extension-release for
+# its architecture, with their SELinux labels, and this machine's binary runs. Given a release's tag, the
+# images must be that release's.
+[group('release')]
+[positional-arguments]
+sysext-check tag="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tag=${1:-}
+    if [[ -n $tag ]]; then
+        want=$(printf '%s\n' "dist/crampon-${tag#v}-arm64.raw" "dist/crampon-${tag#v}-x86-64.raw")
+        [[ $(ls dist/crampon-*.raw) == "$want" ]] || { echo "dist does not hold exactly the sysext images of $tag" >&2; exit 1; }
+    fi
+    {{ runtime }} run --rm -e "RELEASE=$tag" -v "{{ root }}/dist:/dist:ro,z" -v "{{ root }}/LICENSE:/LICENSE:ro,z" {{ fedora_image }} bash -euo pipefail -c '
+        dnf -q install -y squashfs-tools >/dev/null
+        fail() { echo "sysext-check: $1" >&2; exit 1; }
+        id=usr/lib/extension-release.d/extension-release.crampon
+        want=$(printf "%s\n" usr/bin/crampon "$id" usr/share/licenses/crampon/LICENSE)
+        labels=$(for l in usr:usr_t usr/bin:bin_t usr/bin/crampon:bin_t usr/lib:lib_t usr/lib/extension-release.d:lib_t "$id:lib_t" \
+            usr/share:usr_t usr/share/licenses:usr_t usr/share/licenses/crampon:usr_t usr/share/licenses/crampon/LICENSE:usr_t; do
+            echo "${l%:*} x security.selinux=system_u:object_r:${l#*:}:s0"
+        done; echo "$id x user.extension-release.strict=false")
+        case $(uname -m) in x86_64) native=x86-64 ;; aarch64) native=arm64 ;; esac
+        cd /dist
+        sha256sum --quiet -c SHA256SUMS
+        [[ $(awk "{print \$2}" SHA256SUMS) == "$(ls crampon-*.raw)" ]] || fail "SHA256SUMS does not list exactly the images"
+        for pair in amd64:x86-64 arm64:arm64; do
+            a=${pair%:*} arch=${pair#*:}
+            raw=(crampon-*-"$arch".raw)
+            (( ${#raw[@]} == 1 )) && [[ -s ${raw[0]} ]] || fail "not one image for $arch"
+            grep -q " ${raw[0]}\$" checksums.txt || fail "checksums.txt does not list ${raw[0]}"
+            out=$(mktemp -d)
+            unsquashfs -q -n -no-xattrs -d "$out/root" "${raw[0]}"
+            got=$(cd "$out/root" && find . ! -type d -printf "%P\n" | LC_ALL=C sort)
+            [[ $got == "$want" ]] || fail "${raw[0]} holds: $got"
+            [[ $(<"$out/root/$id") == "ID=_any"$'\''\n'\''"ARCHITECTURE=$arch"$'\''\n'\''"SYSEXT_SCOPE=system" ]] || fail "${raw[0]}: $id says: $(<"$out/root/$id")"
+            [[ $(sha256sum < "$out/root/usr/bin/crampon") == "$(sha256sum < "crampon-linux-$a")" ]] || fail "${raw[0]} does not hold crampon-linux-$a"
+            [[ $(stat -c %u:%g:%a "$out/root/usr/bin/crampon" "$out/root/usr" | sort -u) == 0:0:755 ]] || fail "${raw[0]}: wrong owner or mode"
+            [[ $(sha256sum < "$out/root/usr/share/licenses/crampon/LICENSE") == "$(sha256sum < /LICENSE)" ]] || fail "${raw[0]} does not hold LICENSE"
+            got=$(unsquashfs -pf /dev/stdout "${raw[0]}" | grep -aE "^usr[^ ]* x (security|user)\." | LC_ALL=C sort)
+            [[ $got == "$(LC_ALL=C sort <<<"$labels")" ]] || fail "${raw[0]} has the extended attributes: $got"
+            [[ $arch == "$native" ]] || continue
+            version=$("$out/root/usr/bin/crampon" --version)
+            echo "$version"
+            [[ -z $RELEASE || $version == "crampon $RELEASE "* ]] || fail "${raw[0]} holds $version, not $RELEASE"
+        done
+        echo "sysext-check: $(ls crampon-*.raw | wc -l) images"'
+
+# CI runners only: merges this machine's sysext image into /usr with
+# systemd-sysext, runs crampon from it, and unmerges it.
+[group('ci')]
+sysext-merge-test:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    [[ "${CI:-}" == true ]] || { echo "sysext-merge-test changes /usr: it is for CI runners only" >&2; exit 1; }
+    case {{ arch }} in amd64) arch=x86-64 ;; arm64) arch=arm64 ;; esac
+    shopt -s failglob
+    raw=(dist/crampon-*-"$arch".raw)
+    command -v systemd-sysext >/dev/null || { sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq systemd-container; }
+    [[ ! -e /usr/bin/crampon ]] || { echo "/usr/bin/crampon is there already" >&2; exit 1; }
+    sudo install -D -m 0644 "${raw[0]}" "/run/extensions.d/${raw[0]##*/}"
+    sudo mkdir -p /run/extensions
+    sudo ln -s "../extensions.d/${raw[0]##*/}" /run/extensions/crampon.raw
+    trap 'sudo systemd-sysext unmerge || true; sudo rm -f /run/extensions/crampon.raw "/run/extensions.d/${raw[0]##*/}"' EXIT
+    sudo systemd-sysext refresh
+    systemd-sysext status
+    /usr/bin/crampon --version
+    /usr/bin/crampon validate examples/minimal.toml
+    if out=$(/usr/bin/crampon update 2>&1) || [[ $out != *sysext* ]]; then echo "crampon update did not leave the sysext image alone: $out" >&2; exit 1; fi
+    echo "sysext-merge-test: $out"
 
 # Signs the RPMs with a key made for the occasion and checks them, as a
 # release does with the real one.
@@ -431,12 +555,12 @@ container-manifest tag:
 
 [group('release')]
 sign-release:
-    shopt -s failglob; for artifact in dist/crampon-linux-amd64 dist/crampon-linux-arm64 dist/crampon-*.rpm dist/checksums.txt; do cosign sign-blob --yes --bundle "$artifact.sigstore.json" "$artifact"; done
+    shopt -s failglob; for artifact in dist/crampon-linux-amd64 dist/crampon-linux-arm64 dist/crampon-*.rpm dist/crampon-*.raw dist/checksums.txt dist/SHA256SUMS; do cosign sign-blob --yes --bundle "$artifact.sigstore.json" "$artifact"; done
 
 [group('release')]
 [positional-arguments]
 verify-release-signatures identity:
-    for artifact in dist/crampon-linux-amd64 dist/crampon-linux-arm64 dist/crampon-*.rpm dist/checksums.txt; do cosign verify-blob --bundle "$artifact.sigstore.json" --certificate-identity "$1" --certificate-oidc-issuer https://token.actions.githubusercontent.com "$artifact"; done
+    for artifact in dist/crampon-linux-amd64 dist/crampon-linux-arm64 dist/crampon-*.rpm dist/crampon-*.raw dist/checksums.txt dist/SHA256SUMS; do cosign verify-blob --bundle "$artifact.sigstore.json" --certificate-identity "$1" --certificate-oidc-issuer https://token.actions.githubusercontent.com "$artifact"; done
 
 [group('release')]
 [positional-arguments]
@@ -447,7 +571,7 @@ publish tag commit provenance:
     cp -- "$3" "dist/crampon-$tag-provenance.sigstore.json"
     now=$(gh api "repos/{{ repo }}/commits/$tag" --jq .sha)
     [[ $now == "$commit" ]] || { echo "::error::$tag now names $now, not the $commit that was built"; exit 1; }
-    gh release create "$tag" dist/crampon-linux-{amd64,arm64}{,.sigstore.json} dist/crampon-*.rpm{,.sigstore.json} dist/checksums.txt{,.sigstore.json} "dist/crampon-$tag-provenance.sigstore.json" --verify-tag --generate-notes --draft
+    gh release create "$tag" dist/crampon-linux-{amd64,arm64}{,.sigstore.json} dist/crampon-*.rpm{,.sigstore.json} dist/crampon-*.raw{,.sigstore.json} dist/{checksums.txt,SHA256SUMS}{,.sigstore.json} "dist/crampon-$tag-provenance.sigstore.json" --verify-tag --generate-notes --draft
 
 [group('release')]
 [positional-arguments]
