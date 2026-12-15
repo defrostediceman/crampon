@@ -93,37 +93,9 @@ jobs:
       - run: just build
       # The rest takes this host's subordinate IDs away to force the fallback,
       # so it runs on GitHub's throwaway runners only, never under act.
-      - name: Disable subordinate IDs and enable FUSE
-        if: ${{ !env.ACT }}
-        shell: bash
-        run: |
-          sudo modprobe fuse
-          [[ -e /dev/fuse ]] || sudo mknod -m 0666 /dev/fuse c 10 229
-          sudo chmod 0666 /dev/fuse
-          sudo sed -i "/^${USER}:/d" /etc/subuid /etc/subgid
-      - name: Build with the single-ID fallback
-        if: ${{ !env.ACT }}
-        shell: bash
-        run: dist/crampon build tests/integration/oci.toml
-      - name: Verify guest ownership in the OCI layer
-        if: ${{ !env.ACT }}
-        shell: bash
-        run: |
-          image=dist/crampon-oci/image.tar
-          layer=$(tar -xOf "$image" manifest.json | jq -r '.[0].Layers[0]')
-          mkdir "$RUNNER_TEMP/rootfs"
-          tar -xOf "$image" "$layer" | gzip -dc | sudo tar --numeric-owner -xpf - -C "$RUNNER_TEMP/rootfs"
-          [[ $(sudo stat -c '%u:%g:%a' "$RUNNER_TEMP/rootfs/home/app/config") == 1000:1000:640 ]]
-          [[ $(sudo stat -c '%u:%g:%a' "$RUNNER_TEMP/rootfs/bin/bbsuid") == 0:0:4111 ]]
-      - name: Build a UKI with the single-ID fallback and check ownership in the booted image
-        if: ${{ !env.ACT }}
-        shell: bash
-        run: |
-          dist/crampon build tests/integration/uki.toml
-          dist/crampon test --expect 'CRAMPON-UKI-OK x86_64' tests/integration/uki.toml
-      - name: Build and boot a disk with the single-ID fallback
-        if: ${{ !env.ACT }}
-        shell: bash
-        run: |
-          dist/crampon build examples/minimal.toml
-          dist/crampon test examples/minimal.toml
+      - if: ${{ !env.ACT }}
+        run: just rootless-setup
+      - if: ${{ !env.ACT }}
+        run: just rootless-oci-test
+      - if: ${{ !env.ACT }}
+        run: just rootless-boot-test

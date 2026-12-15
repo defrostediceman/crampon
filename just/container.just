@@ -1,0 +1,96 @@
+# The container image
+
+[group('dev')]
+container: release
+    {{ runtime }} build -f Containerfile --build-arg TARGETARCH={{ arch }} -t crampon:dev .
+
+[group('release')]
+[positional-arguments]
+container-image image version="source" target=arch:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    image=$1 version=$2 target=$3
+    bin=dist/crampon-linux-$target
+    if [[ $version == source ]]; then
+        CGO_ENABLED=0 GOOS=linux GOARCH=$target just go go build -trimpath -buildvcs=false -ldflags {{ quote(ldflags) }} -o "$bin" ./cmd/crampon
+    else
+        gh release download "$version" --clobber --dir dist --pattern "crampon-linux-$target" --pattern checksums.txt
+        just go sh -c 'cd dist && sha256sum --check --ignore-missing checksums.txt'
+        chmod 0755 "$bin"
+    fi
+    {{ runtime }} build -f Containerfile --build-arg "TARGETARCH=$target" \
+        --label "org.opencontainers.image.source=https://github.com/{{ repo }}" \
+        --label "org.opencontainers.image.version=$version" \
+        --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
+        -t "$image" .
+
+[group('release')]
+[positional-arguments]
+container-test image config:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    image=$1 config=$2
+    mode_out=$PWD/dist/container-mode-$ARCH
+    "dist/crampon-linux-$ARCH" build --image "$image" --container --runtime {{ runtime }} --no-cache --set "image.output_dir=$mode_out" "$config"
+    [[ -f $mode_out/manifest.json ]]
+    run=({{ runtime }} run --rm --privileged -v "$PWD:/work" "$image")
+    out=$("${run[@]}" validate --json "$config" | jq -r .effective.output_dir)
+    "${run[@]}" build "$config"
+    host=$PWD/${out#/work/}
+    owner=$(stat -c %u:%g "$host" "$host"/* | sort -u)
+    [[ $owner == "$(id -u):$(id -g)" ]] || { echo "output is owned by $owner, not the caller" >&2; exit 1; }
+    "${run[@]}" test --expect CRAMPON-FIRST-BOOT-OK "${out#/work/}"
+
+[group('release')]
+[positional-arguments]
+container-push image:
+    echo "$GH_TOKEN" | {{ runtime }} login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+    {{ runtime }} push "$1"
+
+[group('release')]
+[positional-arguments]
+image-outputs image:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    digest=$({{ just_executable() }} container-digest "$1")
+    [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "no digest for $1" >&2; exit 1; }
+    echo "name=ghcr.io/{{ repo }}" >> "$GITHUB_OUTPUT"
+    echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+[group('release')]
+[positional-arguments]
+container-digest image:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # The registry may not serve an image for a moment after it is pushed.
+    raw=$(mktemp)
+    trap 'rm -f -- "$raw"' EXIT
+    for try in 1 2 3 4 5; do
+        if docker buildx imagetools inspect "$1" --raw > "$raw" && [[ -s $raw ]]; then
+            sha256sum < "$raw" | awk '{print "sha256:" $1}'
+            exit 0
+        fi
+        sleep $((try * 5))
+    done
+    echo "could not read $1 from its registry" >&2
+    exit 1
+
+[group('release')]
+[positional-arguments]
+sign-container image digest:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    image=$1 digest=$2
+    [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "invalid image digest: $digest" >&2; exit 2; }
+    cosign sign --yes "$image@$digest"
+
+[group('release')]
+[positional-arguments]
+container-manifest tag:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tag=$1 image=ghcr.io/{{ repo }}
+    echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+    tags=(-t "$image:$tag")
+    [[ $tag == *-* ]] || tags+=(-t "$image:latest")
+    docker buildx imagetools create "${tags[@]}" "$image:$tag-amd64" "$image:$tag-arm64"
