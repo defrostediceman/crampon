@@ -69,11 +69,10 @@ final release:
 
 - `fix`, `perf` and `revert` (or GitHub's `Revert "…"`) make a patch;
 - `feat` makes a minor;
-- `!` or `BREAKING CHANGE` makes a major, or a minor before 1.0;
+- `!` makes a major, or a minor before 1.0;
 - other types release nothing.
 
-Merges are squashed, so the pull request title decides, along with a
-`BREAKING CHANGE:` line in its description.
+Merges are squashed, so the pull request title decides.
 
 When a release is due, it makes an annotated tag on that commit and starts the
 Release workflow on it. Re-running Tag starts Release again for a final tag on

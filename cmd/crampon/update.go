@@ -25,7 +25,14 @@ import (
 )
 
 const repository = "defrostediceman/crampon"
-const releaseWorkflow = "https://github.com/defrostediceman/crampon/.github/workflows/release-trusted.yaml@refs/heads/main"
+
+// releaseWorkflows are the workflows whose signatures a release may carry: this
+// repository's own, and the one its releases are moving to, which signs for
+// every repository that calls it.
+var releaseWorkflows = []string{
+	"https://github.com/defrostediceman/crampon/.github/workflows/release-trusted.yaml@refs/heads/main",
+	"https://github.com/defrostediceman/actions/.github/workflows/release.yaml@refs/heads/main",
+}
 
 // sysextRelease is the file by which a crampon sysext image is known (just
 // sysext).
@@ -230,7 +237,7 @@ func download(url, path string) error {
 }
 
 // verifySignature checks the Sigstore bundle published next to the binary:
-// signed by this repository's release workflow for exactly this tag, and
+// signed by a release workflow for this repository and exactly this tag, and
 // recorded in the transparency log.
 func verifySignature(tag, path string) error {
 	trusted, err := root.FetchTrustedRoot()
@@ -245,25 +252,48 @@ func verifySignature(tag, path string) error {
 	if err != nil {
 		return err
 	}
-	san, err := verify.NewSANMatcher(releaseWorkflow, "")
+	ids, err := releaseIdentities(tag)
 	if err != nil {
 		return err
 	}
-	issuer, err := verify.NewIssuerMatcher("https://token.actions.githubusercontent.com", "")
-	if err != nil {
-		return err
-	}
-	id, err := verify.NewCertificateIdentity(san, issuer, certificate.Extensions{SourceRepositoryRef: "refs/tags/" + tag})
-	if err != nil {
-		return err
+	// any one of them is enough
+	var policy []verify.PolicyOption
+	for _, id := range ids {
+		policy = append(policy, verify.WithCertificateIdentity(id))
 	}
 	f, err := os.Open(path)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	_, err = v.Verify(b, verify.NewPolicy(verify.WithArtifact(f), verify.WithCertificateIdentity(id)))
+	_, err = v.Verify(b, verify.NewPolicy(verify.WithArtifact(f), policy...))
 	return err
+}
+
+// releaseIdentities are the identities that may sign the release of tag. Each
+// names this repository as well as the workflow: a shared workflow's signature
+// alone could be of another repository's release with the same tag.
+func releaseIdentities(tag string) (verify.CertificateIdentities, error) {
+	issuer, err := verify.NewIssuerMatcher("https://token.actions.githubusercontent.com", "")
+	if err != nil {
+		return nil, err
+	}
+	var ids verify.CertificateIdentities
+	for _, workflow := range releaseWorkflows {
+		san, err := verify.NewSANMatcher(workflow, "")
+		if err != nil {
+			return nil, err
+		}
+		id, err := verify.NewCertificateIdentity(san, issuer, certificate.Extensions{
+			SourceRepositoryURI: "https://github.com/" + repository,
+			SourceRepositoryRef: "refs/tags/" + tag,
+		})
+		if err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, nil
 }
 
 func verifyChecksum(path, checksums, name string) error {
