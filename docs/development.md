@@ -65,3 +65,13 @@ rejects a tag that is not annotated, does not name a commit or is outside
 smoke-tests the binaries, RPMs and container image. A fully green final
 release becomes `latest` only if it is the highest final release; a fully
 green pre-release is published as a pre-release.
+
+### RPM signing key
+
+The release signs the RPMs with the OpenPGP key in the `RPM_SIGNING_KEY`
+secret: an armoured private key with no passphrase. Its public half is
+`packaging/RPM-GPG-KEY-crampon`.
+
+Once that file is in the repository, a release without the secret fails, and
+`just rpm-check` verifies each signed RPM against it. To replace the key, change
+the secret and the file together.

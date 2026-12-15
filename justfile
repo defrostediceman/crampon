@@ -6,6 +6,7 @@ _pin := 'v=$(sed -nE "s/^FROM[[:space:]]+([^[:space:]]+)[[:space:]]+AS[[:space:]
 go_image := shell(_pin, root / "tools/Containerfile", "go")
 fedora_image := shell(_pin, root / "tools/Containerfile", "fedora")
 go_volume := "crampon-go"
+rpm_key := "packaging/RPM-GPG-KEY-crampon"
 nfpm := "go tool -modfile=tools/nfpm/go.mod nfpm"
 vm_image := "crampon-vm:dev"
 version := `git describe --tags --always --dirty 2>/dev/null || echo dev`
@@ -171,26 +172,49 @@ rpm: release
     [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ && ! $v =~ (-[0-9]+-g[0-9a-f]+|-dirty)$ ]] || v=0.0.0-dev
     epoch=$(git log -1 --format=%ct)
     rm -f dist/crampon-*.rpm
+    # RPM_SIGNING_KEY is the armoured OpenPGP private key, without a
+    # passphrase, whose public half is {{ rpm_key }}. Once that file is in the
+    # repository a release's RPMs must be signed; other builds may be.
+    key=dist/.rpm-signing.key
+    trap 'rm -f -- "$key" dist/.nfpm-*.yaml' EXIT
+    if [[ -n ${RPM_SIGNING_KEY:-} ]]; then
+        (umask 077 && printf '%s\n' "$RPM_SIGNING_KEY" > "$key")
+    elif [[ $v != 0.0.0-dev && -e {{ rpm_key }} ]]; then
+        echo "RPM_SIGNING_KEY is not set: a release's RPMs are signed" >&2; exit 1
+    fi
     for a in amd64 arm64; do
         case $a in amd64) rpmarch=x86_64 ;; arm64) rpmarch=aarch64 ;; esac
         sed -e "s|@ARCH@|$a|" -e "s|@VERSION@|$v|" -e "s|@BIN@|dist/crampon-linux-$a|" packaging/nfpm.yaml > "dist/.nfpm-$a.yaml"
+        [[ ! -e $key ]] || printf 'rpm:\n  signature:\n    key_file: %s\n' "$key" >> "dist/.nfpm-$a.yaml"
         just go env SOURCE_DATE_EPOCH="$epoch" {{ nfpm }} package -f "dist/.nfpm-$a.yaml" -p rpm -t "dist/crampon-$v-1.$rpmarch.rpm"
-        rm "dist/.nfpm-$a.yaml"
     done
     just go sh -c 'cd dist && sha256sum crampon-linux-amd64 crampon-linux-arm64 crampon-*.rpm > checksums.txt'
 
 # The RPMs hold only files under /usr, and this machine's one installs with
-# dnf, which resolves what it needs, and runs in a clean Fedora.
+# dnf, which resolves what it needs, and runs in a clean Fedora. A signed RPM
+# must verify with {{ rpm_key }}, which dnf then checks it against, and a
+# release's RPMs must be signed once that key is in the repository.
 [group('release')]
 rpm-check:
     #!/usr/bin/env bash
     set -euo pipefail
-    {{ runtime }} run --rm -v "{{ root }}/dist:/rpms:ro,z" {{ fedora_image }} bash -euo pipefail -c '
+    keys=()
+    [[ ! -e {{ rpm_key }} ]] || keys=(-v "{{ root }}/{{ rpm_key }}:/key:ro,z")
+    {{ runtime }} run --rm -v "{{ root }}/dist:/rpms:ro,z" "${keys[@]}" {{ fedora_image }} bash -euo pipefail -c '
         shopt -s failglob
+        [[ ! -e /key ]] || rpm --import /key
+        check=0
         for r in /rpms/crampon-*.rpm; do
-            if rpm -qlp "$r" | grep -v "^/usr/"; then echo "$r: files outside /usr" >&2; exit 1; fi
+            if rpm -qlp --nosignature "$r" | grep -v "^/usr/"; then echo "$r: files outside /usr" >&2; exit 1; fi
+            if rpm -qp --nosignature --qf "%{RSAHEADER:pgpsig}%{DSAHEADER:pgpsig}%{OPENPGP}" "$r" | grep -qvx "\((none)\)*"; then
+                [[ -e /key ]] || { echo "$r is signed, but there is no {{ rpm_key }} to check it with" >&2; exit 1; }
+                rpmkeys --checksig "$r" | grep -q "signatures OK" || { echo "$r: its signature does not verify with {{ rpm_key }}" >&2; rpmkeys --checksig -v "$r" >&2 || true; exit 1; }
+                check=1
+            elif [[ -e /key && $r != */crampon-0.0.0-dev-* ]]; then
+                echo "$r is a release RPM with no signature" >&2; exit 1
+            fi
         done
-        dnf -q install -y /rpms/crampon-*."$(uname -m)".rpm
+        dnf -q install -y --setopt=localpkg_gpgcheck=$check /rpms/crampon-*."$(uname -m)".rpm
         crampon --version
         test -s /usr/share/licenses/crampon/LICENSE
         if out=$(crampon update 2>&1) || [[ $out != *RPM* ]]; then echo "crampon update did not leave the RPM alone: $out" >&2; exit 1; fi
