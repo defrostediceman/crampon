@@ -261,43 +261,59 @@ rpm-check tag="":
         if out=$(crampon update 2>&1) || [[ $out != *RPM* ]]; then echo "crampon update did not leave the RPM alone: $out" >&2; exit 1; fi
         echo "rpm-check: $(ls /rpms/crampon-*.rpm | wc -l) RPMs"'
 
+# The shared recipes of defrostediceman/actions: ACTIONS, if set, or a clone of
+# its main, kept in the cache and brought up to date. Prints its path. Offline
+# it is used as it is, but never in CI, where a release would be built by old
+# recipes.
+[private]
+_actions:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [[ -n ${ACTIONS:-} ]]; then realpath -e -- "$ACTIONS"; exit 0; fi
+    d=${XDG_CACHE_HOME:-$HOME/.cache}/defrostediceman-actions/repo
+    mkdir -p "${d%/*}"
+    exec 9> "$d.lock"
+    flock 9
+    if [[ ! -f $d/just/shared.just ]] || ! git --git-dir="$d/.git" rev-parse -q --verify HEAD >/dev/null 2>&1; then
+        rm -rf "$d.new"
+        git clone -q https://github.com/defrostediceman/actions "$d.new"
+        rm -rf "$d"
+        mv "$d.new" "$d"
+    elif git -C "$d" fetch -q origin main; then
+        git -C "$d" checkout -q --force --detach FETCH_HEAD
+        git -C "$d" clean -qfdx
+    elif [[ ${CI:-} == true ]]; then
+        echo "could not fetch defrostediceman/actions" >&2; exit 1
+    else
+        echo "offline: using the cached defrostediceman/actions at $(git -C "$d" rev-parse --short HEAD)" >&2
+    fi
+    printf '%s\n' "$d"
+
 # A systemd-sysext image of each binary, for image-based hosts such as bootc:
-# for any distribution, and one architecture. It needs the binaries of just
-# release. The images are added to checksums.txt and listed alone in
-# SHA256SUMS, which systemd-sysupdate reads.
+# for any distribution, and one architecture, built by the shared sysext
+# recipe. It needs the binaries of just release. The images are added to
+# checksums.txt and listed alone in SHA256SUMS, which systemd-sysupdate reads.
 [group('release')]
 sysext:
     #!/usr/bin/env bash
     set -euo pipefail
     v=$({{ just_executable() }} _package-version)
-    epoch=$(git log -1 --format=%ct)
     for a in amd64 arm64; do
         [[ -s dist/crampon-linux-$a ]] || { echo "dist/crampon-linux-$a is missing: run just release first" >&2; exit 1; }
     done
     rm -f dist/crampon-*.raw dist/SHA256SUMS
-    {{ runtime }} run --rm -e "V=$v" -e "EPOCH=$epoch" -v "{{ root }}/dist:/dist:z" -v "{{ root }}/LICENSE:/LICENSE:ro,z" {{ fedora_image }} bash -euo pipefail -c '
-        dnf -q install -y squashfs-tools >/dev/null
-        id=usr/lib/extension-release.d/extension-release.crampon
-        for pair in amd64:x86-64 arm64:arm64; do
-            a=${pair%:*} arch=${pair#*:}
-            tree=$(mktemp -d)
-            chmod 0755 "$tree"
-            install -D -m 0755 "/dist/crampon-linux-$a" "$tree/usr/bin/crampon"
-            install -D -m 0644 /LICENSE "$tree/usr/share/licenses/crampon/LICENSE"
-            mkdir -p "$tree/${id%/*}"
-            printf "ID=_any\nARCHITECTURE=%s\nSYSEXT_SCOPE=system\n" "$arch" > "$tree/$id"
-            # The SELinux labels these paths have in every policy that has
-            # them, so that a confined host runs the binary.
-            (cd "$tree" && find usr | LC_ALL=C sort) | while read -r path; do
-                case $path in usr/bin*) type=bin_t ;; usr/lib*) type=lib_t ;; *) type=usr_t ;; esac
-                printf "%s x security.selinux=system_u:object_r:%s:s0\n" "$path" "$type"
-            done > "$tree.pseudo"
-            # The image is found by a name that has its version too.
-            printf "%s x user.extension-release.strict=false\n" "$id" >> "$tree.pseudo"
-            mksquashfs "$tree" "/dist/crampon-$V-$arch.raw" -quiet -no-progress -all-root -comp zstd \
-                -xattrs-exclude ".*" -pf "$tree.pseudo" -mkfs-time "$EPOCH" -all-time "$EPOCH"
-        done
-        cd /dist && sha256sum crampon-*.raw > SHA256SUMS'
+    actions=$({{ just_executable() }} _actions)
+    stage=$(mktemp -d dist/.sysext.XXXXXX)
+    trap 'rm -rf -- "$stage"' EXIT
+    for pair in amd64:x86-64 arm64:arm64; do
+        a=${pair%:*} arch=${pair#*:}
+        install -D -m 0755 "dist/crampon-linux-$a" "$stage/$arch/usr/bin/crampon"
+        install -D -m 0644 LICENSE "$stage/$arch/usr/share/licenses/crampon/LICENSE"
+        SYSEXT_NAME=crampon SYSEXT_VERSION="$v" SYSEXT_ARCH="$arch" SYSEXT_TREE="$stage/$arch" \
+            SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) GITHUB_OUTPUT= \
+            {{ just_executable() }} --justfile "$actions/just/shared.just" --working-directory "{{ root }}" sysext dist
+    done
+    (cd dist && sha256sum crampon-*.raw > SHA256SUMS)
     just _checksums
 
 # Each sysext image holds its binary, the licence and an extension-release for
