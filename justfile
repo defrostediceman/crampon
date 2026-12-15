@@ -261,19 +261,33 @@ rpm-check tag="":
         if out=$(crampon update 2>&1) || [[ $out != *RPM* ]]; then echo "crampon update did not leave the RPM alone: $out" >&2; exit 1; fi
         echo "rpm-check: $(ls /rpms/crampon-*.rpm | wc -l) RPMs"'
 
-# The shared recipes of defrostediceman/actions, as of its main: ACTIONS, if set, or a clone kept
-# in the cache and brought up to date. Prints the path of their justfile.
+# The shared recipes of defrostediceman/actions: ACTIONS, if set, or a clone of
+# its main, kept in the cache and brought up to date. Prints its path. Offline
+# it is used as it is, but never in CI, where a release would be built by old
+# recipes.
 [private]
 _actions:
     #!/usr/bin/env bash
     set -euo pipefail
-    if [[ -n ${ACTIONS:-} ]]; then d=$(realpath -e -- "$ACTIONS")
+    if [[ -n ${ACTIONS:-} ]]; then realpath -e -- "$ACTIONS"; exit 0; fi
+    d=${XDG_CACHE_HOME:-$HOME/.cache}/defrostediceman-actions/repo
+    mkdir -p "${d%/*}"
+    exec 9> "$d.lock"
+    flock 9
+    if [[ ! -f $d/just/shared.just ]] || ! git --git-dir="$d/.git" rev-parse -q --verify HEAD >/dev/null 2>&1; then
+        rm -rf "$d.new"
+        git clone -q https://github.com/defrostediceman/actions "$d.new"
+        rm -rf "$d"
+        mv "$d.new" "$d"
+    elif git -C "$d" fetch -q origin main; then
+        git -C "$d" checkout -q --force --detach FETCH_HEAD
+        git -C "$d" clean -qfdx
+    elif [[ ${CI:-} == true ]]; then
+        echo "could not fetch defrostediceman/actions" >&2; exit 1
     else
-        d=${XDG_CACHE_HOME:-$HOME/.cache}/defrostediceman-actions/repo
-        [[ -d $d/.git ]] || git clone -q https://github.com/defrostediceman/actions "$d"
-        git -C "$d" fetch -q origin main && git -C "$d" checkout -q --detach FETCH_HEAD
+        echo "offline: using the cached defrostediceman/actions at $(git -C "$d" rev-parse --short HEAD)" >&2
     fi
-    printf '%s\n' "$d/just/shared.just"
+    printf '%s\n' "$d"
 
 # A systemd-sysext image of each binary, for image-based hosts such as bootc:
 # for any distribution, and one architecture, built by the shared sysext
@@ -288,7 +302,7 @@ sysext:
         [[ -s dist/crampon-linux-$a ]] || { echo "dist/crampon-linux-$a is missing: run just release first" >&2; exit 1; }
     done
     rm -f dist/crampon-*.raw dist/SHA256SUMS
-    shared=$({{ just_executable() }} _actions)
+    actions=$({{ just_executable() }} _actions)
     stage=$(mktemp -d dist/.sysext.XXXXXX)
     trap 'rm -rf -- "$stage"' EXIT
     for pair in amd64:x86-64 arm64:arm64; do
@@ -297,7 +311,7 @@ sysext:
         install -D -m 0644 LICENSE "$stage/$arch/usr/share/licenses/crampon/LICENSE"
         SYSEXT_NAME=crampon SYSEXT_VERSION="$v" SYSEXT_ARCH="$arch" SYSEXT_TREE="$stage/$arch" \
             SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) GITHUB_OUTPUT= \
-            {{ just_executable() }} --justfile "$shared" --working-directory "{{ root }}" sysext dist
+            {{ just_executable() }} --justfile "$actions/just/shared.just" --working-directory "{{ root }}" sysext dist
     done
     (cd dist && sha256sum crampon-*.raw > SHA256SUMS)
     just _checksums
