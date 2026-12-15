@@ -163,10 +163,12 @@ func TestImageWritesFollowGuestSymlinks(t *testing.T) {
 
 func TestSerialGetty(t *testing.T) {
 	inittab := "tty1::respawn:/sbin/getty 38400 tty1\n#ttyS0::respawn:/sbin/getty -L 0 ttyS0 vt100\n"
-	if got := string(serialGetty([]byte(inittab), "ttyS0", "/g ttyS0")); strings.Count(got, "ttyS0::") != 1 || !strings.Contains(got, "\nttyS0::respawn:/g ttyS0\n") {
+	// Alpine's own line is replaced, and no entry names the port as its
+	// device, which init would open and report missing.
+	if got := string(serialGetty([]byte(inittab), "ttyS0", "/g ttyS0")); got != "tty1::respawn:/sbin/getty 38400 tty1\n::respawn:/g ttyS0\n" {
 		t.Fatalf("ttyS0: %q", got)
 	}
-	if got := string(serialGetty([]byte(inittab), "hvc0", "/g hvc0")); !strings.HasSuffix(got, "#ttyS0::respawn:/sbin/getty -L 0 ttyS0 vt100\nhvc0::respawn:/g hvc0\n") {
+	if got := string(serialGetty([]byte(inittab), "hvc0", "/g hvc0")); got != inittab+"::respawn:/g hvc0\n" {
 		t.Fatalf("hvc0: %q", got)
 	}
 }
@@ -177,7 +179,7 @@ func TestGettyScript(t *testing.T) {
 		autologin, credentials, plain, cred bool
 	}{{true, true, false, false}, {false, true, true, true}, {false, false, true, false}} {
 		s := gettyScript(c.autologin, c.credentials)
-		if !strings.HasPrefix(s, "#!/bin/sh\n[ -c \"/dev/$1\" ] && [ \"$(cat \"/sys/class/tty/$1/type\" 2>/dev/null)\" != 0 ] || exec sleep 3600\n") ||
+		if !strings.HasPrefix(s, "#!/bin/sh\nuntil [ -c \"/dev/$1\" ] && [ \"$(cat \"/sys/class/tty/$1/type\" 2>/dev/null)\" != 0 ]; do sleep 60; done\n") ||
 			strings.Contains(s, "-l /"+autologinPath) != (c.autologin || c.credentials) ||
 			strings.Contains(s, "getty -L 0") != c.plain || strings.Contains(s, cred) != c.cred {
 			t.Fatalf("autologin %v, credentials %v: %q", c.autologin, c.credentials, s)

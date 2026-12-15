@@ -512,14 +512,16 @@ func (b *builder) configureSystem() error {
 // /bin/login to log root in.
 const autologinPath = "usr/libexec/crampon/autologin"
 
-// gettyPath runs a console's getty, or nothing where the VM lacks the console
-// (or has a legacy serial port with no UART). It logs root in with
+// gettyPath runs a console's getty, once the VM has the console (a legacy
+// serial port with no UART is not one). It logs root in with
 // console_autologin or, with import_credentials, when the hypervisor passed
 // spawnah's autologin credential for that console.
 const gettyPath = "usr/libexec/crampon/getty"
 
 func gettyScript(autologin, credentials bool) string {
-	s := "#!/bin/sh\n[ -c \"/dev/$1\" ] && [ \"$(cat \"/sys/class/tty/$1/type\" 2>/dev/null)\" != 0 ] || exec sleep 3600\n"
+	// It waits here, not by exiting: init sets its own console's terminal
+	// modes again each time it respawns an entry that names no device.
+	s := "#!/bin/sh\nuntil [ -c \"/dev/$1\" ] && [ \"$(cat \"/sys/class/tty/$1/type\" 2>/dev/null)\" != 0 ]; do sleep 60; done\n"
 	login := "exec /sbin/getty -n -l /" + autologinPath + " -L 0 \"$1\" vt100\n"
 	switch {
 	case autologin:
@@ -531,10 +533,13 @@ func gettyScript(autologin, credentials bool) string {
 }
 
 // serialGetty sets port's getty in inittab, replacing its line, commented
-// or not, or adding one when Alpine ships none (ttyAMA0, hvc0).
+// or not, or adding one when Alpine ships none (ttyAMA0, hvc0). The entry
+// names no device: busybox init opens the one an entry names before running
+// its program, and reports a console the VM lacks on every respawn. The getty
+// opens the port itself.
 func serialGetty(inittab []byte, port, getty string) []byte {
 	line := regexp.MustCompile(`(?m)^[# ]*` + regexp.QuoteMeta(port) + `:.*$`)
-	entry := port + "::respawn:" + getty
+	entry := "::respawn:" + getty
 	if line.Match(inittab) {
 		return line.ReplaceAllLiteral(inittab, []byte(entry))
 	}
