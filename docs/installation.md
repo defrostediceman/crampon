@@ -30,7 +30,7 @@ Each release has an RPM for x86_64 and aarch64, which installs
 `/usr/bin/crampon`:
 
 ```sh
-version=0.6.1   # the release, without the "v"
+version=0.7.0   # the release, without the "v"
 sudo dnf install "https://github.com/defrostediceman/crampon/releases/download/v$version/crampon-$version-1.$(uname -m).rpm"
 ```
 

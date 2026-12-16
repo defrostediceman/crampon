@@ -31,6 +31,8 @@ jobs:
       check: check
       assets: release-assets
       promote: false
+      # each was linted as its pull request's title, and none can be mended now
+      lint: false
     secrets:
       RPM_SIGNING_KEY: ${{ secrets.RPM_SIGNING_KEY }}
 

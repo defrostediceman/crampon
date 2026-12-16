@@ -76,10 +76,10 @@ Merges are squashed, so the pull request title decides.
 
 When a release is due, it makes an annotated tag on that commit and starts the
 Release workflow on it. Re-running Tag starts Release again for a final tag on
-that commit with no release, not even a draft, and no run in progress.
+that commit that is not published and has no run in progress.
 
-A release that failed and left a draft is finished by re-running its Release
-run's failed jobs.
+A release that failed is finished by re-running its Release run's failed jobs,
+within a week, or all of them.
 
 For a pre-release, push an annotated tag on `main` by hand:
 
@@ -94,10 +94,11 @@ Release runs `release-trusted.yaml` from `main`, which uses the shared
 - The shared workflow refuses a tag that is not annotated or not on `main`.
   It runs `just check`, builds the files with `just release-assets`, signs them
   and leaves a draft.
-- The job that signs runs no code of Crampon's, and the jobs that run it hold
-  no secret and cannot sign.
+- The job that signs those files runs no code of Crampon's, and the jobs that
+  build and check them hold no secret and cannot sign.
 - Crampon's jobs try the draft: they install its RPM, and build and boot an
-  image with its binary. They then build and sign the container image.
+  image with its binary. They then build the container image, from a binary
+  whose signature they check first, and sign it.
 - The shared workflow publishes the draft, if it still holds exactly the files
   that were signed.
 
