@@ -76,10 +76,10 @@ Merges are squashed, so the pull request title decides.
 
 When a release is due, it makes an annotated tag on that commit and starts the
 Release workflow on it. Re-running Tag starts Release again for a final tag on
-that commit with no release, not even a draft, and no run in progress.
+that commit that is not published and has no run in progress.
 
-A release that failed and left a draft is finished by re-running its Release
-run's failed jobs.
+A release that failed is finished by re-running its Release run's failed jobs,
+within a week, or all of them.
 
 For a pre-release, push an annotated tag on `main` by hand:
 
@@ -88,11 +88,22 @@ git tag -a vX.Y.Z-rc.N -m vX.Y.Z-rc.N
 git push origin vX.Y.Z-rc.N
 ```
 
-Release delegates to the trusted reusable workflow on protected `main`; code
-supplied only by the tag cannot obtain Crampon's trusted signing identity. It
-rejects a tag that is not annotated, does not name a commit or is outside
-`main`. It keeps the release as a draft while it builds, signs, attests and
-smoke-tests the binaries, RPMs, sysext images and container image.
+Release runs `release-trusted.yaml` from `main`, which uses the shared
+[release workflow](https://github.com/defrostediceman/actions#releases):
+
+- The shared workflow refuses a tag that is not annotated or not on `main`.
+  It runs `just check`, builds the files with `just release-assets`, signs them
+  and leaves a draft.
+- The job that signs those files runs no code of Crampon's, and the jobs that
+  build and check them hold no secret and cannot sign.
+- Crampon's jobs try the draft: they install its RPM, and build and boot an
+  image with its binary. They then build the container image, from a binary
+  whose signature they check first, and sign it.
+- The shared workflow publishes the draft, if it still holds exactly the files
+  that were signed.
+
+`just release-dry-run` builds the same files here and signs them with
+throwaway keys.
 
 A fully green final release becomes `latest` only if it is the highest final
 release; a fully green pre-release is published as a pre-release.
@@ -105,8 +116,9 @@ ML-DSA-65+Ed25519, with no password. Its public half is
 `packaging/RPM-GPG-KEY-defrostediceman`, shared by defrostediceman's
 projects.
 
-- nfpm builds the RPMs unsigned. The shared `rpm-sign` recipe then signs them
-  with `rpmsign` and Sequoia's `sq`, and checks them against that file.
+- nfpm builds the RPMs unsigned. The shared release workflow then signs them
+  with `rpmsign` and Sequoia's `sq`. Its public key is the same one as that
+  file, which Crampon checks the draft's RPMs against.
 - Fedora 45 is the supported floor. Fedora 44 and CentOS Stream 10 verified
   the signature too when tested.
 - Set the key as a secret of the `release` environment, never as a
@@ -115,7 +127,8 @@ projects.
   only with ML-DSA-65+Ed25519 signatures that verify against the file.
 - `just rpm-sign-test` proves the signing path in CI with a key made for the
   test.
-- To replace the key, change the secret and the file together.
+- To replace the key, change the secret, this file and the one in
+  defrostediceman/actions together.
 
 The key was made with:
 

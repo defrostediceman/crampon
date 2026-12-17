@@ -30,7 +30,7 @@ Each release has an RPM for x86_64 and aarch64, which installs
 `/usr/bin/crampon`:
 
 ```sh
-version=0.6.1   # the release, without the "v"
+version=0.7.0   # the release, without the "v"
 sudo dnf install "https://github.com/defrostediceman/crampon/releases/download/v$version/crampon-$version-1.$(uname -m).rpm"
 ```
 
@@ -128,8 +128,15 @@ its checksum and Sigstore signature. A final release follows final releases; a
 pre-release follows the newest of either kind. It never downgrades, and
 refuses to replace a build from source.
 
-v0.2.0 cannot verify later releases, whose signing identity changed: install
-the newer release by hand once.
+Two changes of the releases' signing identity stop an older Crampon from
+updating itself, with an error that no identity matched:
+
+- v0.2.0 cannot verify any later release.
+- v0.6.1 and older cannot verify releases after v0.7.0.
+
+Install the [newest release](#release-binary) by hand once, and check it as
+[verifying releases](verification.md) shows. A workflow that pins an older
+Crampon action and a newer `version` needs the newer action too.
 
 ## Host requirements
 

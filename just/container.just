@@ -14,8 +14,11 @@ container-image image version="source" target=arch:
     if [[ $version == source ]]; then
         CGO_ENABLED=0 GOOS=linux GOARCH=$target just go go build -trimpath -buildvcs=false -ldflags {{ quote(ldflags) }} -o "$bin" ./cmd/crampon
     else
-        gh release download "$version" --clobber --dir dist --pattern "crampon-linux-$target" --pattern checksums.txt
-        just go sh -c 'cd dist && sha256sum --check --ignore-missing checksums.txt'
+        # a draft, which could have been changed since it was signed: the image made
+        # of this is signed too, so first prove the binary is the release's
+        gh release download "$version" --repo {{ repo }} --clobber --dir dist --pattern "crampon-linux-$target"
+        gh attestation verify "$bin" --repo {{ repo }} --source-ref "refs/tags/$version" \
+            --cert-identity https://github.com/defrostediceman/actions/.github/workflows/release.yaml@refs/heads/main
         chmod 0755 "$bin"
     fi
     {{ runtime }} build -f Containerfile --build-arg "TARGETARCH=$target" \

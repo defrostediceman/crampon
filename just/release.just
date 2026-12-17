@@ -1,4 +1,5 @@
-# The release binaries, their signatures & the GitHub release
+# The release binaries & the files of a release, which the shared release
+# workflow of defrostediceman/actions signs & publishes
 
 [group('release')]
 release:
@@ -6,10 +7,11 @@ release:
     for a in amd64 arm64; do CGO_ENABLED=0 GOOS=linux GOARCH=$a just go go build -trimpath -buildvcs=false -ldflags {{ quote(ldflags) }} -o dist/crampon-linux-$a ./cmd/crampon; done
     just _checksums
 
-# checksums.txt lists the binaries and whichever packages of them are built.
+# checksums.txt lists the binaries and the sysext images that are built. Not the
+# RPMs: a release signs them afterwards, which changes them.
 [private]
 _checksums:
-    just go sh -c 'cd dist && sha256sum crampon-linux-amd64 crampon-linux-arm64 $(ls crampon-*.rpm crampon-*.raw 2>/dev/null) > checksums.txt'
+    just go sh -c 'cd dist && sha256sum crampon-linux-amd64 crampon-linux-arm64 $(ls crampon-*.raw 2>/dev/null) > checksums.txt'
 
 # The version a package carries: the release's, or 0.0.0-dev between releases.
 [private]
@@ -20,17 +22,6 @@ _package-version:
     v=${v#v}
     [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ && ! $v =~ (-[0-9]+-g[0-9a-f]+|-dirty)$ ]] || v=0.0.0-dev
     echo "$v"
-
-# In a release's run: checks out the commit that the shared verify-tag action
-# found the run's tag to name. The tag the release was asked for must be it.
-[doc("In a release's run: check out the commit of its verified tag")]
-[group('release')]
-[positional-arguments]
-release-checkout tag verified commit:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    [[ -n $1 && $1 == "$2" ]] || { echo "::error::the release is of $1, but this run's tag is $2" >&2; exit 1; }
-    git checkout -q --detach "$3"
 
 [group('release')]
 install-cosign:
@@ -46,33 +37,36 @@ install-cosign:
     echo "$sum  $tmp" | sha256sum --check --quiet
     sudo install -m 0755 "$tmp" /usr/local/bin/cosign
 
-[group('release')]
-sign-release:
-    shopt -s failglob; for artifact in dist/crampon-linux-amd64 dist/crampon-linux-arm64 dist/crampon-*.rpm dist/crampon-*.raw dist/checksums.txt dist/SHA256SUMS; do cosign sign-blob --yes --bundle "$artifact.sigstore.json" "$artifact"; done
-
-[group('release')]
-[positional-arguments]
-verify-release-signatures identity:
-    for artifact in dist/crampon-linux-amd64 dist/crampon-linux-arm64 dist/crampon-*.rpm dist/crampon-*.raw dist/checksums.txt dist/SHA256SUMS; do cosign verify-blob --bundle "$artifact.sigstore.json" --certificate-identity "$1" --certificate-oidc-issuer https://token.actions.githubusercontent.com "$artifact"; done
-
+# Every file of the release TAG, unsigned, in DIR, which is empty: the shared
+# release workflow calls it, then signs them and writes SHA256SUMS.
+[doc("Build & check every file of the release TAG, unsigned, into DIR")]
 [group('release')]
 [positional-arguments]
-publish tag commit provenance:
+release-assets tag dir: release rpm sysext
     #!/usr/bin/env bash
     set -euo pipefail
-    tag=$1 commit=$2
-    cp -- "$3" "dist/crampon-$tag-provenance.sigstore.json"
-    now=$(gh api "repos/{{ repo }}/commits/$tag" --jq .sha)
-    [[ $now == "$commit" ]] || { echo "::error::$tag now names $now, not the $commit that was built"; exit 1; }
-    gh release create "$tag" dist/crampon-linux-{amd64,arm64}{,.sigstore.json} dist/crampon-*.rpm{,.sigstore.json} dist/crampon-*.raw{,.sigstore.json} dist/{checksums.txt,SHA256SUMS}{,.sigstore.json} "dist/crampon-$tag-provenance.sigstore.json" --verify-tag --generate-notes --draft
+    [[ {{ quote(version) }} == "$1" ]] || { echo "this commit builds {{ version }}, not $1" >&2; exit 1; }
+    {{ just_executable() }} _release-files "$2" "$1"
 
-[group('release')]
+[private]
 [positional-arguments]
-promote tag:
+_release-files dir tag="":
     #!/usr/bin/env bash
     set -euo pipefail
-    tag=$1
-    if [[ $tag == *-* ]]; then gh release edit "$tag" --draft=false --prerelease=true; exit 0; fi
-    # only the highest final release is latest, which crampon update follows
-    newest=$( (gh release list --repo {{ repo }} --exclude-pre-releases --exclude-drafts --limit 1000 --json tagName --jq '.[].tagName'; echo "$tag") | sort -V | tail -1)
-    gh release edit "$tag" --draft=false --prerelease=false --latest="$([[ $newest == "$tag" ]] && echo true || echo false)"
+    v=$({{ just_executable() }} _package-version)
+    {{ just_executable() }} rpm-check
+    {{ just_executable() }} sysext-check "${2:-}"
+    cp -- dist/crampon-linux-{amd64,arm64} "dist/crampon-$v-1."{x86_64,aarch64}.rpm "dist/crampon-$v-"{x86-64,arm64}.raw dist/checksums.txt "$1/"
+
+# The files a release would have, signed as it signs them but with keys made
+# for the occasion, and published nowhere.
+[doc("Build a release's files & sign them with throwaway keys")]
+[group('release')]
+release-dry-run: release rpm sysext
+    #!/usr/bin/env bash
+    set -euo pipefail
+    dir=$(mktemp -d)
+    trap 'rm -rf -- "$dir"' EXIT
+    {{ just_executable() }} _release-files "$dir"
+    actions=$({{ just_executable() }} _actions)
+    {{ just_executable() }} --justfile "$actions/just/shared.just" --working-directory "{{ root }}" release-dry-run "$dir"
