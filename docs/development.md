@@ -130,7 +130,12 @@ projects.
 - To replace the key, change the secret, this file and the one in
   defrostediceman/actions together.
 
-The key was made with:
+`SUMS_SIGNING_KEY`, beside it in the `release` environment, signs `SHA256SUMS`
+as `SHA256SUMS.gpg` for systemd-sysupdate, which cannot read a post-quantum
+key. Its public half is `SUMS-GPG-KEY-defrostediceman` in
+defrostediceman/actions.
+
+The RPM key was made with:
 
 ```sh
 sq key generate --own-key --without-password \
