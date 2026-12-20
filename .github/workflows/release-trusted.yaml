@@ -65,6 +65,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.release.outputs.tag }}
+      # an empty SUMS_SIGNING_KEY leaves the sums unsigned, with no error
+      - run: just sums-draft-check "$TAG"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release.outputs.tag }}
       - uses: ./
         with:
           version: ${{ needs.release.outputs.tag }}

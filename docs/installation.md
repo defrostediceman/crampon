@@ -131,8 +131,12 @@ sudo sed -i 's/^Verify=no$/Verify=yes/' /etc/sysupdate.crampon.d/crampon.transfe
 ```
 
 An update then fails unless the release is signed with that key, so do this
-once a release after v0.7.0 is the latest. Before systemd 262 the file is
-`/etc/systemd/import-pubring.gpg`, which replaces the host's own keyring.
+once a release after v0.7.0 is the latest.
+
+- If you keep keys of your own in `/etc/systemd/import-pubring.gpg`, add them
+  to the new file too: systemd reads it in place of that one.
+- Before systemd 262 the file is `/etc/systemd/import-pubring.gpg`, which
+  replaces the keyring that comes with systemd.
 
 ## From source
 
