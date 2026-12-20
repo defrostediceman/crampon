@@ -102,3 +102,21 @@ sysext-merge-test:
     /usr/bin/crampon validate examples/minimal.toml
     if out=$(/usr/bin/crampon update 2>&1) || [[ $out != *sysext* ]]; then echo "crampon update did not leave the sysext image alone: $out" >&2; exit 1; fi
     echo "sysext-merge-test: $out"
+
+# In a release's run: the draft's SHA256SUMS is signed with the key that the docs
+# tell a host's systemd-sysupdate to trust, and lists both sysext images.
+[doc("Check the signed SHA256SUMS of the draft release TAG")]
+[group('release')]
+[positional-arguments]
+sums-draft-check tag:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    dir=$(mktemp -d)
+    trap 'rm -rf -- "$dir"' EXIT
+    gh release download "$1" --repo {{ repo }} --dir "$dir" --pattern SHA256SUMS --pattern SHA256SUMS.gpg
+    [[ -s $dir/SHA256SUMS.gpg ]] || { echo "sums-draft-check: $1 has no SHA256SUMS.gpg: was SUMS_SIGNING_KEY empty?" >&2; exit 1; }
+    actions=$({{ just_executable() }} _actions)
+    gpg --homedir "$dir" --batch --yes -o "$dir/key" --dearmor "$actions/SUMS-GPG-KEY-defrostediceman"
+    gpgv --homedir "$dir" --keyring "$dir/key" "$dir/SHA256SUMS.gpg" "$dir/SHA256SUMS"
+    [[ $(grep -cE '[-_](x86-64|arm64)\.raw$' "$dir/SHA256SUMS") == 2 ]] || { echo "sums-draft-check: SHA256SUMS does not list both sysext images" >&2; exit 1; }
+    echo "sums-draft-check: ok"

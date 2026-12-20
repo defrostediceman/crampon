@@ -21,3 +21,4 @@ jobs:
     uses: defrostediceman/crampon/.github/workflows/release-trusted.yaml@main
     secrets:
       RPM_SIGNING_KEY: ${{ secrets.RPM_SIGNING_KEY }}
+      SUMS_SIGNING_KEY: ${{ secrets.SUMS_SIGNING_KEY }}

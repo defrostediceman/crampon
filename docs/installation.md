@@ -98,9 +98,9 @@ sudo systemd-sysext refresh
   sysext image's binary alone.
 - To merge the image at every boot, run
   `sudo systemctl enable systemd-sysext.service`.
-- `Verify=no` because systemd-sysupdate checks only GPG signatures, and
-  releases are signed with Sigstore. The image is still checked against the
-  release's `SHA256SUMS`.
+- The image is checked against the release's `SHA256SUMS`. To have the
+  signature of that file checked too, see
+  [below](#check-the-sysext-images-signature).
 - To install one release by hand instead, download its image to
   `/var/lib/extensions/crampon.raw` and refresh.
 - To remove it, delete `/etc/sysupdate.crampon.d`,
@@ -109,6 +109,34 @@ sudo systemd-sysext refresh
 
 The image holds only the binary: see [host requirements](#host-requirements)
 for what the host needs.
+
+### Check the sysext image's signature
+
+Releases after v0.7.0 sign `SHA256SUMS` with an OpenPGP key that
+systemd-sysupdate can check. Fetch the public key, and compare its
+fingerprint:
+
+```sh
+curl -fsSLo /tmp/sums-key.asc \
+  https://raw.githubusercontent.com/defrostediceman/actions/main/SUMS-GPG-KEY-defrostediceman
+gpg --show-keys --with-colons /tmp/sums-key.asc | awk -F: '/^fpr:/ {print $10; exit}'
+# 8C6B7F56D40A521D14B12B90A119E03F2C621DB5
+```
+
+Then trust it on this host, and turn the check on:
+
+```sh
+gpg --dearmor < /tmp/sums-key.asc | sudo tee -a /etc/systemd/import-pubring.pgp > /dev/null
+sudo sed -i 's/^Verify=no$/Verify=yes/' /etc/sysupdate.crampon.d/crampon.transfer
+```
+
+An update then fails unless the release is signed with that key, so do this
+once a release after v0.7.0 is the latest.
+
+- If you keep keys of your own in `/etc/systemd/import-pubring.gpg`, add them
+  to the new file too: systemd reads it in place of that one.
+- Before systemd 262 the file is `/etc/systemd/import-pubring.gpg`, which
+  replaces the keyring that comes with systemd.
 
 ## From source
 

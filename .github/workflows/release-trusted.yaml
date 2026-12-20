@@ -7,10 +7,13 @@ name: Trusted release
 on:
   workflow_call:
     secrets:
-      # Each caller must pass it even though it lives in the release
-      # environment: unpassed, it reaches the job that signs as an empty string.
+      # Each caller must pass these even though they live in the release
+      # environment: unpassed, they reach the job that signs as empty strings.
       RPM_SIGNING_KEY:
         description: The OpenPGP private key that signs the RPMs (packaging/RPM-GPG-KEY-defrostediceman is its public half).
+        required: true
+      SUMS_SIGNING_KEY:
+        description: The OpenPGP private key that signs SHA256SUMS for systemd-sysupdate (SUMS-GPG-KEY-defrostediceman in defrostediceman/actions is its public half).
         required: true
 
 permissions:
@@ -35,6 +38,7 @@ jobs:
       lint: false
     secrets:
       RPM_SIGNING_KEY: ${{ secrets.RPM_SIGNING_KEY }}
+      SUMS_SIGNING_KEY: ${{ secrets.SUMS_SIGNING_KEY }}
 
   smoke:
     name: smoke test the draft release (${{ matrix.runner }})
@@ -58,6 +62,11 @@ jobs:
       - uses: defrostediceman/actions/setup-just@main
       - uses: defrostediceman/actions/setup-podman@main
       - run: just rpm-draft-check "$TAG"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release.outputs.tag }}
+      # an empty SUMS_SIGNING_KEY leaves the sums unsigned, with no error
+      - run: just sums-draft-check "$TAG"
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.release.outputs.tag }}
