@@ -20,7 +20,7 @@ jobs:
         with:
           persist-credentials: true
       - uses: defrostediceman/actions/setup-just@main
-      - uses: defrostediceman/actions/setup-podman@main
+      - uses: defrostediceman/actions/setup-podman@feat/current-podman
       - run: just upstream-sync
         env:
           GH_TOKEN: ${{ github.token }}

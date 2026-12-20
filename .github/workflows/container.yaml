@@ -40,7 +40,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: defrostediceman/actions/setup-just@main
-      - uses: defrostediceman/actions/setup-podman@main
+      - uses: defrostediceman/actions/setup-podman@feat/current-podman
       - run: just container-image "$IMAGE" "$VERSION" "$ARCH"
         env:
           GH_TOKEN: ${{ github.token }}

@@ -15,7 +15,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.base.sha }}
       - uses: defrostediceman/actions/setup-just@main
-      - uses: defrostediceman/actions/setup-podman@main
+      - uses: defrostediceman/actions/setup-podman@feat/current-podman
       - run: just dependabot-merge "$PR"
         env:
           GH_TOKEN: ${{ github.token }}
