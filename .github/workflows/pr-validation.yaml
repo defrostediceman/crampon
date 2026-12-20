@@ -15,12 +15,16 @@ concurrency:
 
 jobs:
   check:
-    runs-on: ubuntu-latest
+    # The runner & podman that the shared release workflow builds releases with:
+    # just ci builds a release's files, and what passes here must pass there.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: defrostediceman/actions/checkout@main
       - uses: defrostediceman/actions/setup-just@main
       - uses: defrostediceman/actions/setup-podman@main
+        with:
+          version: runner
       - run: just ci
       # It merges an image into /usr, so on GitHub's throwaway runners only.
       - if: ${{ !env.ACT }}
