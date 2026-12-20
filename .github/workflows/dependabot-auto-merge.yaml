@@ -16,6 +16,9 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha }}
       - uses: defrostediceman/actions/setup-just@main
       - uses: defrostediceman/actions/setup-podman@main
+        with:
+          # this job can publish or write, so not a third party's build
+          version: runner
       - run: just dependabot-merge "$PR"
         env:
           GH_TOKEN: ${{ github.token }}

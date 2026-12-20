@@ -57,6 +57,9 @@ jobs:
           persist-credentials: false
       - uses: defrostediceman/actions/setup-just@main
       - uses: defrostediceman/actions/setup-podman@main
+        with:
+          # this job can publish or write, so not a third party's build
+          version: runner
       - run: just rpm-draft-check "$TAG"
         env:
           GH_TOKEN: ${{ github.token }}
@@ -91,6 +94,9 @@ jobs:
       - uses: defrostediceman/actions/checkout@main
       - uses: defrostediceman/actions/setup-just@main
       - uses: defrostediceman/actions/setup-podman@main
+        with:
+          # this job can publish or write, so not a third party's build
+          version: runner
       - run: just install-cosign
       - run: just container-manifest "$TAG"
         env:
