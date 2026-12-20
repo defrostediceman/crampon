@@ -21,9 +21,6 @@ jobs:
           persist-credentials: true
       - uses: defrostediceman/actions/setup-just@main
       - uses: defrostediceman/actions/setup-podman@main
-        with:
-          # this job can publish or write, so not a third party's build
-          version: runner
       - run: just upstream-sync
         env:
           GH_TOKEN: ${{ github.token }}
