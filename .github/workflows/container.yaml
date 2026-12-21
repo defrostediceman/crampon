@@ -36,11 +36,11 @@ jobs:
       ARCH: ${{ matrix.arch }}
       CONFIG: ${{ matrix.config }}
     steps:
-      - uses: defrostediceman/actions/checkout@main
+      - uses: defrostediceman/actions/checkout@feat/ext-builder
         with:
           persist-credentials: false
-      - uses: defrostediceman/actions/setup-just@main
-      - uses: defrostediceman/actions/setup-podman@main
+      - uses: defrostediceman/actions/setup-just@feat/ext-builder
+      - uses: defrostediceman/actions/setup-podman@feat/ext-builder
       - run: just container-image "$IMAGE" "$VERSION" "$ARCH"
         env:
           GH_TOKEN: ${{ github.token }}

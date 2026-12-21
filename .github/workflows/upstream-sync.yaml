@@ -15,12 +15,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: defrostediceman/actions/checkout@main
+      - uses: defrostediceman/actions/checkout@feat/ext-builder
         # just upstream-sync pushes its branch
         with:
           persist-credentials: true
-      - uses: defrostediceman/actions/setup-just@main
-      - uses: defrostediceman/actions/setup-podman@main
+      - uses: defrostediceman/actions/setup-just@feat/ext-builder
+      - uses: defrostediceman/actions/setup-podman@feat/ext-builder
       - run: just upstream-sync
         env:
           GH_TOKEN: ${{ github.token }}

@@ -18,9 +18,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: defrostediceman/actions/checkout@main
-      - uses: defrostediceman/actions/setup-just@main
-      - uses: defrostediceman/actions/setup-podman@main
+      - uses: defrostediceman/actions/checkout@feat/ext-builder
+      - uses: defrostediceman/actions/setup-just@feat/ext-builder
+      - uses: defrostediceman/actions/setup-podman@feat/ext-builder
       - run: just ci
       # It merges an image into /usr, so on GitHub's throwaway runners only.
       - if: ${{ !env.ACT }}

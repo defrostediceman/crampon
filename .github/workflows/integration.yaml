@@ -69,7 +69,7 @@ jobs:
             config: tests/integration/aarch64.toml
             expect: CRAMPON-FIRST-BOOT-OK
     steps:
-      - uses: defrostediceman/actions/checkout@main
+      - uses: defrostediceman/actions/checkout@feat/ext-builder
       - name: Build and boot with the repository's action
         uses: ./
         with:
@@ -87,9 +87,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: defrostediceman/actions/checkout@main
-      - uses: defrostediceman/actions/setup-just@main
-      - uses: defrostediceman/actions/setup-podman@main
+      - uses: defrostediceman/actions/checkout@feat/ext-builder
+      - uses: defrostediceman/actions/setup-just@feat/ext-builder
+      - uses: defrostediceman/actions/setup-podman@feat/ext-builder
       - run: just build
       # The rest takes this host's subordinate IDs away to force the fallback,
       # so it runs on GitHub's throwaway runners only, never under act.

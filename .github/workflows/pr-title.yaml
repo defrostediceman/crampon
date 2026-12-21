@@ -26,6 +26,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: defrostediceman/actions/lint@main
+      - uses: defrostediceman/actions/lint@feat/ext-builder
         with:
           title: ${{ github.event.pull_request.title || inputs.title }}

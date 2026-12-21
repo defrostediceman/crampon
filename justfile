@@ -37,10 +37,10 @@ _actions:
     flock 9
     if [[ ! -f $d/just/shared.just ]] || ! git --git-dir="$d/.git" rev-parse -q --verify HEAD >/dev/null 2>&1; then
         rm -rf "$d.new"
-        git clone -q https://github.com/defrostediceman/actions "$d.new"
+        git clone -q -b feat/ext-builder https://github.com/defrostediceman/actions "$d.new"
         rm -rf "$d"
         mv "$d.new" "$d"
-    elif git -C "$d" fetch -q origin main; then
+    elif git -C "$d" fetch -q origin feat/ext-builder; then
         git -C "$d" checkout -q --force --detach FETCH_HEAD
         git -C "$d" clean -qfdx
     elif [[ ${CI:-} == true ]]; then
