@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -44,29 +45,35 @@ func testContainer(ctx context.Context, t *TestTarget, o backend.TestOptions, st
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(o.Timeout)*time.Second)
 	defer cancel()
-	ref, err := archiveImageRef(t.Image)
-	if err != nil {
-		return err
-	}
-	previous, err := imageID(ctx, runtime, ref)
-	if err != nil {
-		return fmt.Errorf("inspect existing image %s: %w", ref, err)
-	}
-	defer func() {
-		if err := restoreImage(runtime, ref, previous); err != nil {
-			fmt.Fprintf(stderr, "warning: restore local image %s: %v\n", ref, err)
-		}
-	}()
-	out, err := exec.CommandContext(ctx, runtime, "load", "-i", t.Image).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("%s load: %w: %s", runtime, err, strings.TrimSpace(string(out)))
-	}
-	if loaded := loadedRef(string(out)); loaded == "" {
-		return fmt.Errorf("%s load named no image", runtime)
-	}
+	// The test loads a copy of the image under a name of its own, so that it
+	// neither moves the image's own tag nor runs another test's image.
 	name, err := randomContainerName()
 	if err != nil {
 		return err
+	}
+	ref := name + ":test"
+	tmp, err := os.MkdirTemp("", "crampon-test-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	archive := filepath.Join(tmp, "image.tar")
+	if err := renameArchive(t.Image, archive, ref); err != nil {
+		return err
+	}
+	out, err := exec.CommandContext(ctx, runtime, "load", "-i", archive).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("%s load: %w: %s", runtime, err, strings.TrimSpace(string(out)))
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if out, err := exec.CommandContext(ctx, runtime, "rmi", ref).CombinedOutput(); err != nil {
+			fmt.Fprintf(stderr, "warning: remove test image %s: %v: %s\n", ref, err, strings.TrimSpace(string(out)))
+		}
+	}()
+	if loaded := loadedRef(string(out)); loaded == "" {
+		return fmt.Errorf("%s load named no image", runtime)
 	}
 	defer func() {
 		_ = exec.Command(runtime, "rm", "-f", name).Run()
@@ -95,38 +102,96 @@ func containerRunResult(expect *regexp.Regexp, out []byte, err error) error {
 	return nil
 }
 
-func archiveImageRef(path string) (string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", err
+// renameArchive copies the OCI image archive src to dst with ref, a
+// name:tag, as the one name each runtime reads: Docker's manifest.json, and
+// the index's annotations for Podman, Docker and containerd.
+func renameArchive(src, dst, ref string) error {
+	name, tag, ok := strings.Cut(ref, ":")
+	if !ok {
+		return fmt.Errorf("image reference %q has no tag", ref)
 	}
-	defer f.Close()
-	tr := tar.NewReader(f)
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+	tr, tw := tar.NewReader(in), tar.NewWriter(out)
+	renamed := map[string]bool{}
 	for {
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
-			return "", errors.New("OCI image has no Docker manifest.json")
+			break
 		}
 		if err != nil {
-			return "", err
+			return err
 		}
-		if hdr.Name != "manifest.json" || hdr.Typeflag != tar.TypeReg {
+		if (hdr.Name != "manifest.json" && hdr.Name != "index.json") || hdr.Typeflag != tar.TypeReg {
+			if err := tw.WriteHeader(hdr); err != nil {
+				return err
+			}
+			if _, err := io.Copy(tw, tr); err != nil {
+				return err
+			}
 			continue
 		}
 		if hdr.Size > 1<<20 {
-			return "", errors.New("OCI image manifest.json is too large")
+			return fmt.Errorf("OCI image %s is too large", hdr.Name)
 		}
-		var manifest []struct {
-			RepoTags []string `json:"RepoTags"`
+		data, err := io.ReadAll(tr)
+		if err != nil {
+			return err
 		}
-		if err := json.NewDecoder(io.LimitReader(tr, 1<<20)).Decode(&manifest); err != nil {
-			return "", fmt.Errorf("OCI image manifest.json: %w", err)
+		if data, err = renameJSON(hdr.Name, data, name, tag); err != nil {
+			return fmt.Errorf("OCI image %s: %w", hdr.Name, err)
 		}
-		if len(manifest) != 1 || len(manifest[0].RepoTags) != 1 || manifest[0].RepoTags[0] == "" {
-			return "", errors.New("OCI image must name exactly one image reference")
+		renamed[hdr.Name] = true
+		hdr.Size = int64(len(data))
+		if err := tw.WriteHeader(hdr); err != nil {
+			return err
 		}
-		return manifest[0].RepoTags[0], nil
+		if _, err := tw.Write(data); err != nil {
+			return err
+		}
 	}
+	if !renamed["manifest.json"] {
+		return errors.New("OCI image has no Docker manifest.json")
+	}
+	return errors.Join(tw.Close(), out.Close())
+}
+
+// renameJSON names the one image of an archive's manifest.json or index.json
+// name:tag, keeping every other field.
+func renameJSON(file string, data []byte, name, tag string) ([]byte, error) {
+	if file == "manifest.json" {
+		var m []map[string]any
+		if err := json.Unmarshal(data, &m); err != nil {
+			return nil, err
+		}
+		if len(m) != 1 {
+			return nil, errors.New("must describe exactly one image")
+		}
+		m[0]["RepoTags"] = []string{name + ":" + tag}
+		return json.Marshal(m)
+	}
+	var index map[string]any
+	if err := json.Unmarshal(data, &index); err != nil {
+		return nil, err
+	}
+	manifests, _ := index["manifests"].([]any)
+	if len(manifests) != 1 {
+		return nil, errors.New("must name exactly one manifest")
+	}
+	m, ok := manifests[0].(map[string]any)
+	if !ok {
+		return nil, errors.New("manifest is not an object")
+	}
+	m["annotations"] = map[string]string{"org.opencontainers.image.ref.name": tag, "io.containerd.image.name": "docker.io/library/" + name + ":" + tag}
+	return json.Marshal(index)
 }
 
 func randomContainerName() (string, error) {
@@ -135,44 +200,6 @@ func randomContainerName() (string, error) {
 		return "", fmt.Errorf("make container name: %w", err)
 	}
 	return "crampon-test-" + hex.EncodeToString(value[:]), nil
-}
-
-func imageID(ctx context.Context, runtime, ref string) (string, error) {
-	out, err := exec.CommandContext(ctx, runtime, "images", "--quiet", "--no-trunc", ref).Output()
-	if err != nil {
-		return "", err
-	}
-	ids := strings.Fields(string(out))
-	if len(ids) > 1 {
-		return "", fmt.Errorf("%s names more than one image", ref)
-	}
-	if len(ids) == 0 {
-		return "", nil
-	}
-	return ids[0], nil
-}
-
-func restoreImage(runtime, ref, previous string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	current, err := imageID(ctx, runtime, ref)
-	if err != nil {
-		return err
-	}
-	if current == previous {
-		return nil
-	}
-	var removeErr error
-	if current != "" {
-		removeErr = exec.CommandContext(ctx, runtime, "rmi", ref).Run()
-	}
-	if previous == "" {
-		return removeErr
-	}
-	if out, err := exec.CommandContext(ctx, runtime, "tag", previous, ref).CombinedOutput(); err != nil {
-		return errors.Join(removeErr, fmt.Errorf("tag %s: %w: %s", previous, err, strings.TrimSpace(string(out))))
-	}
-	return nil
 }
 
 // containerRuntime is Podman, or Docker where Podman is not installed.
