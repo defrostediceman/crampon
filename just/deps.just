@@ -2,18 +2,22 @@
 
 vendor := "third_party/alpine-make-vm-image"
 
+# The checksums beside cosign's version, for that version: after Renovate moves it
 [group('deps')]
-[positional-arguments]
-dependabot-merge pr:
+repin:
     #!/usr/bin/env bash
     set -euo pipefail
-    pr=$(gh pr view "$1" --json author,commits)
-    authors=$(jq -r '.author.login, .commits[].authors[].login' <<<"$pr" | sort -u)
-    ! grep -qvxE 'app/dependabot|dependabot\[bot\]' <<<"$authors" || { echo "::notice::not only Dependabot's commits: merge by hand"; exit 0; }
-    types=$(jq -r '.commits[].messageBody' <<<"$pr" | sed -n 's/^ *update-type: //p' | sort -u)
-    if [[ -n $types ]] && ! grep -qvE '^version-update:semver-(patch|minor)$' <<<"$types"; then
-        gh pr merge "$1" --auto --squash || echo "::warning::auto-merge is unavailable"
-    fi
+    d=$(mktemp -d)
+    trap 'rm -rf -- "$d"' EXIT
+    v=$(sed -n 's#.*github\.com/sigstore/cosign/releases/download/\(v[0-9.]*\)/.*#\1#p' just/release.just)
+    [[ -n $v ]] || { echo "repin: no cosign version in just/release.just" >&2; exit 1; }
+    for arch in amd64 arm64; do
+        curl -fsSL --retry 3 -o "$d/f" "https://github.com/sigstore/cosign/releases/download/$v/cosign-linux-$arch"
+        s=$(sha256sum "$d/f" | cut -d' ' -f1)
+        sed -i -E "s/^( *$arch\) sum=)[0-9a-f]{64}/\1$s/" just/release.just
+    done
+    git diff --stat
+    echo "repin: cosign $v"
 
 [group('deps')]
 verify-upstream:
