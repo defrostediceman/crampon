@@ -251,3 +251,28 @@ func TestVerifyUKI(t *testing.T) {
 		}
 	}
 }
+
+// apk may not share a package cache: a second build or test runs without it
+// rather than with it, and the cache is free again once released.
+func TestLockedCaches(t *testing.T) {
+	opts := Options{CacheDir: t.TempDir()}
+	var log strings.Builder
+	first, release := lockedCaches(opts, &log, "x86_64", "x86_64", "aarch64")
+	if first[0] == "" || first[0] != first[1] || first[2] == "" || first[2] == first[0] {
+		t.Fatalf("first build's caches %q", first)
+	}
+	second, releaseSecond := lockedCaches(opts, &log, "x86_64")
+	if second[0] != "" || !strings.Contains(log.String(), "another build or test is using the x86_64 package cache") {
+		t.Fatalf("second build's cache %q while the first holds it; log %q", second, log.String())
+	}
+	releaseSecond()
+	release()
+	third, releaseThird := lockedCaches(opts, &log, "x86_64")
+	defer releaseThird()
+	if third[0] != first[0] {
+		t.Fatalf("cache %q after release, want %q", third[0], first[0])
+	}
+	if none, _ := lockedCaches(Options{}, &log, "x86_64"); none[0] != "" {
+		t.Fatalf("caching off but %q", none[0])
+	}
+}

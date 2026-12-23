@@ -120,8 +120,8 @@ type Summary struct {
 	Size                 string   `json:"size"`
 	Architecture         string   `json:"architecture"`
 	AlpineBranch         string   `json:"alpine_branch"`
-	Kernel               string   `json:"kernel"`
-	Boot                 string   `json:"boot"`
+	Kernel               string   `json:"kernel,omitempty"`
+	Boot                 string   `json:"boot,omitempty"`
 	Packages             []string `json:"packages"`
 	FileCount            int      `json:"file_count"`
 	BuildHookCount       int      `json:"build_hook_count"`

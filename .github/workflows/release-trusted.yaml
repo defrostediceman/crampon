@@ -128,3 +128,23 @@ jobs:
     uses: defrostediceman/actions/.github/workflows/promote.yaml@main
     with:
       sums: ${{ needs.release.outputs.sums }}
+
+  # Moves latest only after the release is published. The recipe is main's: a
+  # re-run of an older tag's release has none of its own.
+  container-latest:
+    needs: [release, promote]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: defrostediceman/actions/checkout@main
+        with:
+          ref: main
+      - uses: defrostediceman/actions/setup-just@main
+      - uses: defrostediceman/actions/setup-podman@main
+      - run: just container-latest "$TAG"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release.outputs.tag }}

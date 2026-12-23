@@ -30,7 +30,7 @@ Each release has an RPM for x86_64 and aarch64, which installs
 `/usr/bin/crampon`:
 
 ```sh
-version=0.7.0   # the release, without the "v"
+version=0.7.1   # the release, without the "v"
 sudo dnf install "https://github.com/defrostediceman/crampon/releases/download/v$version/crampon-$version-1.$(uname -m).rpm"
 ```
 
@@ -69,7 +69,9 @@ image for x86_64 and aarch64: `crampon-X.Y.Z-x86-64.raw` and
 distribution.
 
 [systemd-sysupdate](https://www.freedesktop.org/software/systemd/man/latest/systemd-sysupdate.html)
-installs it and keeps it up to date, with systemd 257 or newer:
+installs it and keeps it up to date, with systemd 257 or newer. It downloads
+with `systemd-pull`, which Fedora packages in `systemd-container`: install that
+first where it's missing.
 
 ```sh
 arch=$(uname -m | sed 's/^x86_64$/x86-64/;s/^aarch64$/arm64/')

@@ -142,6 +142,15 @@ func (b *builder) fakeEnv(library string) []string {
 }
 
 func (b *builder) virtualAPK(args ...string) error {
+	cmd := b.virtualAPKCommand(args...)
+	cmd.Stdout = b.log
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("apk: %w", err)
+	}
+	return nil
+}
+
+func (b *builder) virtualAPKCommand(args ...string) *exec.Cmd {
 	full := []string{"--no-progress", "--preserve-env", "--root", "/", "--arch", b.o.Arch}
 	if b.o.GuestCache != "" {
 		full = append(full, "--cache-dir", "/run/crampon-fakeroot/cache")
@@ -150,11 +159,46 @@ func (b *builder) virtualAPK(args ...string) error {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Chroot: b.dir}
 	cmd.Dir = "/"
 	cmd.Env = append(append([]string{}, guestEnv...), b.fakeEnv("/run/crampon-fakeroot/libfakeroot.so")...)
-	cmd.Stdout, cmd.Stderr = b.log, b.log
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("apk: %w", err)
+	cmd.Stderr = b.log
+	return cmd
+}
+
+// recordInventoryAgain rewrites the package inventory the guest script
+// recorded, packages.txt and provided.txt beside the script, once the
+// fakeroot tools are deleted: the script ran while they were installed.
+func (b *builder) recordInventoryAgain() error {
+	if b.o.Script == "" {
+		return nil
 	}
-	return nil
+	dir := filepath.Dir(b.o.Script)
+	local := []string{"--no-network", "--repositories-file", "/dev/null"}
+	installed, err := b.virtualAPKCommand(append(local, "info", "-v")...).Output()
+	if err != nil {
+		return fmt.Errorf("apk info: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "packages.txt"), installed, 0o644); err != nil {
+		return err
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "provided.txt"))
+	if err != nil {
+		return err
+	}
+	var provided strings.Builder
+	for name := range strings.Lines(string(data)) {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		err := b.virtualAPKCommand(append(local, "info", "-e", name)...).Run()
+		// 1 is apk's "not installed"; anything else is an error, not an absence
+		if exit := (*exec.ExitError)(nil); errors.As(err, &exit) && exit.ExitCode() == 1 {
+			continue
+		} else if err != nil {
+			return fmt.Errorf("apk info -e %s: %w", name, err)
+		}
+		provided.WriteString(name + "\n")
+	}
+	return os.WriteFile(filepath.Join(dir, "provided.txt"), []byte(provided.String()), 0o644)
 }
 
 func (b *builder) bootstrapVirtualGuest() error {
