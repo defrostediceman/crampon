@@ -50,7 +50,7 @@ func testContainer(ctx context.Context, t *TestTarget, o backend.TestOptions, st
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(tmp)
+	defer func() { _ = os.RemoveAll(tmp) }()
 	archive := filepath.Join(tmp, "image.tar")
 	if sum, err := renameArchive(t.Image, archive, ref); err != nil {
 		return err
