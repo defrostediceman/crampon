@@ -304,7 +304,7 @@ func TestUKI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !disk.HasDisk() || disk.Boot.Loader != "grub" || !strings.HasPrefix(disk.KernelArgs(), "modules=scsi,virtio console=") {
+	if !disk.HasDisk() || disk.Boot.Loader != "grub" || !strings.HasPrefix(disk.KernelArgs(), "rootfstype=ext4 modules=scsi,virtio console=") {
 		t.Fatalf("disk %v, loader %q, args %q", disk.HasDisk(), disk.Boot.Loader, disk.KernelArgs())
 	}
 }
