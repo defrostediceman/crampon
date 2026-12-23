@@ -706,14 +706,16 @@ func (c *Config) bootLoader() string {
 	return "grub"
 }
 
-// KernelArgs returns the kernel command line after root=UUID=...: the
-// initramfs modules to load and the consoles. The last console the VM has
-// becomes /dev/console: hvc0 under vmspawn, otherwise the serial port. A UKI
-// has no root= and no Alpine initramfs to load modules.
+// KernelArgs returns the kernel command line after root=UUID=...: the root
+// file system's type, the initramfs modules to load and the consoles. The
+// last console the VM has becomes /dev/console: hvc0 under vmspawn, otherwise
+// the serial port. A UKI has no root= and no Alpine initramfs to load modules.
+// The initramfs of Alpine 3.23 and 3.24 cannot mount the root file system
+// without its type.
 func (c *Config) KernelArgs() string {
 	var args []string
 	if !c.IsUKI() {
-		args = append(args, "modules="+strings.Join(c.Kernel.InitramfsFeatures, ","))
+		args = append(args, "rootfstype=ext4", "modules="+strings.Join(c.Kernel.InitramfsFeatures, ","))
 	}
 	for _, port := range c.Consoles() {
 		if port == virtioConsole {
