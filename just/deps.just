@@ -30,7 +30,7 @@ pins mode="check":
     if [[ $mode == write ]]; then
         cp just/release.just "$d/release.just"
         for arch in amd64 arm64; do
-            sed -i -E "s/^( *$arch\) sum=)[0-9a-f]{64}( ;;)$/\1${want[$arch]}\2/" "$d/release.just"
+            sed -i -E "s/^( *$arch\) sum=)[^ ]*( ;;)$/\1${want[$arch]}\2/" "$d/release.just"
         done
         cat "$d/release.just" > just/release.just
     fi
