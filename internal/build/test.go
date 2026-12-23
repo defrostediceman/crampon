@@ -35,12 +35,15 @@ var seedFiles = []string{"meta-data", "user-data", "network-config", "vendor-dat
 // ResolveTestTarget finds the image to boot: the output of a configuration
 // (with the same overrides it was built with), or an output directory (or a
 // file in one). The image is the one its manifest.json names, which must be a
-// plain file name in that directory.
+// plain file name in that directory. For a configuration, the manifest must
+// describe the image that configuration builds, not an earlier build into the
+// same directory with other settings, such as another architecture.
 func ResolveTestTarget(target string, overrides []string) (*TestTarget, error) {
 	dir, mirror := target, config.DefaultMirror
+	var cfg *config.Config
 	if strings.HasSuffix(target, ".toml") {
-		cfg, err := config.LoadWith(target, overrides)
-		if err != nil {
+		var err error
+		if cfg, err = config.LoadWith(target, overrides); err != nil {
 			return nil, fmt.Errorf("configuration invalid: %w", err)
 		}
 		dir, mirror = cfg.Image.OutputDir, cfg.Alpine.Mirror
@@ -68,7 +71,34 @@ func ResolveTestTarget(target string, overrides []string) (*TestTarget, error) {
 	case len(m.Image.SHA256) != 64:
 		return nil, errors.New("manifest.json: no image checksum")
 	}
+	if cfg != nil {
+		if err := sameBuild(m.Effective, cfg.Summary()); err != nil {
+			return nil, fmt.Errorf("%s holds another build than %s asks for: %w; build it first", dir, target, err)
+		}
+	}
 	return &TestTarget{Image: filepath.Join(dir, file), Format: m.Effective.Format, Arch: m.Effective.Architecture, SHA256: m.Image.SHA256, Mirror: mirror, Unpacked: m.Image.VirtualSize}, nil
+}
+
+// sameBuild reports how the build a manifest describes differs from the one a
+// configuration asks for. The output directory is left out: it is where the
+// manifest was found, and a project that moved keeps its builds.
+func sameBuild(built, want config.Summary) error {
+	built.OutputDir, want.OutputDir = "", ""
+	if built.Architecture != want.Architecture || built.Format != want.Format {
+		return fmt.Errorf("it is %s %s, not %s %s", built.Architecture, built.Format, want.Architecture, want.Format)
+	}
+	b, err := json.Marshal(built)
+	if err != nil {
+		return err
+	}
+	w, err := json.Marshal(want)
+	if err != nil {
+		return err
+	}
+	if string(b) != string(w) {
+		return fmt.Errorf("it was built with %s, not %s", b, w)
+	}
+	return nil
 }
 
 // Test boots a copy of the target image with QEMU and UEFI firmware

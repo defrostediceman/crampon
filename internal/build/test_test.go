@@ -4,12 +4,15 @@ import (
 	"archive/tar"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/defrostediceman/crampon/internal/config"
 )
 
 const goodSum = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -173,5 +176,53 @@ func TestLoadedRef(t *testing.T) {
 		if got := loadedRef(out); got != want {
 			t.Errorf("%q: %q", out, got)
 		}
+	}
+}
+
+// A configuration's test must boot what that configuration builds, not an
+// earlier build into the same directory with another architecture.
+func TestResolveTestTargetChecksTheConfiguration(t *testing.T) {
+	dir := t.TempDir()
+	conf := filepath.Join(dir, "image.toml")
+	if err := os.WriteFile(conf, []byte("schema_version = 1\n[image]\nname = \"t\"\noutput_dir = \"out\"\nformat = \"raw\"\n[alpine]\nbranch = \"v3.25\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(conf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := cfg.Image.OutputDir
+	if err := os.MkdirAll(out, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(s config.Summary) {
+		t.Helper()
+		data, err := json.Marshal(map[string]any{"effective": s, "image": map[string]string{"file": "disk.raw", "sha256": goodSum}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(out, "manifest.json"), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(cfg.Summary())
+	if got, err := ResolveTestTarget(conf, nil); err != nil || got.Arch != "x86_64" {
+		t.Fatalf("the configuration's own build: %+v %v", got, err)
+	}
+	if _, err := ResolveTestTarget(conf, []string{"image.arch=aarch64"}); err == nil || !strings.Contains(err.Error(), "x86_64 raw, not aarch64 raw") {
+		t.Fatalf("an x86_64 build tested as aarch64: %v", err)
+	}
+	if _, err := ResolveTestTarget(conf, []string{`alpine.packages=["curl"]`}); err == nil || !strings.Contains(err.Error(), "build it first") {
+		t.Fatalf("a build without the packages asked for: %v", err)
+	}
+	moved := cfg.Summary()
+	moved.OutputDir = "/elsewhere"
+	write(moved)
+	if _, err := ResolveTestTarget(conf, nil); err != nil {
+		t.Fatalf("a project that moved: %v", err)
+	}
+	// an output directory is tested as it is
+	if _, err := ResolveTestTarget(out, nil); err != nil {
+		t.Fatal(err)
 	}
 }
