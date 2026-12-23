@@ -17,16 +17,29 @@ pins mode="check":
     [[ -n $v ]] || { echo "pins: no cosign version in just/release.just" >&2; exit 1; }
     url=https://github.com/sigstore/cosign/releases/download/$v
     curl -fsSL --retry 3 -o "$d/sums" "$url/cosign_checksums.txt"
+    # every checksum first, then one rewrite of the file: a failed download changes nothing
+    declare -A want
     for arch in amd64 arm64; do
-        want=$(awk -v a="cosign-linux-$arch" '$2 == a { print $1 }' "$d/sums")
-        [[ $want =~ ^[0-9a-f]{64}$ ]] || { echo "pins: cosign_checksums.txt has no one checksum for cosign-linux-$arch" >&2; exit 1; }
+        want[$arch]=$(awk -v a="cosign-linux-$arch" '$2 == a { print $1 }' "$d/sums")
+        [[ ${want[$arch]} =~ ^[0-9a-f]{64}$ ]] || { echo "pins: cosign_checksums.txt has no one checksum for cosign-linux-$arch" >&2; exit 1; }
         if [[ $mode == write ]]; then
             curl -fsSL --retry 3 -o "$d/f" "$url/cosign-linux-$arch"
-            [[ $(sha256sum "$d/f" | cut -d' ' -f1) == "$want" ]] || { echo "pins: cosign-linux-$arch does not match cosign_checksums.txt" >&2; exit 1; }
-            sed -i -E "s/^( *$arch\) sum=)[0-9a-f]{64}/\1$want/" just/release.just
+            [[ $(sha256sum "$d/f" | cut -d' ' -f1) == "${want[$arch]}" ]] || { echo "pins: cosign-linux-$arch does not match cosign_checksums.txt" >&2; exit 1; }
         fi
-        grep -qE "^ *$arch\) sum=$want" just/release.just \
-            || { echo "pins: just/release.just does not pin cosign-linux-$arch at $want, as cosign_checksums.txt does: run just repin" >&2; exit 1; }
+    done
+    if [[ $mode == write ]]; then
+        cp just/release.just "$d/release.just"
+        for arch in amd64 arm64; do
+            sed -i -E "s/^( *$arch\) sum=)[0-9a-f]{64}( ;;)$/\1${want[$arch]}\2/" "$d/release.just"
+        done
+        cat "$d/release.just" > just/release.just
+    fi
+    for arch in amd64 arm64; do
+        # exactly one pin, and nothing more beside it than the case's end
+        if [[ $(grep -cE "^ *$arch\) sum=" just/release.just) != 1 ]] || ! grep -qxE " *$arch\) sum=${want[$arch]} ;;" just/release.just; then
+            echo "pins: just/release.just does not pin cosign-linux-$arch at ${want[$arch]} alone, as cosign_checksums.txt does: run just repin" >&2
+            exit 1
+        fi
     done
     echo "pins: cosign $v"
 
