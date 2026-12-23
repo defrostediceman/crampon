@@ -38,42 +38,44 @@ func testContainer(ctx context.Context, t *TestTarget, o backend.TestOptions, st
 	if err != nil {
 		return err
 	}
-	if sum, err := sha256File(t.Image); err != nil {
+	// The test loads a copy of the image under a name of its own, so that it
+	// neither moves the image's own tag nor runs another test's image. The
+	// copy goes where the VM tests work, not a /tmp that may be in memory.
+	name, err := randomContainerName()
+	if err != nil {
+		return err
+	}
+	ref := name + ":test"
+	tmp, err := os.MkdirTemp(testWorkParent(), "crampon-test-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	archive := filepath.Join(tmp, "image.tar")
+	if sum, err := renameArchive(t.Image, archive, ref); err != nil {
 		return err
 	} else if sum != t.SHA256 {
 		return fmt.Errorf("%s does not match its manifest's checksum", t.Image)
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(o.Timeout)*time.Second)
 	defer cancel()
-	// The test loads a copy of the image under a name of its own, so that it
-	// neither moves the image's own tag nor runs another test's image.
-	name, err := randomContainerName()
-	if err != nil {
-		return err
-	}
-	ref := name + ":test"
-	tmp, err := os.MkdirTemp("", "crampon-test-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(tmp)
-	archive := filepath.Join(tmp, "image.tar")
-	if err := renameArchive(t.Image, archive, ref); err != nil {
-		return err
-	}
-	out, err := exec.CommandContext(ctx, runtime, "load", "-i", archive).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("%s load: %w: %s", runtime, err, strings.TrimSpace(string(out)))
-	}
+	// Registered first: a load that fails part way may still leave the image.
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
+		if images, err := exec.CommandContext(ctx, runtime, "images", "--quiet", ref).Output(); err != nil || len(strings.TrimSpace(string(images))) == 0 {
+			return
+		}
 		if out, err := exec.CommandContext(ctx, runtime, "rmi", ref).CombinedOutput(); err != nil {
 			fmt.Fprintf(stderr, "warning: remove test image %s: %v: %s\n", ref, err, strings.TrimSpace(string(out)))
 		}
 	}()
-	if loaded := loadedRef(string(out)); loaded == "" {
-		return fmt.Errorf("%s load named no image", runtime)
+	out, err := exec.CommandContext(ctx, runtime, "load", "-i", archive).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("%s load: %w: %s", runtime, err, strings.TrimSpace(string(out)))
+	}
+	if loaded := loadedRef(string(out)); loaded != ref && !strings.HasSuffix(loaded, "/"+ref) {
+		return fmt.Errorf("%s loaded the image as %q, not %s", runtime, loaded, ref)
 	}
 	defer func() {
 		_ = exec.Command(runtime, "rm", "-f", name).Run()
@@ -104,23 +106,26 @@ func containerRunResult(expect *regexp.Regexp, out []byte, err error) error {
 
 // renameArchive copies the OCI image archive src to dst with ref, a
 // name:tag, as the one name each runtime reads: Docker's manifest.json, and
-// the index's annotations for Podman, Docker and containerd.
-func renameArchive(src, dst, ref string) error {
+// the index's annotations for Podman, Docker and containerd. It returns the
+// SHA-256 of src as it read it, so the copy is of the file that was checked.
+func renameArchive(src, dst, ref string) (string, error) {
 	name, tag, ok := strings.Cut(ref, ":")
 	if !ok {
-		return fmt.Errorf("image reference %q has no tag", ref)
+		return "", fmt.Errorf("image reference %q has no tag", ref)
 	}
 	in, err := os.Open(src)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer in.Close()
 	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer out.Close()
-	tr, tw := tar.NewReader(in), tar.NewWriter(out)
+	h := sha256.New()
+	read := io.TeeReader(in, h)
+	tr, tw := tar.NewReader(read), tar.NewWriter(out)
 	renamed := map[string]bool{}
 	for {
 		hdr, err := tr.Next()
@@ -128,40 +133,47 @@ func renameArchive(src, dst, ref string) error {
 			break
 		}
 		if err != nil {
-			return err
+			return "", err
 		}
 		if (hdr.Name != "manifest.json" && hdr.Name != "index.json") || hdr.Typeflag != tar.TypeReg {
 			if err := tw.WriteHeader(hdr); err != nil {
-				return err
+				return "", err
 			}
 			if _, err := io.Copy(tw, tr); err != nil {
-				return err
+				return "", err
 			}
 			continue
 		}
 		if hdr.Size > 1<<20 {
-			return fmt.Errorf("OCI image %s is too large", hdr.Name)
+			return "", fmt.Errorf("OCI image %s is too large", hdr.Name)
 		}
 		data, err := io.ReadAll(tr)
 		if err != nil {
-			return err
+			return "", err
 		}
 		if data, err = renameJSON(hdr.Name, data, name, tag); err != nil {
-			return fmt.Errorf("OCI image %s: %w", hdr.Name, err)
+			return "", fmt.Errorf("OCI image %s: %w", hdr.Name, err)
 		}
 		renamed[hdr.Name] = true
 		hdr.Size = int64(len(data))
 		if err := tw.WriteHeader(hdr); err != nil {
-			return err
+			return "", err
 		}
 		if _, err := tw.Write(data); err != nil {
-			return err
+			return "", err
 		}
 	}
 	if !renamed["manifest.json"] {
-		return errors.New("OCI image has no Docker manifest.json")
+		return "", errors.New("OCI image has no Docker manifest.json")
 	}
-	return errors.Join(tw.Close(), out.Close())
+	// the end of the archive after its last entry, so the checksum is the whole file's
+	if _, err := io.Copy(io.Discard, read); err != nil {
+		return "", err
+	}
+	if err := errors.Join(tw.Close(), out.Close()); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // renameJSON names the one image of an archive's manifest.json or index.json
@@ -223,17 +235,4 @@ func loadedRef(out string) string {
 		}
 	}
 	return ref
-}
-
-func sha256File(path string) (string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
 }

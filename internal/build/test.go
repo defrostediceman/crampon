@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -73,32 +74,51 @@ func ResolveTestTarget(target string, overrides []string) (*TestTarget, error) {
 	}
 	if cfg != nil {
 		if err := sameBuild(m.Effective, cfg.Summary()); err != nil {
-			return nil, fmt.Errorf("%s holds another build than %s asks for: %w; build it first", dir, target, err)
+			return nil, fmt.Errorf("%s holds another build than %s asks for: %w; build it first, or pass the --set options it was built with", dir, target, err)
 		}
 	}
 	return &TestTarget{Image: filepath.Join(dir, file), Format: m.Effective.Format, Arch: m.Effective.Architecture, SHA256: m.Image.SHA256, Mirror: mirror, Unpacked: m.Image.VirtualSize}, nil
 }
 
 // sameBuild reports how the build a manifest describes differs from the one a
-// configuration asks for. The output directory is left out: it is where the
+// configuration asks for, in the settings a manifest records: architecture,
+// format, size, Alpine branch, kernel, boot, packages, and how many files,
+// hooks and scripts. The output directory is left out: it is where the
 // manifest was found, and a project that moved keeps its builds.
 func sameBuild(built, want config.Summary) error {
 	built.OutputDir, want.OutputDir = "", ""
-	if built.Architecture != want.Architecture || built.Format != want.Format {
-		return fmt.Errorf("it is %s %s, not %s %s", built.Architecture, built.Format, want.Architecture, want.Format)
-	}
-	b, err := json.Marshal(built)
+	b, err := summaryFields(built)
 	if err != nil {
 		return err
 	}
-	w, err := json.Marshal(want)
+	w, err := summaryFields(want)
 	if err != nil {
 		return err
 	}
-	if string(b) != string(w) {
-		return fmt.Errorf("it was built with %s, not %s", b, w)
+	var diff []string
+	for _, k := range slices.Sorted(maps.Keys(w)) {
+		if string(b[k]) != string(w[k]) {
+			diff = append(diff, fmt.Sprintf("%s %s, not %s", k, b[k], w[k]))
+		}
+	}
+	for k := range b {
+		if _, ok := w[k]; !ok {
+			diff = append(diff, k+" "+string(b[k]))
+		}
+	}
+	if len(diff) > 0 {
+		return fmt.Errorf("its %s", strings.Join(diff, "; "))
 	}
 	return nil
+}
+
+func summaryFields(s config.Summary) (map[string]json.RawMessage, error) {
+	data, err := json.Marshal(s)
+	if err != nil {
+		return nil, err
+	}
+	var m map[string]json.RawMessage
+	return m, json.Unmarshal(data, &m)
 }
 
 // Test boots a copy of the target image with QEMU and UEFI firmware

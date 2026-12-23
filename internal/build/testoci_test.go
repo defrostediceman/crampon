@@ -51,8 +51,12 @@ func TestRenameArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 	dst := filepath.Join(dir, "renamed.tar")
-	if err := renameArchive(src, dst, "crampon-test-1:test"); err != nil {
+	sum, err := renameArchive(src, dst, "crampon-test-1:test")
+	if err != nil {
 		t.Fatal(err)
+	}
+	if want, err := copyFile(src, filepath.Join(dir, "plain.tar")); err != nil || sum != want {
+		t.Fatalf("checksum %s, want %s (%v)", sum, want, err)
 	}
 	got := map[string]string{}
 	r, err := os.Open(dst)
@@ -84,7 +88,7 @@ func TestRenameArchive(t *testing.T) {
 	if got["blobs/sha256/ef"] != "layer" || got["oci-layout"] == "" || len(got) != 4 {
 		t.Fatalf("other files %v", got)
 	}
-	if err := renameArchive(src, dst, "crampon-test-2:test"); err == nil {
+	if _, err := renameArchive(src, dst, "crampon-test-2:test"); err == nil {
 		t.Fatal("overwrote an existing file")
 	}
 }

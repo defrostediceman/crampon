@@ -12,6 +12,7 @@ const (
 	firmwarePackage = "linux-firmware-none"
 	virtFlavour     = "virt"
 
+	// config.KernelArgs names it on the kernel command line too
 	rootfsType   = "ext4"
 	ext4Label    = "root"
 	ext4Features = "^64bit"

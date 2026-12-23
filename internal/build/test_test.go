@@ -209,7 +209,7 @@ func TestResolveTestTargetChecksTheConfiguration(t *testing.T) {
 	if got, err := ResolveTestTarget(conf, nil); err != nil || got.Arch != "x86_64" {
 		t.Fatalf("the configuration's own build: %+v %v", got, err)
 	}
-	if _, err := ResolveTestTarget(conf, []string{"image.arch=aarch64"}); err == nil || !strings.Contains(err.Error(), "x86_64 raw, not aarch64 raw") {
+	if _, err := ResolveTestTarget(conf, []string{"image.arch=aarch64"}); err == nil || !strings.Contains(err.Error(), `its architecture "x86_64", not "aarch64"`) {
 		t.Fatalf("an x86_64 build tested as aarch64: %v", err)
 	}
 	if _, err := ResolveTestTarget(conf, []string{`alpine.packages=["curl"]`}); err == nil || !strings.Contains(err.Error(), "build it first") {
