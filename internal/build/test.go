@@ -87,6 +87,10 @@ func ResolveTestTarget(target string, overrides []string) (*TestTarget, error) {
 // manifest was found, and a project that moved keeps its builds.
 func sameBuild(built, want config.Summary) error {
 	built.OutputDir, want.OutputDir = "", ""
+	if want.Format == "oci" {
+		// what crampon v0.7.1 and older wrongly recorded for an OCI image
+		built.Size, built.Kernel, built.Boot = "", "", ""
+	}
 	b, err := summaryFields(built)
 	if err != nil {
 		return err
@@ -156,7 +160,9 @@ func Test(ctx context.Context, t *TestTarget, o backend.TestOptions, stderr io.W
 		}
 	}
 	if o.Cache != "" {
-		o.Cache = cacheFor(Options{CacheDir: o.Cache}, backend.HostArch(), stderr)
+		caches, release := lockedCaches(Options{CacheDir: o.Cache}, stderr, backend.HostArch())
+		defer release()
+		o.Cache = caches[0]
 	}
 	boot, err := bootstrap(ctx, filepath.Join(work, "backend"), t.Mirror, resolution.Branch)
 	if err != nil {

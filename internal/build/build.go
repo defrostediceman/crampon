@@ -103,6 +103,8 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 		container = &backend.ContainerOptions{Name: cfg.Image.Name, Tag: c.Tag, Cmd: c.Cmd, Entrypoint: c.Entrypoint, Env: c.Env, WorkingDir: c.WorkingDir, User: c.User}
 		kernel = ""
 	}
+	caches, release := lockedCaches(opts, opts.Stderr, backend.HostArch(), cfg.Image.Arch)
+	defer release()
 	fmt.Fprintf(opts.Stderr, "building image (%s)\n", iso)
 	err = backend.Run(ctx, iso, backend.Options{
 		Work:              work,
@@ -114,8 +116,8 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 		KeysDir:           boot.keys,
 		Repositories:      stage.Repositories,
 		ToolsRepositories: boot.repos,
-		ToolsCache:        cacheFor(opts, backend.HostArch(), opts.Stderr),
-		GuestCache:        cacheFor(opts, cfg.Image.Arch, opts.Stderr),
+		ToolsCache:        caches[0],
+		GuestCache:        caches[1],
 		KernelFlavour:     cfg.Kernel.Flavour,
 		KernelPackage:     kernel,
 		KernelArgs:        cfg.KernelArgs(),
@@ -128,6 +130,10 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 		Script:            stage.GuestScript,
 		Container:         container,
 	}, opts.Stderr)
+	if err == nil {
+		// an interrupt the backend did not report still stops the build
+		err = ctx.Err()
+	}
 	if err != nil {
 		return err
 	}
@@ -181,6 +187,10 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 	if err := owner.chown(artefact); err != nil {
 		return err
 	}
+	// the last point at which an interrupt leaves the output as it was
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := publishNoReplace(work, artefact, cfg.Image.OutputDir); err != nil {
 		return err
 	}
@@ -188,18 +198,60 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 	return nil
 }
 
-// cacheFor returns the package cache directory for arch, creating it, or ""
-// when caching is off or the directory cannot be created.
-func cacheFor(opts Options, arch string, stderr io.Writer) string {
+// lockedCaches returns the package cache directory of each arch, created and
+// locked for this build until release is called, or "" where caching is off or
+// another build or test holds that cache: apk may not share one at a time.
+func lockedCaches(opts Options, stderr io.Writer, arches ...string) ([]string, func()) {
+	dirs := make([]string, len(arches))
+	var locks []*os.File
+	release := func() {
+		for _, f := range locks {
+			_ = f.Close()
+		}
+	}
+	held := map[string]string{}
+	for i, arch := range arches {
+		if dir, ok := held[arch]; ok {
+			dirs[i] = dir
+			continue
+		}
+		dir, lock := lockCache(opts, arch, stderr)
+		if lock != nil {
+			locks = append(locks, lock)
+		}
+		dirs[i], held[arch] = dir, dir
+	}
+	return dirs, release
+}
+
+// lockCache returns the package cache directory for arch, created, with the
+// open lock file that holds it, or "" when caching is off, the directory
+// cannot be created or another process holds the lock.
+func lockCache(opts Options, arch string, stderr io.Writer) (string, *os.File) {
 	if opts.CacheDir == "" {
-		return ""
+		return "", nil
 	}
 	dir := filepath.Join(opts.CacheDir, arch)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		fmt.Fprintf(stderr, "warning: not caching packages: %v\n", err)
-		return ""
+		return "", nil
 	}
-	return dir
+	// beside the cache, not in it, where apk would see a file it does not know
+	f, err := os.OpenFile(dir+".lock", os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		fmt.Fprintf(stderr, "warning: not caching packages: %v\n", err)
+		return "", nil
+	}
+	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		_ = f.Close()
+		if errors.Is(err, unix.EWOULDBLOCK) {
+			fmt.Fprintf(stderr, "note: another build or test is using the %s package cache, so this one does not\n", arch)
+		} else {
+			fmt.Fprintf(stderr, "warning: not caching packages: lock %s: %v\n", dir, err)
+		}
+		return "", nil
+	}
+	return dir, f
 }
 
 type apkBootstrap struct {

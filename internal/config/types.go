@@ -117,11 +117,11 @@ type Summary struct {
 	Name                 string   `json:"name"`
 	OutputDir            string   `json:"output_dir"`
 	Format               string   `json:"format"`
-	Size                 string   `json:"size"`
+	Size                 string   `json:"size,omitempty"`
 	Architecture         string   `json:"architecture"`
 	AlpineBranch         string   `json:"alpine_branch"`
-	Kernel               string   `json:"kernel"`
-	Boot                 string   `json:"boot"`
+	Kernel               string   `json:"kernel,omitempty"`
+	Boot                 string   `json:"boot,omitempty"`
 	Packages             []string `json:"packages"`
 	FileCount            int      `json:"file_count"`
 	BuildHookCount       int      `json:"build_hook_count"`

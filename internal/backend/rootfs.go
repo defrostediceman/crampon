@@ -731,6 +731,9 @@ func (b *builder) finish() error {
 		if err := b.apk("del", ".crampon-fakeroot"); err != nil {
 			return err
 		}
+		if err := b.recordInventoryAgain(); err != nil {
+			return err
+		}
 	}
 	// Nothing is deleted below while anything runs or is mounted in the image.
 	b.killStrays()

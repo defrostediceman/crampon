@@ -420,7 +420,9 @@ func stageFirstBoot(root string, cfg *config.Config, inputs []Input) error {
 
 // growRootService grows the root partition to the end of its disk and the
 // ext4 file system to fill it, online, at every boot; growpart reports
-// NOCHANGE once there is nothing to grow.
+// NOCHANGE once there is nothing to grow. resize2fs runs every time too, as
+// it does nothing on a file system that fills its partition: a resize cut
+// short, by a power cut say, then finishes at the next boot.
 const growRootService = `#!/sbin/openrc-run
 description="Grow the root partition and file system to fill the disk"
 
@@ -444,11 +446,15 @@ start() {
 	disk=/dev/$(basename "$(dirname "$sys")")
 	out=$(growpart "$disk" "$part" 2>&1)
 	case $? in
-		0) resize2fs "$root" >/dev/null 2>&1 ;;
+		0) ;;
 		1) case "$out" in NOCHANGE*) ;; *) eend 1 "$out"; return 1 ;; esac ;;
 		*) eend 1 "$out"; return 1 ;;
 	esac
-	eend $?
+	if ! out=$(resize2fs "$root" 2>&1); then
+		eend 1 "$out"
+		return 1
+	fi
+	eend 0
 }
 `
 

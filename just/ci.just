@@ -51,6 +51,10 @@ rootless-oci-test:
     check() { local got; got=$(sudo stat -c '%u:%g:%a' "$rootfs/$1"); [[ $got == "$2" ]] || { echo "/$1 is $got, not $2" >&2; exit 1; }; }
     check home/app/config 1000:1000:640
     check bin/bbsuid 0:0:4111
+    # the fallback's fakeroot is gone from the image, and so from its manifest
+    ! sudo test -e "$rootfs/usr/bin/fakeroot" || { echo "fakeroot is still in the image" >&2; exit 1; }
+    jq -e '[.packages[] | select(startswith("fakeroot-"))] == []' dist/crampon-oci/manifest.json >/dev/null \
+        || { echo "the manifest lists the fallback's fakeroot, which the image no longer has" >&2; exit 1; }
     echo "rootless-oci-test: ok"
 
 # After rootless-setup: a UKI, which checks its own files' owners, and a disk,
