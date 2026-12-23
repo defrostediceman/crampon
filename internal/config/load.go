@@ -661,12 +661,12 @@ func ParseSize(v string) (uint64, error) {
 }
 
 // Summary is what a build of c is, as validate --json and a manifest report
-// it. An OCI image has no disk, kernel or boot loader, so no size, kernel or
-// boot.
+// it. An OCI image has no kernel or boot loader, so no kernel or boot; its
+// size caps its files.
 func (c *Config) Summary() Summary {
 	s := Summary{Name: c.Image.Name, OutputDir: c.Image.OutputDir, Format: c.Image.Format, Size: c.Image.Size, Architecture: c.Image.Arch, AlpineBranch: c.Alpine.Branch, Kernel: "linux-" + c.Kernel.Flavour + "@" + c.Kernel.Version, Boot: c.Boot.Mode + "/" + c.Boot.Loader, Packages: append([]string{}, c.Alpine.Packages...), FileCount: len(c.Files), BuildHookCount: len(c.Hooks.Build), FirstBootScriptCount: len(c.FirstBoot.Scripts)}
 	if c.IsContainer() {
-		s.Size, s.Kernel, s.Boot = "", "", ""
+		s.Kernel, s.Boot = "", ""
 	}
 	return s
 }

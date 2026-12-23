@@ -96,8 +96,9 @@ container-manifest tag:
     echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
     docker buildx imagetools create -t "$image:$tag" "$image:$tag-amd64" "$image:$tag-arm64"
 
-# latest, once the release of TAG is published: a pre-release, or a release that
-# fails before then, leaves it where it was
+# latest, once the release of TAG is published, and only if it is the newest
+# release: a pre-release, a release that fails before then, or a run of an older
+# tag, such as a re-run, leaves it where it was
 [group('release')]
 [positional-arguments]
 container-latest tag:
@@ -105,7 +106,9 @@ container-latest tag:
     set -euo pipefail
     tag=$1 image=ghcr.io/{{ repo }}
     [[ $tag != *-* ]] || { echo "container-latest: $tag is a pre-release, so latest stays"; exit 0; }
+    newest=$(gh release list --repo {{ repo }} --exclude-drafts --exclude-pre-releases --limit 100 --json tagName --jq '.[].tagName' | sort -V | tail -n 1)
+    [[ $newest == "$tag" ]] || { echo "container-latest: $newest is newer than $tag, so latest stays"; exit 0; }
     echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
     docker buildx imagetools create -t "$image:latest" "$image:$tag"
-    [[ $(just container-digest "$image:latest") == "$(just container-digest "$image:$tag")" ]] \
+    [[ $({{ just_executable() }} container-digest "$image:latest") == "$({{ just_executable() }} container-digest "$image:$tag")" ]] \
         || { echo "container-latest: latest is not $tag's image" >&2; exit 1; }

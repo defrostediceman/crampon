@@ -239,15 +239,15 @@ func TestOCISummary(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := cfg.Summary()
-	if s.Size != "" || s.Kernel != "" || s.Boot != "" {
+	if s.Size == "" || s.Kernel != "" || s.Boot != "" {
 		t.Fatalf("OCI summary %+v", s)
 	}
 	data, err := json.Marshal(s)
-	if err != nil || strings.Contains(string(data), "kernel") || strings.Contains(string(data), `"size"`) {
+	if err != nil || strings.Contains(string(data), "kernel") || strings.Contains(string(data), `"boot"`) {
 		t.Fatalf("OCI summary as JSON %s (%v)", data, err)
 	}
 	old := s
-	old.Size, old.Kernel, old.Boot = "2GiB", "linux-virt@latest", "uefi/grub"
+	old.Kernel, old.Boot = "linux-virt@latest", "uefi/grub"
 	if err := sameBuild(old, s); err != nil {
 		t.Fatalf("an older crampon's OCI build: %v", err)
 	}

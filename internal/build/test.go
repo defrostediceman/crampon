@@ -89,7 +89,7 @@ func sameBuild(built, want config.Summary) error {
 	built.OutputDir, want.OutputDir = "", ""
 	if want.Format == "oci" {
 		// what crampon v0.7.1 and older wrongly recorded for an OCI image
-		built.Size, built.Kernel, built.Boot = "", "", ""
+		built.Kernel, built.Boot = "", ""
 	}
 	b, err := summaryFields(built)
 	if err != nil {

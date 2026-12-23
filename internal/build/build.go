@@ -236,8 +236,9 @@ func lockCache(opts Options, arch string, stderr io.Writer) (string, *os.File) {
 		fmt.Fprintf(stderr, "warning: not caching packages: %v\n", err)
 		return "", nil
 	}
-	// beside the cache, not in it, where apk would see a file it does not know
-	f, err := os.OpenFile(dir+".lock", os.O_RDWR|os.O_CREATE, 0o600)
+	// beside the cache, not in it, where apk would see a file it does not know;
+	// read-only, so one that a build under sudo made still serves the user
+	f, err := os.OpenFile(dir+".lock", os.O_RDONLY|os.O_CREATE, 0o644)
 	if err != nil {
 		fmt.Fprintf(stderr, "warning: not caching packages: %v\n", err)
 		return "", nil

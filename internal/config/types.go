@@ -117,7 +117,7 @@ type Summary struct {
 	Name                 string   `json:"name"`
 	OutputDir            string   `json:"output_dir"`
 	Format               string   `json:"format"`
-	Size                 string   `json:"size,omitempty"`
+	Size                 string   `json:"size"`
 	Architecture         string   `json:"architecture"`
 	AlpineBranch         string   `json:"alpine_branch"`
 	Kernel               string   `json:"kernel,omitempty"`

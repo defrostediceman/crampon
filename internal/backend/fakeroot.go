@@ -190,7 +190,8 @@ func (b *builder) recordInventoryAgain() error {
 			continue
 		}
 		err := b.virtualAPKCommand(append(local, "info", "-e", name)...).Run()
-		if exit := (*exec.ExitError)(nil); errors.As(err, &exit) {
+		// 1 is apk's "not installed"; anything else is an error, not an absence
+		if exit := (*exec.ExitError)(nil); errors.As(err, &exit) && exit.ExitCode() == 1 {
 			continue
 		} else if err != nil {
 			return fmt.Errorf("apk info -e %s: %w", name, err)
