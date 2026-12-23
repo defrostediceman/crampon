@@ -128,3 +128,19 @@ jobs:
     uses: defrostediceman/actions/.github/workflows/promote.yaml@main
     with:
       sums: ${{ needs.release.outputs.sums }}
+
+  # Moves latest only after the release is published.
+  container-latest:
+    needs: [release, promote]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: defrostediceman/actions/checkout@main
+      - uses: defrostediceman/actions/setup-just@main
+      - run: just container-latest "$TAG"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release.outputs.tag }}

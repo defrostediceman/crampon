@@ -77,19 +77,22 @@ runs:
             aarch64) asset=crampon-linux-arm64 ;;
             *) echo "unsupported runner architecture $(uname -m)" >&2; exit 1 ;;
           esac
-          gh release download "$VERSION" --repo defrostediceman/crampon --dir "$bin" --pattern "$asset" --pattern checksums.txt
-          (cd "$bin" && sha256sum --check --ignore-missing checksums.txt)
+          # a directory of this step's own: a second use of the action in a job finds the first's files in $bin
+          dl=$(mktemp -d "$RUNNER_TEMP/crampon-download.XXXXXX")
+          gh release download "$VERSION" --repo defrostediceman/crampon --dir "$dl" --pattern "$asset" --pattern checksums.txt
+          (cd "$dl" && sha256sum --check --ignore-missing checksums.txt)
           # signed for this repository & tag by its own release workflow, or by the shared one, each at
           # main: --signer-workflow would take any ref of them
           verified=
           for workflow in crampon/.github/workflows/release-trusted.yaml actions/.github/workflows/release.yaml; do
             identity=https://github.com/defrostediceman/$workflow@refs/heads/main
-            if said=$(gh attestation verify "$bin/$asset" --repo defrostediceman/crampon --cert-identity "$identity" --source-ref "refs/tags/$VERSION" 2>&1); then verified=$identity; break; fi
+            if said=$(gh attestation verify "$dl/$asset" --repo defrostediceman/crampon --cert-identity "$identity" --source-ref "refs/tags/$VERSION" 2>&1); then verified=$identity; break; fi
             echo "not verified as signed by $identity: $said" >&2
           done
           [[ -n "$verified" ]] || { echo "::error::could not verify the build provenance of $asset $VERSION" >&2; exit 1; }
           echo "build provenance verified: signed by $verified"
-          mv "$bin/$asset" "$bin/crampon"
+          mv -f "$dl/$asset" "$bin/crampon"
+          rm -rf -- "$dl"
         fi
         chmod 0755 "$bin/crampon"
         echo "$bin" >> "$GITHUB_PATH"
