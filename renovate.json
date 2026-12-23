@@ -1,0 +1,28 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["local>defrostediceman/actions//renovate/default"],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "cosign, installed by just install-cosign",
+      "managerFilePatterns": ["/(^|/)release\\.just$/"],
+      "matchStrings": ["github\\.com/sigstore/cosign/releases/download/(?<currentValue>v[0-9.]+)/"],
+      "depNameTemplate": "sigstore/cosign",
+      "datasourceTemplate": "github-releases"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "tools/nfpm only pins nfpm",
+      "matchFileNames": ["tools/nfpm/go.mod"],
+      "matchPackageNames": ["!github.com/goreleaser/nfpm/v2"],
+      "enabled": false
+    },
+    {
+      "description": "Pinned by checksum too",
+      "matchDepNames": ["sigstore/cosign"],
+      "automerge": false,
+      "prBodyNotes": ["The checksums beside this version are still the old release's, so `just ci` fails: run `just repin` on this branch and push."]
+    }
+  ]
+}

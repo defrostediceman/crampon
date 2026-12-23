@@ -34,8 +34,14 @@ Every step of Crampon's workflows is a `just` recipe or an action. The
 `justfile` holds what the recipes share, and imports one file per area from
 `just/`: `dev`, `ci`, `release`, `rpm`, `sysext`, `container` and `deps`.
 
-Dependencies, Actions and the base image are pinned. Dependabot proposes
-updates weekly; patch and minor ones merge once the checks pass.
+Dependencies, Actions, images and tools are pinned. Renovate proposes updates
+weekly, with the settings shared in
+[defrostediceman/actions](https://github.com/defrostediceman/actions#renovate).
+Patch, minor and digest updates merge once the checks pass.
+
+cosign is pinned by checksum too. Renovate moves its version, and `just ci`
+fails until `just repin` on its branch writes the checksums the release
+publishes.
 
 The shared actions and recipes of
 [defrostediceman/actions](https://github.com/defrostediceman/actions) are the
@@ -151,6 +157,6 @@ is set and the files are backed up, delete that copy with
 `sq key delete --cert <fingerprint>`.
 
 The secret belongs to the `release` environment, which only `v*` tags may
-use. Pull requests, Dependabot and runs on `main` cannot read it. Anyone who
+use. Pull requests, Renovate and runs on `main` cannot read it. Anyone who
 can push a `v*` tag still can, unlike the Sigstore identity, which only the
 workflow on `main` obtains.
