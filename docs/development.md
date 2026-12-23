@@ -39,8 +39,9 @@ weekly, with the settings shared in
 [defrostediceman/actions](https://github.com/defrostediceman/actions#renovate).
 Patch, minor and digest updates merge once the checks pass.
 
-cosign is pinned by checksum too. Renovate moves its version, then run
-`just repin` on its branch for the checksums.
+cosign is pinned by checksum too. Renovate moves its version, and `just ci`
+fails until `just repin` on its branch writes the checksums the release
+publishes.
 
 The shared actions and recipes of
 [defrostediceman/actions](https://github.com/defrostediceman/actions) are the

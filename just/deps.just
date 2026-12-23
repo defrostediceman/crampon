@@ -2,22 +2,37 @@
 
 vendor := "third_party/alpine-make-vm-image"
 
-# The checksums beside cosign's version, for that version: after Renovate moves it
+# The checksums beside cosign's version, against the checksums its release publishes: check, or write them after
+# Renovate moves the version, once each download matches
 [group('deps')]
-repin:
+[positional-arguments]
+pins mode="check":
     #!/usr/bin/env bash
     set -euo pipefail
+    mode=$1
+    [[ $mode =~ ^(check|write)$ ]] || { echo "pins: MODE is check or write" >&2; exit 2; }
     d=$(mktemp -d)
     trap 'rm -rf -- "$d"' EXIT
     v=$(sed -n 's#.*github\.com/sigstore/cosign/releases/download/\(v[0-9.]*\)/.*#\1#p' just/release.just)
-    [[ -n $v ]] || { echo "repin: no cosign version in just/release.just" >&2; exit 1; }
+    [[ -n $v ]] || { echo "pins: no cosign version in just/release.just" >&2; exit 1; }
+    url=https://github.com/sigstore/cosign/releases/download/$v
+    curl -fsSL --retry 3 -o "$d/sums" "$url/cosign_checksums.txt"
     for arch in amd64 arm64; do
-        curl -fsSL --retry 3 -o "$d/f" "https://github.com/sigstore/cosign/releases/download/$v/cosign-linux-$arch"
-        s=$(sha256sum "$d/f" | cut -d' ' -f1)
-        sed -i -E "s/^( *$arch\) sum=)[0-9a-f]{64}/\1$s/" just/release.just
+        want=$(awk -v a="cosign-linux-$arch" '$2 == a { print $1 }' "$d/sums")
+        [[ $want =~ ^[0-9a-f]{64}$ ]] || { echo "pins: cosign_checksums.txt has no one checksum for cosign-linux-$arch" >&2; exit 1; }
+        if [[ $mode == write ]]; then
+            curl -fsSL --retry 3 -o "$d/f" "$url/cosign-linux-$arch"
+            [[ $(sha256sum "$d/f" | cut -d' ' -f1) == "$want" ]] || { echo "pins: cosign-linux-$arch does not match cosign_checksums.txt" >&2; exit 1; }
+            sed -i -E "s/^( *$arch\) sum=)[0-9a-f]{64}/\1$want/" just/release.just
+        fi
+        grep -qE "^ *$arch\) sum=$want" just/release.just \
+            || { echo "pins: just/release.just does not pin cosign-linux-$arch at $want, as cosign_checksums.txt does: run just repin" >&2; exit 1; }
     done
-    git diff --stat
-    echo "repin: cosign $v"
+    echo "pins: cosign $v"
+
+[group('deps')]
+repin: (pins "write")
+
 
 [group('deps')]
 verify-upstream:

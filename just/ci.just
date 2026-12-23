@@ -8,7 +8,7 @@ check: verify-upstream test
     just go {{ golangci }} run ./...
 
 [group('ci')]
-ci: verify-upstream-remote check vuln build release-dry-run rpm-sign-test
+ci: verify-upstream-remote pins check vuln build release-dry-run rpm-sign-test
     just go sh -c 'cd tools/nfpm && go mod tidy -diff && go mod verify'
     for config in examples/*.toml; do just go dist/crampon validate "$config"; done
     headers=$(just go readelf -l dist/crampon) && ! grep -q "Requesting program interpreter" <<<"$headers"
