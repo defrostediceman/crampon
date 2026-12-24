@@ -3,3 +3,6 @@ FROM registry.fedoraproject.org/fedora:45@sha256:880882b72a8a2cb0ea385a00e5082b1
 
 FROM docker.io/library/alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS vm
 RUN apk add --no-cache qemu-edk2-arm-vars qemu-edk2-i386-vars qemu-system-aarch64 qemu-system-x86_64
+
+FROM fedora AS enrol
+RUN dnf -y install python3-virt-firmware && dnf clean all

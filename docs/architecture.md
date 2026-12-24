@@ -52,6 +52,9 @@ artefact. Sudo and local container callers already control their root process.
 **GRUB** is laid out as `grub-install --removable` would, without probing a
 device.
 
+**The EFI system partition** is mounted by its volume ID rather than its label,
+which another disk in the machine may share.
+
 **UKIs on a disk** are made by Alpine's `secureboot-hook`, run in the chroot
 exactly as the guest runs it on kernel upgrades.
 

@@ -2,8 +2,6 @@ package backend
 
 import (
 	"bytes"
-	"crypto/rand"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -213,11 +211,7 @@ func (b *builder) buildESP(image, boot string, size uint64) error {
 	if len(entries) == 0 {
 		return errors.New("/boot is empty")
 	}
-	var id [4]byte
-	if _, err := rand.Read(id[:]); err != nil {
-		return err
-	}
-	if err := b.tool(nil, "mkfs.fat", "-F", "32", "-n", espLabel, "-i", fmt.Sprintf("%08X", binary.BigEndian.Uint32(id[:])), "-C", b.inTools(image), fmt.Sprint(size>>10)); err != nil {
+	if err := b.tool(nil, "mkfs.fat", "-F", "32", "-n", espLabel, "-i", strings.ReplaceAll(b.espUUID, "-", ""), "-C", b.inTools(image), fmt.Sprint(size>>10)); err != nil {
 		return err
 	}
 	args := []string{"-s", "-p", "-m", "-Q", "-i", b.inTools(image)}
