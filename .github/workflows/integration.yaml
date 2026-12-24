@@ -107,6 +107,8 @@ jobs:
         include:
           - name: grub
             config: tests/integration/physical.toml
+          - name: alpine 3.25
+            config: tests/integration/physical-3.25.toml
           - name: secure boot
             config: tests/integration/physical-secure-boot.toml
     steps:

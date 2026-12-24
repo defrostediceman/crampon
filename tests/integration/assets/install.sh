@@ -1,6 +1,7 @@
 #!/bin/sh
 # Runs at every boot: on the USB drive it installs the system to the NVMe disk,
-# and on that disk it checks what arrived. The LUKS passphrase is "crampon".
+# and on that disk it checks what arrived, upgrades Alpine 3.24 to 3.25 and
+# checks again. The LUKS passphrase is "crampon".
 exec > /dev/ttyS0 2>&1
 fail() { echo "CRAMPON-INSTALL-FAILED: $*"; poweroff; exit 0; }
 modprobe qemu_fw_cfg
@@ -9,8 +10,7 @@ if [ -b /dev/sda ]; then
 	echo changed-live > /home/operator/note
 	chown operator:operator /home/operator/note
 	sha256sum /etc/ssh/ssh_host_ed25519_key.pub > /home/operator/host-key
-	# setup-disk of Alpine 3.24 takes the serial console from its own terminal,
-	# which is socat's here
+	# setup-disk of Alpine 3.24 finds a serial console only if run on one
 	if [ -e /etc/kernel-hooks.d/secureboot.conf ]; then export BOOTLOADER=none; else export KERNELOPTS="quiet console=ttyS0,115200"; fi
 	export ERASE_DISKS=/dev/nvme0n1
 	if [ -n "$options" ]; then
@@ -48,7 +48,8 @@ if [ -e /etc/kernel-hooks.d/secureboot.conf ]; then
 fi
 # Alpine must keep it bootable: move to its next release, with a newer kernel,
 # and restart into that.
-if [ ! -e /root/upgraded-from ]; then
+old=$(cat /root/upgraded-from 2> /dev/null)
+if [ -z "$old" ] && grep -q '^3\.24' /etc/alpine-release; then
 	uname -r > /root/upgraded-from
 	# another FAT file system is not where the kernel goes
 	sed -i '1i UUID=1234-5678 /media/data vfat noauto 0 0' /etc/fstab
@@ -57,9 +58,8 @@ if [ ! -e /root/upgraded-from ]; then
 	reboot
 	exit 0
 fi
-old=$(cat /root/upgraded-from)
 [ "$(uname -r)" != "$old" ] || fail "still running $old"
 grep -q '^3\.25' /etc/alpine-release || fail "Alpine $(cat /etc/alpine-release)"
 modprobe dummy || fail "modules of $(uname -r)"
-echo "CRAMPON-INSTALL-OK $old to $(uname -r)"
+echo "CRAMPON-INSTALL-OK ${old:+$old to }$(uname -r)"
 poweroff
