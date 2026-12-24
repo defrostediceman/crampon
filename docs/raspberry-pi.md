@@ -41,11 +41,12 @@ The image holds what Alpine's 64-bit U-Boot supports: the Raspberry Pi 3, 4 and
 | Model | Tested |
 | --- | --- |
 | 3 B, 4 B | In QEMU, without the Raspberry Pi's own firmware: Alpine 3.23, upgraded to 3.25's kernel, U-Boot and firmware. |
+| Compute Module 5 Lite | On the board, from an SD card, with GRUB: Alpine 3.25, with its kernel, U-Boot and firmware installed again. |
 | 5 and others | No. |
 
-- No image has been tested on a real Raspberry Pi yet.
-- Start a Raspberry Pi 5 from an SD card: U-Boot may not find USB or NVMe
-  drives on it.
+- A unified kernel image has been tested in QEMU only.
+- Start a Raspberry Pi 5 or Compute Module 5 from an SD card. U-Boot found no
+  USB on the Compute Module 5, and NVMe has not been tried.
 
 ## Write the card
 
