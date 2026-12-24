@@ -56,8 +56,9 @@ crampon build --set image.arch=aarch64 --set image.name=web-arm image.toml
 
 The output is `disk.<format>`, `uki.efi` for [`uki`](#unified-kernel-images) or
 `image.tar` for [`oci`](#container-images).
-A disk is GPT with a 512 MiB EFI system partition, an ext4 root and GRUB at the
-removable-media path. BIOS and Secure Boot are not supported.
+A disk is GPT with a 512 MiB EFI system partition, an ext4 root and GRUB, or a
+[unified kernel image](#boot-loader), at the removable-media path. BIOS is not
+supported.
 
 ## Alpine and kernel
 
@@ -68,6 +69,9 @@ removable-media path. BIOS and Secure Boot are not supported.
 
 | Field | Default | Meaning |
 | --- | --- | --- |
+| `boot.loader` | `grub` (disk images) | `grub` or `uki`: what the firmware starts; see [boot loader](#boot-loader). |
+| `boot.secure_boot.key` | none | PEM private key (RSA, unencrypted) that signs the UKI; see [Secure Boot](#secure-boot). |
+| `boot.secure_boot.certificate` | none | Its PEM certificate, alone in its file. |
 | `boot.serial_console` | `true` (disk images and UKIs) | Console and getty on `ttyS0` (x86_64) or `ttyAMA0` (aarch64). |
 | `boot.virtio_console` | `true` (disk images and UKIs, `virt` kernel) | Console and getty on `hvc0`, used by `systemd-vmspawn`, spawnah and libvirt's virtio console. |
 | `boot.console_autologin` | `false` | Log root in on those consoles without a password. |
@@ -82,6 +86,82 @@ reaches the console, including `virsh console` and cloud serial consoles.
 Otherwise, log in as a user with an SSH key and become root with `doas` or
 `sudo` configured without a password (see
 [`examples/ssh.toml`](../examples/ssh.toml)).
+
+### Boot loader
+
+With `boot.loader = "uki"`, a disk image has no GRUB. The firmware starts one
+signed or unsigned EFI program holding the kernel, its command line and the
+initramfs.
+
+Both loaders keep working when `apk upgrade` brings a new kernel. Alpine does
+the work in the guest, as Crampon configured it:
+
+| Loader | On a kernel upgrade |
+| --- | --- |
+| `grub` | `mkinitfs` rebuilds the initramfs, and `update-grub` its menu. |
+| `uki` | `secureboot-hook` rebuilds the UKI, and signs it if the image has a key. |
+
+- The kernel command line is in `/etc/default/grub` or
+  `/etc/kernel-hooks.d/secureboot.conf`. A change to it takes effect with the
+  next rebuild.
+- `secureboot-hook` keeps the previous UKI beside the new one, with `.bak`
+  added to its name.
+- Install one kernel flavour only: each writes its UKI to the same file. After
+  removing a second one, rebuild the UKI of the first with
+  `apk fix --reinstall linux-virt`.
+- `apk` succeeds even if the rebuild fails. Before you restart, check its output
+  for `kernel-hooks: ERROR`, and that `/boot` is not full.
+- The `uki` loader needs Alpine 3.22 or newer.
+
+This differs from `image.format = "uki"`, where the whole system runs from
+memory and there is no disk; see
+[unified kernel images](#unified-kernel-images).
+
+### Secure Boot
+
+Crampon signs a UKI with your own key, for `boot.loader = "uki"` and for
+`image.format = "uki"`:
+
+```toml
+[boot]
+loader = "uki"
+
+[boot.secure_boot]
+key = "keys/db.key"
+certificate = "keys/db.crt"
+```
+
+Make a key pair once:
+
+```sh
+openssl req -x509 -newkey rsa:2048 -noenc -days 3650 -subj "/CN=my images" \
+  -keyout keys/db.key -out keys/db.crt
+```
+
+The firmware must trust the certificate, which `manifest.json` also holds as
+`image.secure_boot_certificate`. No shim signed by Microsoft is included, so
+firmware with only its factory keys refuses the image.
+
+For a virtual machine, make a variable store with `virt-fw-vars`, from the
+`virt-firmware` package:
+
+```sh
+id=$(uuidgen)
+virt-fw-vars --input OVMF_VARS.fd --output my-vars.fd --secure-boot \
+  --set-pk "$id" keys/db.crt --add-kek "$id" keys/db.crt --add-db "$id" keys/db.crt
+```
+
+**A signed disk image contains the private key**, in `/etc/uefi-keys`, readable
+by root only. Alpine needs it there to sign the UKI of each kernel upgrade.
+
+- Keep the image as secret as the key, and use a key only for images that may
+  sign for each other.
+- Root in a guest can sign any kernel. Secure Boot here stops changes made
+  from outside the running system.
+- Only the UKI is verified, not the root file system.
+
+An `image.format = "uki"` image is signed as it is built and never holds the
+key.
 
 ## System
 
@@ -232,7 +312,7 @@ firmware starts it from an EFI system partition as `EFI/BOOT/BOOTX64.EFI`
 - File capabilities are not kept, and `/init` is Crampon's.
 - `image.size` and `kernel.initramfs_features` are ignored, and `grow_root` is
   rejected.
-- The image is not signed, so Secure Boot must be off.
+- Secure Boot must be off, unless the image is [signed](#secure-boot).
 
 The EFI stub is systemd's, from the `systemd-efistub` package of the configured
 Alpine repositories.

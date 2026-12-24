@@ -252,3 +252,42 @@ func TestTmpfilesExtra(t *testing.T) {
 		t.Errorf("temporary files left: %v", leftovers)
 	}
 }
+
+// The key pair goes into a disk that signs its own upgrades, and never into a
+// UKI image.
+func TestSigningKeyIsOnlyOnDisks(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"k", "c"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(name), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for format, inImage := range map[string]bool{"qcow2": true, "uki": false} {
+		cfg, err := config.Load(filepath.Join("..", "..", "examples", "minimal.toml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.SourceDir, cfg.Image.Format, cfg.Boot.Loader = dir, format, "uki"
+		cfg.Boot.SecureBoot = config.SecureBoot{Key: "k", Certificate: "c"}
+		r, err := Prepare(t.TempDir(), cfg, "v3.25")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if data, err := os.ReadFile(r.SigningKey); err != nil || string(data) != "k" {
+			t.Fatalf("%s: signing key %q, %v", format, data, err)
+		}
+		if got := strings.HasPrefix(r.SigningKey, r.Skeleton+"/"); got != inImage {
+			t.Errorf("%s: key in the image: %v", format, got)
+		}
+		script, err := os.ReadFile(r.GuestScript)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(string(script), "signing_disabled=no"); got != inImage {
+			t.Errorf("%s: signing hook configured: %v", format, got)
+		}
+		if strings.Contains(string(script), "/etc/default/grub") {
+			t.Errorf("%s: GRUB configured", format)
+		}
+	}
+}

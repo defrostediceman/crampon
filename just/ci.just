@@ -67,6 +67,16 @@ rootless-boot-test:
     dist/crampon build examples/minimal.toml
     dist/crampon test examples/minimal.toml
 
+[doc("Make the throwaway Secure Boot key pair the integration tests sign with")]
+[group('ci')]
+test-keys:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd {{ quote(root) }}/tests/integration/assets
+    [[ ! -e secure-boot.key ]] || exit 0
+    openssl req -x509 -newkey rsa:2048 -noenc -days 3650 -subj "/CN=crampon integration test" \
+        -keyout secure-boot.key -out secure-boot.crt
+
 # A pull request's workflow under act, on this host, with the shared recipe:
 # JOB is all, list or a job's name. Nothing in PR validation changes the host;
 # Integration would, with sudo & Docker.

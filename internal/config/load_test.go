@@ -1,11 +1,21 @@
 package config
 
 import (
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/pem"
+	"math/big"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 func TestLoadMinimal(t *testing.T) {
@@ -157,6 +167,9 @@ func TestInvalidConfigurations(t *testing.T) {
 		"uki with grow_root":              strings.Replace(strings.Replace(minimal, `name = "test"`, "name = \"test\"\nformat = \"uki\"", 1), "[system]", "[system]\ngrow_root = true", 1),
 		"uki with grub":                   strings.Replace(strings.Replace(minimal, `name = "test"`, "name = \"test\"\nformat = \"uki\"", 1), "[boot]", "[boot]\nloader = \"grub\"", 1),
 		"uki with its own init":           strings.Replace(minimal, `name = "test"`, "name = \"test\"\nformat = \"uki\"", 1) + "\n[[files]]\ncontent = \"x\"\ndestination = \"/init\"\n",
+		"secure boot with grub":           strings.Replace(minimal, "[boot]", "[boot]\nsecure_boot = { key = \"db.key\", certificate = \"db.crt\" }", 1),
+		"secure boot without a key":       strings.Replace(minimal, "[boot]", "[boot]\nloader = \"uki\"\nsecure_boot = { certificate = \"db.crt\" }", 1),
+		"managed uki hook file":           strings.Replace(minimal, "[boot]", "[boot]\nloader = \"uki\"", 1) + "\n[[files]]\ncontent = \"x\"\ndestination = \"/etc/uefi-keys/db.key\"\n",
 		"disk without a boot loader":      strings.Replace(minimal, "[boot]", "[boot]\nloader = \"none\"", 1),
 		"control character in output_dir": strings.Replace(minimal, `name = "test"`, "name = \"test\"\noutput_dir = \"out\\nx\"", 1),
 		"unsupported arch":                strings.Replace(minimal, `name = "test"`, "name = \"test\"\narch = \"riscv64\"", 1),
@@ -306,5 +319,74 @@ func TestUKI(t *testing.T) {
 	}
 	if !disk.HasDisk() || disk.Boot.Loader != "grub" || !strings.HasPrefix(disk.KernelArgs(), "rootfstype=ext4 modules=scsi,virtio console=") {
 		t.Fatalf("disk %v, loader %q, args %q", disk.HasDisk(), disk.Boot.Loader, disk.KernelArgs())
+	}
+}
+
+// writeKeyPair writes a PEM key and its self-signed certificate.
+func writeKeyPair(t *testing.T, dir, name string, key crypto.Signer) {
+	t.Helper()
+	template := &x509.Certificate{SerialNumber: big.NewInt(1), NotAfter: time.Now().Add(time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, key.Public(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkcs8, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for file, block := range map[string]*pem.Block{name + ".crt": {Type: "CERTIFICATE", Bytes: der}, name + ".key": {Type: "PRIVATE KEY", Bytes: pkcs8}} {
+		if err := os.WriteFile(filepath.Join(dir, file), pem.EncodeToMemory(block), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestSecureBoot(t *testing.T) {
+	good, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ec, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	load := func(key, certificate string) (*Config, error) {
+		path := writeConfig(t, strings.Replace(minimal, "[boot]", "[boot]\nloader = \"uki\"\nsecure_boot = { key = \""+key+"\", certificate = \""+certificate+"\" }", 1))
+		writeKeyPair(t, filepath.Dir(path), "good", good)
+		writeKeyPair(t, filepath.Dir(path), "other", other)
+		writeKeyPair(t, filepath.Dir(path), "ec", ec)
+		var both [2]string
+		for i, name := range []string{"good.key", "good.crt"} {
+			data, err := os.ReadFile(filepath.Join(filepath.Dir(path), name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			both[i] = string(data)
+		}
+		for name, data := range map[string]string{"key-first.pem": both[0] + both[1], "key-last.pem": both[1] + both[0], "commented.pem": "text\n" + both[1]} {
+			if err := os.WriteFile(filepath.Join(filepath.Dir(path), name), []byte(data), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return Load(path)
+	}
+	cfg, err := load("good.key", "good.crt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := cfg.Summary(); !cfg.BootsUKI() || !cfg.Signed() || !s.SecureBoot || s.Boot != "uefi/uki" {
+		t.Fatalf("boots a UKI %v, signed %v, summary %+v", cfg.BootsUKI(), cfg.Signed(), s)
+	}
+	if got := cfg.EffectivePackages(); !slices.Equal(got, []string{"secureboot-hook", "systemd-efistub"}) {
+		t.Fatalf("packages %q", got)
+	}
+	for _, pair := range [][2]string{{"other.key", "good.crt"}, {"ec.key", "ec.crt"}, {"good.crt", "good.crt"}, {"missing.key", "good.crt"}, {"good.key", "key-first.pem"}, {"good.key", "key-last.pem"}, {"good.key", "commented.pem"}} {
+		if _, err := load(pair[0], pair[1]); err == nil || !strings.Contains(err.Error(), "boot.secure_boot") {
+			t.Errorf("key %s with certificate %s: %v", pair[0], pair[1], err)
+		}
 	}
 }

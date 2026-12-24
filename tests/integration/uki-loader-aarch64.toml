@@ -1,0 +1,20 @@
+# Integration test configuration: an aarch64 disk that boots an unsigned UKI,
+# whose kernel Alpine then upgrades.
+schema_version = 1
+
+[image]
+name = "crampon-uki-loader-aarch64"
+output_dir = "../../dist/crampon-uki-loader-aarch64"
+arch = "aarch64"
+
+[alpine]
+branch = "v3.24"
+
+[boot]
+loader = "uki"
+
+[hooks]
+build = ["assets/upgrade-hook.sh"]
+
+[first_boot]
+scripts = ["assets/upgrade-first-boot.sh"]

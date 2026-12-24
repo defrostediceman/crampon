@@ -28,6 +28,8 @@ type TestTarget struct {
 	Image, Format, Arch, SHA256, Mirror string
 	// Unpacked is the size of a UKI's root file system in memory.
 	Unpacked uint64
+	// Certificate (PEM) verifies a UKI signed for Secure Boot; "" for none.
+	Certificate string
 }
 
 // seedFiles are the NoCloud files a seed directory may hold.
@@ -73,11 +75,15 @@ func ResolveTestTarget(target string, overrides []string) (*TestTarget, error) {
 		return nil, errors.New("manifest.json: no image checksum")
 	}
 	if cfg != nil {
-		if err := sameBuild(m.Effective, cfg.Summary()); err != nil {
+		err := sameBuild(m.Effective, cfg.Summary())
+		if err == nil && cfg.Signed() {
+			err = sameCertificate(m.Image.SecureBootCertificate, cfg)
+		}
+		if err != nil {
 			return nil, fmt.Errorf("%s holds another build than %s asks for: %w; build it first, or pass the --set options it was built with", dir, target, err)
 		}
 	}
-	return &TestTarget{Image: filepath.Join(dir, file), Format: m.Effective.Format, Arch: m.Effective.Architecture, SHA256: m.Image.SHA256, Mirror: mirror, Unpacked: m.Image.VirtualSize}, nil
+	return &TestTarget{Image: filepath.Join(dir, file), Format: m.Effective.Format, Arch: m.Effective.Architecture, SHA256: m.Image.SHA256, Mirror: mirror, Unpacked: m.Image.VirtualSize, Certificate: m.Image.SecureBootCertificate}, nil
 }
 
 // sameBuild reports how the build a manifest describes differs from the one a
@@ -112,6 +118,24 @@ func sameBuild(built, want config.Summary) error {
 	}
 	if len(diff) > 0 {
 		return fmt.Errorf("its %s", strings.Join(diff, "; "))
+	}
+	return nil
+}
+
+// sameCertificate reports whether the image is signed with the configured key,
+// which its certificate identifies.
+func sameCertificate(built string, cfg *config.Config) error {
+	f, err := config.OpenInput(cfg.SourceDir, cfg.Boot.SecureBoot.Certificate)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	want, err := io.ReadAll(f)
+	if err != nil {
+		return err
+	}
+	if built != string(want) {
+		return errors.New("it is signed with another Secure Boot key")
 	}
 	return nil
 }
@@ -168,6 +192,7 @@ func Test(ctx context.Context, t *TestTarget, o backend.TestOptions, stderr io.W
 	if err != nil {
 		return err
 	}
+	o.Certificate = t.Certificate
 	o.Work, o.Image, o.Format, o.Arch = work, filepath.Join(work, "disk.img"), t.Format, t.Arch
 	if t.Format == backend.FormatUKI {
 		o.Unpacked = t.Unpacked

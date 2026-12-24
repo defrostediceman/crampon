@@ -25,6 +25,8 @@ Images are not byte-for-byte reproducible, as Alpine's repositories move;
 - Root's password is locked, and SSH allows no root or password logins.
 - The exception is the hypervisor's key credentials, which can log root in
   (`system.import_credentials`, on by default for disk images).
+- A disk image signed for [Secure Boot](configuration.md#secure-boot) holds the
+  signing key, so keep the image secret.
 - `boot.console_autologin`, or spawnah's autologin credential, gives a root
   shell to anyone who reaches the console.
 
@@ -32,6 +34,6 @@ Inline file contents, keys and hook environments are not logged.
 
 ## Not supported
 
-BIOS, Secure Boot, disk encryption, custom partitions, physical devices and
+BIOS, disk encryption, custom partitions, physical devices and
 third-party repository keys. For cross-architecture builds, the host's QEMU
 user-mode emulator is part of the trusted host.

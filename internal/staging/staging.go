@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/defrostediceman/crampon/internal/backend"
 	"github.com/defrostediceman/crampon/internal/config"
 )
 
@@ -23,7 +24,9 @@ type Input struct {
 }
 type Result struct {
 	Root, Skeleton, HookDir, Repositories, GuestScript string
-	Inputs                                             []Input
+	// SigningKey and SigningCert are the Secure Boot key pair, "" without one.
+	SigningKey, SigningCert string
+	Inputs                  []Input
 }
 
 func Prepare(root string, cfg *config.Config, branch string) (*Result, error) {
@@ -88,6 +91,11 @@ func Prepare(root string, cfg *config.Config, branch string) (*Result, error) {
 			return nil, err
 		}
 	}
+	if cfg.Signed() {
+		if err := stageKeyPair(r, cfg); err != nil {
+			return nil, err
+		}
+	}
 	services := map[string]string{}
 	if cfg.System.GrowRoot {
 		services["crampon-growroot"] = growRootService
@@ -122,6 +130,30 @@ func Prepare(root string, cfg *config.Config, branch string) (*Result, error) {
 		return nil, err
 	}
 	return r, nil
+}
+
+// stageKeyPair stages the Secure Boot key pair. A disk image gets it, where
+// Alpine's secureboot-hook signs the UKI of every kernel upgrade with it; a
+// UKI is signed outside the image, which never holds the key.
+func stageKeyPair(r *Result, cfg *config.Config) error {
+	dir := filepath.Join(r.Root, "uefi-keys")
+	if cfg.BootsUKI() {
+		dir = filepath.Join(r.Skeleton, "etc", "uefi-keys")
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	r.SigningKey, r.SigningCert = filepath.Join(dir, "db.key"), filepath.Join(dir, "db.crt")
+	// The manifest lists the certificate, which identifies the key.
+	if _, err := snapshot(cfg.SourceDir, cfg.Boot.SecureBoot.Key, r.SigningKey, "secure_boot_key"); err != nil {
+		return err
+	}
+	in, err := snapshot(cfg.SourceDir, cfg.Boot.SecureBoot.Certificate, r.SigningCert, "secure_boot_certificate")
+	if err != nil {
+		return err
+	}
+	r.Inputs = append(r.Inputs, in)
+	return nil
 }
 
 func snapshot(base, source, dest, kind string) (Input, error) {
@@ -249,14 +281,39 @@ func renderGuestScript(c *config.Config) string {
 		// a UKI no root partition or boot loader.
 		b.WriteString("root_uuid=\n")
 	} else {
+		b.WriteString("root_uuid=$(awk '$2 == \"/\" { sub(/^UUID=/, \"\", $1); print $1; exit }' /etc/fstab)\n[ -n \"$root_uuid\" ] || { echo 'Crampon: root UUID missing from /etc/fstab' >&2; exit 1; }\n")
+	}
+	switch {
+	case c.BootsUKI():
+		// The backend runs the hook with this, as Alpine does in the running
+		// guest on kernel upgrades.
+		fmt.Fprintf(&b, "cat > /etc/kernel-hooks.d/secureboot.conf <<EOF\n%sEOF\n", hookConfig(c))
+	case c.HasDisk():
 		// The backend installs GRUB with the same command line; grub-mkconfig
 		// in the running guest reads it from /etc/default/grub on kernel
 		// upgrades.
-		b.WriteString("root_uuid=$(awk '$2 == \"/\" { sub(/^UUID=/, \"\", $1); print $1; exit }' /etc/fstab)\n[ -n \"$root_uuid\" ] || { echo 'Crampon: root UUID missing from /etc/fstab' >&2; exit 1; }\n")
 		fmt.Fprintf(&b, "printf 'GRUB_TIMEOUT=1\\nGRUB_DISABLE_OS_PROBER=true\\nGRUB_CMDLINE_LINUX_DEFAULT=\"root=UUID=%%s %s\"\\n' \"$root_uuid\" > /etc/default/grub\n", c.KernelArgs())
 	}
 	b.WriteString("echo 'Crampon: recording guest metadata'\napk --no-network --repositories-file /dev/null info -v > /mnt/packages.txt\n" + providedScript(c) + "uname_kernel=$(ls /lib/modules 2>/dev/null | head -n1)\nprintf '{\"kernel_release\":\"%s\",\"root_uuid\":\"%s\"}\\n' \"$uname_kernel\" \"$root_uuid\" > /mnt/guest-report.json\nrm -f /etc/ssh/ssh_host_* /var/lib/dhcpcd/*.lease /var/lib/misc/random-seed\n")
 	return b.String()
+}
+
+// hookConfig configures Alpine's secureboot-hook to write the UKI where the
+// firmware looks for a disk's boot loader. $root_uuid is the guest script's.
+func hookConfig(c *config.Config) string {
+	disabled := "yes"
+	if c.Signed() {
+		disabled = "no"
+	}
+	return fmt.Sprintf(`# Written by Crampon. Alpine rebuilds the unified kernel image with this on
+# every kernel upgrade; see /usr/share/kernel-hooks.d/secureboot.hook.
+cmdline="root=UUID=$root_uuid %s"
+signing_cert="/etc/uefi-keys/db.crt"
+signing_key="/etc/uefi-keys/db.key"
+signing_disabled=%s
+output_dir="%s"
+output_name="%s"
+`, c.KernelArgs(), disabled, "/"+backend.EFIBootDir, backend.EFILoader(c.Image.Arch))
 }
 
 // homeDirs returns the user's home and every directory the skeleton creates

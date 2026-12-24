@@ -68,6 +68,9 @@ type Image struct {
 	VirtualSize   uint64 `json:"virtual_size"`
 	AllocatedSize int64  `json:"allocated_size"`
 	SHA256        string `json:"sha256"`
+	// SecureBootCertificate (PEM) verifies the image's UKI: the certificate
+	// to enrol in the firmware.
+	SecureBootCertificate string `json:"secure_boot_certificate,omitempty"`
 }
 
 func New(frontend string, cfg *config.Config, res alpine.Resolution, inputs []staging.Input, packages []string, guest Guest, imagePath string, backend Backend) (*Document, error) {

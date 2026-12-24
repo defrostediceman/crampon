@@ -47,8 +47,10 @@ type Kernel struct {
 	InitramfsFeatures []string `toml:"initramfs_features" json:"initramfs_features"`
 }
 type Boot struct {
-	Mode   string `toml:"mode" json:"mode"`
-	Loader string `toml:"loader" json:"loader"`
+	Mode string `toml:"mode" json:"mode"`
+	// Loader is "grub" or "uki" on a disk, and "none" for a UKI image.
+	Loader     string     `toml:"loader" json:"loader"`
+	SecureBoot SecureBoot `toml:"secure_boot" json:"secure_boot"`
 	// SerialConsole and VirtioConsole (hvc0, the console of systemd-vmspawn,
 	// spawnah and libvirt's virtio console) default to on for a disk image.
 	SerialConsole *bool `toml:"serial_console" json:"serial_console"`
@@ -122,6 +124,7 @@ type Summary struct {
 	AlpineBranch         string   `json:"alpine_branch"`
 	Kernel               string   `json:"kernel,omitempty"`
 	Boot                 string   `json:"boot,omitempty"`
+	SecureBoot           bool     `json:"secure_boot,omitempty"`
 	Packages             []string `json:"packages"`
 	FileCount            int      `json:"file_count"`
 	BuildHookCount       int      `json:"build_hook_count"`
@@ -139,6 +142,12 @@ type JSONResult struct {
 }
 
 var DeferredChecks = []string{"Alpine selector resolution", "repository and package availability", "kernel version availability", "host build requirements"}
+
+// SecureBoot names the PEM key pair that signs the image's UKI.
+type SecureBoot struct {
+	Key         string `toml:"key" json:"key"`
+	Certificate string `toml:"certificate" json:"certificate"`
+}
 
 // Cloud configures instance initialisation from cloud metadata.
 type Cloud struct {

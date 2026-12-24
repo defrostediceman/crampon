@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -27,6 +28,9 @@ func (b *builder) installTools() error {
 	packages := toolPackages
 	if b.o.Format == FormatUKI {
 		packages = ukiToolPackages
+		if b.o.SigningKey != "" {
+			packages = append(slices.Clone(packages), "sbsigntool")
+		}
 	}
 	if err := b.installRoot("tools", packages, false, HostArch()); err != nil {
 		return err

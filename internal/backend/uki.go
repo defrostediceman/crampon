@@ -188,11 +188,22 @@ func (b *builder) assembleUKI() error {
 			return err
 		}
 	}
+	if o.SigningKey != "" {
+		if err := b.signUKI(); err != nil {
+			return err
+		}
+	}
 	info, err := json.Marshal(UKIInfo{Unpacked: uint64(unpacked.Size())})
 	if err != nil {
 		return err
 	}
 	return os.WriteFile(filepath.Join(o.Work, ImageInfoFile), info, 0o600)
+}
+
+// signUKI signs the UKI for Secure Boot.
+func (b *builder) signUKI() error {
+	uki := b.inTools(b.o.Output)
+	return b.tool(nil, "sbsign", "--key", b.inTools(b.o.SigningKey), "--cert", b.inTools(b.o.SigningCert), "--output", uki, uki)
 }
 
 // readsAs reports whether f starts with want, reading into buf.

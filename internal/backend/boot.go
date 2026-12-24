@@ -32,6 +32,7 @@ type TestOptions struct {
 	Unpacked         uint64 `json:"unpacked"`     // bytes a UKI's root file system takes in memory
 	CIDATA           string `json:"cidata"`       // NoCloud seed directory in Work; "" for none
 	Cache            string `json:"cache"`        // apk cache directory for the QEMU root; "" for none
+	Certificate      string `json:"certificate"`  // PEM: enforce Secure Boot, trusting only this; "" for none
 	VirtualOwnership bool   `json:"virtual_ownership,omitempty"`
 }
 
@@ -52,6 +53,10 @@ var firmware = map[string][2]string{
 	"x86_64":  {"/usr/share/qemu/edk2-x86_64-code.fd", "/usr/share/qemu/edk2-i386-vars.fd"},
 	"aarch64": {"/usr/share/qemu/edk2-aarch64-code.fd", "/usr/share/qemu/edk2-arm-vars.fd"},
 }
+
+// secureFirmware is the UEFI code that enforces Secure Boot. QEMU has none
+// for aarch64.
+var secureFirmware = map[string]string{"x86_64": "/usr/share/qemu/edk2-x86_64-secure-code.fd"}
 
 var (
 	// The guest is up at its login prompt or, with console autologin, at
@@ -148,11 +153,24 @@ func bootTest(ctx context.Context, o *TestOptions, log io.Writer) (err error) {
 	if err != nil {
 		return err
 	}
+	args := machineArgs(o.Arch, kvm)
+	secure := ""
+	if o.Certificate != "" {
+		if code, ok := secureFirmware[o.Arch]; !ok {
+			fmt.Fprintf(log, "booting with Secure Boot off: QEMU has no %s firmware for it\n", o.Arch)
+		} else {
+			if vars, err = enrolCertificate(vars, o.Certificate); err != nil {
+				return err
+			}
+			fw[0], secure = code, ", Secure Boot"
+			// This firmware keeps its variables from the guest in SMM.
+			args = append(args, "-machine", "smm=on", "-global", "driver=cfi.pflash01,property=secure,value=on")
+		}
+	}
 	varsPath := filepath.Join(work, "efivars.fd")
 	if err := os.WriteFile(varsPath, vars, 0o600); err != nil {
 		return err
 	}
-	args := machineArgs(o.Arch, kvm)
 	args = append(args, "-smp", "2", "-m", fmt.Sprintf("%dM", memory), "-nodefaults",
 		"-chardev", "stdio,id=serial0,signal=off")
 	args = append(args, serialDevice(o.Arch)...)
@@ -180,7 +198,7 @@ func bootTest(ctx context.Context, o *TestOptions, log io.Writer) (err error) {
 	if kvm {
 		accel = "KVM"
 	}
-	fmt.Fprintf(log, "\n> Booting the image (%s, %s)\n", o.Arch, accel)
+	fmt.Fprintf(log, "\n> Booting the image (%s, %s%s)\n", o.Arch, accel, secure)
 	return b.boot(o, args)
 }
 
@@ -285,8 +303,9 @@ func (b *builder) boot(o *TestOptions, args []string) error {
 // bootPassed reports a passed boot test with the guest's kernel version.
 func (b *builder) bootPassed(console *consoleWatch) error {
 	kernel := ""
-	if m := kernelVersion.FindSubmatch(console.first()); m != nil {
-		kernel = fmt.Sprintf(" (kernel %s)", m[1])
+	// the last one, as the guest may have restarted into another
+	if m := kernelVersion.FindAllSubmatch(append(console.first(), console.last()...), -1); m != nil {
+		kernel = fmt.Sprintf(" (kernel %s)", m[len(m)-1][1])
 	}
 	fmt.Fprintf(b.log, "boot test passed: Alpine reached its login prompt%s\n", kernel)
 	return nil
