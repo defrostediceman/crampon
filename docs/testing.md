@@ -19,6 +19,8 @@ runs rootless or as root, and in the container image.
 - An OCI image runs in Podman or Docker without a network.
 - With `--expect`, an OCI image's own command must print a match; otherwise a
   shell prints the Alpine release.
+- With `--expect`, a VM may restart before the match appears. Without it, a
+  restart fails the test.
 - On failure it prints the last 120 lines of the console and exits 1.
 
 | Option | Default | Meaning |

@@ -1,0 +1,17 @@
+# Integration test configuration: Alpine's own tools upgrade the kernel in the
+# running guest, which must then restart into it. The image is Alpine 3.24 and
+# the new kernel 3.25's, since a branch only ever offers its latest kernel.
+schema_version = 1
+
+[image]
+name = "crampon-upgrade"
+output_dir = "../../dist/crampon-upgrade"
+
+[alpine]
+branch = "v3.24"
+
+[hooks]
+build = ["assets/upgrade-hook.sh"]
+
+[first_boot]
+scripts = ["assets/upgrade-first-boot.sh"]

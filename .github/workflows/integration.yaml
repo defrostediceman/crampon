@@ -38,6 +38,10 @@ jobs:
             runner: ubuntu-latest
             config: tests/integration/vhdx.toml
             expect: "Growing the root file system"
+          - name: kernel upgrade
+            runner: ubuntu-latest
+            config: tests/integration/upgrade.toml
+            expect: CRAMPON-UPGRADE-OK
           - name: oci
             runner: ubuntu-latest
             config: tests/integration/oci.toml

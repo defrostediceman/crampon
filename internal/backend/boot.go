@@ -162,8 +162,13 @@ func bootTest(ctx context.Context, o *TestOptions, log io.Writer) (err error) {
 	args = append(args, bootFrom...)
 	args = append(args,
 		"-netdev", "user,id=net0,restrict=on", "-device", "virtio-net-pci,netdev=net0,mac=52:54:00:12:34:56",
-		"-device", "virtio-rng-pci", "-display", "none", "-monitor", "none", "-no-reboot",
+		"-device", "virtio-rng-pci", "-display", "none", "-monitor", "none",
 		"-sandbox", "on,obsolete=deny,spawn=deny,resourcecontrol=deny")
+	// The expected output may come after the guest restarts, such as into an
+	// upgraded kernel. With none, a restart is a failure to report at once.
+	if o.Expect == "" {
+		args = append(args, "-no-reboot")
+	}
 	// Once set up, QEMU runs as nobody under its seccomp sandbox, so a device
 	// emulation bug the guest triggers does not get root. A single-ID namespace
 	// has no second ID (or setgroups permission), so it retains its isolated ID.
