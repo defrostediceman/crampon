@@ -1,0 +1,11 @@
+# Integration test configuration: physical.toml on the newest Alpine release,
+# whose setup-disk differs. It has no release to upgrade itself to.
+schema_version = 1
+extends = "physical.toml"
+
+[image]
+name = "crampon-physical-325"
+output_dir = "../../dist/crampon-physical-325"
+
+[alpine]
+branch = "v3.25"

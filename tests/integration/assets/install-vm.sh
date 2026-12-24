@@ -34,7 +34,7 @@ boot() { # NAME WANTED QEMU-ARGUMENTS...
 	n=0
 	while kill -0 $qemu 2> /dev/null; do
 		sleep 1; n=$((n + 1))
-		[ $n -lt 300 ] || { echo "$name: timed out"; kill $qemu; }
+		[ $n -lt 700 ] || { echo "$name: timed out"; kill $qemu || true; }
 		# From when the kernel starts, as GRUB would take the keys, until
 		# install.sh lists the mounts.
 		if [ "$name" = disk ] && [ -n "$options" ] && [ $((n % 8)) = 0 ] &&
@@ -44,7 +44,7 @@ boot() { # NAME WANTED QEMU-ARGUMENTS...
 		fi
 	done
 	exec 3>&- 4>&-
-	grep -q "$want" "$log" || { tail -n 80 "$log"; echo "$name: no $want"; exit 1; }
+	grep -q "$want" "$log" || { tail -n 80 "$log"; grep -aoE "ERROR: .{0,200}" "$log" || true; echo "$name: no $want"; exit 1; }
 	grep "$want" "$log"
 }
 boot usb CRAMPON-INSTALLED -drive if=none,id=usb,format=raw,file=/work/usb.raw -device usb-storage,drive=usb,bootindex=0

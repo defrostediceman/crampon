@@ -1,6 +1,7 @@
 #!/bin/sh
 # Runs at every boot: on the USB drive it installs the system to the NVMe disk,
-# and on that disk it checks what arrived. The LUKS passphrase is "crampon".
+# and on that disk it checks what arrived, upgrades Alpine 3.24 to 3.25 and
+# checks again. The LUKS passphrase is "crampon".
 exec > /dev/ttyS0 2>&1
 fail() { echo "CRAMPON-INSTALL-FAILED: $*"; poweroff; exit 0; }
 modprobe qemu_fw_cfg
@@ -9,7 +10,8 @@ if [ -b /dev/sda ]; then
 	echo changed-live > /home/operator/note
 	chown operator:operator /home/operator/note
 	sha256sum /etc/ssh/ssh_host_ed25519_key.pub > /home/operator/host-key
-	if [ -e /etc/kernel-hooks.d/secureboot.conf ]; then export BOOTLOADER=none; fi
+	# setup-disk of Alpine 3.24 finds a serial console only if run on one
+	if [ -e /etc/kernel-hooks.d/secureboot.conf ]; then export BOOTLOADER=none; else export KERNELOPTS="quiet console=ttyS0,115200"; fi
 	export ERASE_DISKS=/dev/nvme0n1
 	if [ -n "$options" ]; then
 		# it asks for the passphrase on a terminal, more than once
@@ -44,17 +46,20 @@ if [ -e /etc/kernel-hooks.d/secureboot.conf ]; then
 	sh /usr/share/upgrade/secure-boot.sh || fail "Secure Boot is off"
 	[ "$(stat -c %a /etc/uefi-keys/db.key)" = 600 ] || fail "others can read the signing key"
 fi
-# Alpine must keep it bootable: install the kernel again, and restart into that.
-if [ ! -e /root/kernel-installed ]; then
-	touch /root/kernel-installed
+# Alpine must keep it bootable: move to its next release, with a newer kernel,
+# and restart into that.
+old=$(cat /root/upgraded-from 2> /dev/null)
+if [ -z "$old" ] && grep -q '^3\.24' /etc/alpine-release; then
+	uname -r > /root/upgraded-from
 	# another FAT file system is not where the kernel goes
 	sed -i '1i UUID=1234-5678 /media/data vfat noauto 0 0' /etc/fstab
-	sleep 2 # FAT times are that coarse
-	apk update && apk fix --reinstall linux-lts || fail "installing the kernel"
-	if [ -e /etc/kernel-hooks.d/secureboot.conf ]; then boot='*.efi'; else boot='initramfs-*'; fi
-	find /boot -iname "$boot" -newer /root/kernel-installed | grep . || fail "the kernel's boot files were not rebuilt"
+	sed -i 's/v3\.24/v3.25/' /etc/apk/repositories
+	apk update && apk upgrade --available || fail "apk upgrade"
 	reboot
 	exit 0
 fi
-echo "CRAMPON-INSTALL-OK $(uname -r)"
+[ "$(uname -r)" != "$old" ] || fail "still running $old"
+grep -q '^3\.25' /etc/alpine-release || fail "Alpine $(cat /etc/alpine-release)"
+modprobe dummy || fail "modules of $(uname -r)"
+echo "CRAMPON-INSTALL-OK ${old:+$old to }$(uname -r)"
 poweroff
