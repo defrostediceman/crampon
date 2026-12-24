@@ -76,6 +76,11 @@ jobs:
             config: tests/integration/cloud-init.toml
             expect: CRAMPON-CLOUD-OK cloudy
             cidata: tests/integration/cloud
+          - name: cloud-init without a seed
+            runner: ubuntu-latest
+            config: tests/integration/cloud-init.toml
+            expect: Datasource DataSourceNone
+            timeout: "180" # it must not wait for clouds the VM is not in
           - name: aarch64
             runner: ubuntu-24.04-arm
             config: tests/integration/aarch64.toml
@@ -95,7 +100,7 @@ jobs:
           config: ${{ matrix.config }}
           boot-expect: ${{ matrix.expect }}
           boot-cidata: ${{ matrix.cidata }}
-          boot-timeout: "900"
+          boot-timeout: ${{ matrix.timeout || '900' }}
 
   install:
     name: install from usb (${{ matrix.name }})
