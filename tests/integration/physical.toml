@@ -9,6 +9,7 @@ format = "raw"
 
 [alpine]
 branch = "v3.25"
+repositories = ["main", "community"]
 packages = ["socat"] # types the passphrase
 
 [boot]
