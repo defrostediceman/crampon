@@ -280,8 +280,9 @@ which can replace what the configuration set, such as the hostname or, with
 cloud-init, networking.
 
 cloud-init uses Amazon EC2's metadata only on a machine that identifies itself
-as EC2 or a known compatible cloud, since it would otherwise hold up every
-other VM's boot for minutes. For another compatible cloud, add
+as EC2 or a known compatible cloud, since it would otherwise hold up the boot
+of a VM with no metadata for minutes. For another cloud that offers EC2's
+metadata, such as OpenStack with its own product name, add
 `/etc/cloud/cloud.cfg.d/20_ec2.cfg`:
 
 ```yaml
@@ -290,8 +291,8 @@ datasource:
     strict_id: false
 ```
 
-Neither installs `doas` or `sudo`. Add one to `alpine.packages` if the users
-that the cloud creates should become root.
+Neither tiny-cloud nor cloud-init installs `doas` or `sudo`. Add one to
+`alpine.packages` if the users that the cloud creates should become root.
 
 ## Unified kernel images
 
