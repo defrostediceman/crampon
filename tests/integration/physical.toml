@@ -10,7 +10,9 @@ format = "raw"
 [alpine]
 branch = "v3.24" # the installed system upgrades itself to v3.25
 repositories = ["main", "community"]
-packages = ["socat"] # types the passphrase
+# socat types the passphrase. All of linux-firmware, the default, is a gigabyte
+# to download for each installation & upgrade, and QEMU needs none.
+packages = ["socat", "linux-firmware-none"]
 
 [boot]
 serial_console = true
