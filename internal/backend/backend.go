@@ -45,7 +45,10 @@ type Options struct {
 	KernelPackage     string            `json:"kernel_package"` // apk constraint, such as linux-virt=7.3.7-r1
 	KernelArgs        string            `json:"kernel_args"`    // after root=UUID=...
 	InitfsFeatures    []string          `json:"initfs_features"`
-	Consoles          []string          `json:"consoles"` // devices that get a getty
+	BootUKI           bool              `json:"boot_uki,omitempty"`     // a disk that boots a UKI, not GRUB
+	SigningKey        string            `json:"signing_key,omitempty"`  // signs a UKI image; in Work
+	SigningCert       string            `json:"signing_cert,omitempty"` // its certificate
+	Consoles          []string          `json:"consoles"`               // devices that get a getty
 	ConsoleAutologin  bool              `json:"console_autologin"`
 	ImportCredentials bool              `json:"import_credentials"`
 	Packages          []string          `json:"packages"`

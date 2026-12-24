@@ -1,0 +1,22 @@
+# Integration test configuration: a UKI image signed for Secure Boot. `just
+# test-keys` makes the key pair.
+schema_version = 1
+
+[image]
+name = "crampon-secure-boot-uki"
+output_dir = "../../dist/crampon-secure-boot-uki"
+format = "uki"
+
+[alpine]
+branch = "v3.25"
+
+[boot.secure_boot]
+key = "assets/secure-boot.key"
+certificate = "assets/secure-boot.crt"
+
+[[files]]
+source = "assets/secure-boot.sh"
+destination = "/usr/share/upgrade/secure-boot.sh"
+
+[first_boot]
+scripts = ["assets/secure-boot-first-boot.sh"]

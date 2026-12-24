@@ -1,0 +1,28 @@
+# Integration test configuration: a disk that boots a UKI signed for Secure
+# Boot, whose kernel Alpine then upgrades, signing the new UKI in the guest.
+# `just test-keys` makes the key pair.
+schema_version = 1
+
+[image]
+name = "crampon-secure-boot"
+output_dir = "../../dist/crampon-secure-boot"
+
+[alpine]
+branch = "v3.24"
+
+[boot]
+loader = "uki"
+
+[boot.secure_boot]
+key = "assets/secure-boot.key"
+certificate = "assets/secure-boot.crt"
+
+[[files]]
+source = "assets/secure-boot.sh"
+destination = "/usr/share/upgrade/secure-boot.sh"
+
+[hooks]
+build = ["assets/upgrade-hook.sh"]
+
+[first_boot]
+scripts = ["assets/upgrade-first-boot.sh"]

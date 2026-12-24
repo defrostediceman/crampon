@@ -11,7 +11,7 @@ backend (crampon re-run in private mount and PID namespaces,
     | install image tools from Alpine into a tools root
     | install Alpine into a directory with apk.static
     | configure it, run the guest script and build hooks in a chroot
-    | initramfs and GRUB
+    | initramfs and GRUB, or a UKI
     v
 ESP (mkfs.fat, mcopy) + ext4 (mkfs.ext4 -d) -> GPT disk -> qemu-img convert
    or, for uki: the directory as an initramfs (cpio, zstd), appended with the
@@ -51,6 +51,9 @@ artefact. Sudo and local container callers already control their root process.
 
 **GRUB** is laid out as `grub-install --removable` would, without probing a
 device.
+
+**UKIs on a disk** are made by Alpine's `secureboot-hook`, run in the chroot
+exactly as the guest runs it on kernel upgrades.
 
 **Consoles.** aarch64 uses `ttyAMA0` rather than `ttyS0`, and the virtio
 console is on by default.

@@ -41,6 +41,16 @@ var efiTargets = map[string]efiTarget{
 	"aarch64": {Platform: "arm64-efi", Loader: "BOOTAA64.EFI", Stub: "linuxaa64.efi.stub"},
 }
 
+// EFIBootDir is where the firmware looks for a disk's boot loader, in the
+// image, whose /boot is the EFI system partition.
+const EFIBootDir = "boot/EFI/BOOT"
+
+// EFILoader is the name of the boot loader there for an architecture.
+func EFILoader(arch string) string { return efiTargets[arch].Loader }
+
+// ukiHook is Alpine's kernel hook that makes, and signs, a disk's UKI.
+const ukiHook = "/usr/share/kernel-hooks.d/secureboot.hook"
+
 // grubTriggerConf disables the GRUB package's update-grub trigger while it
 // holds disable_trigger=1 (Alpine's grub package).
 const grubTriggerConf = "etc/update-grub.conf"

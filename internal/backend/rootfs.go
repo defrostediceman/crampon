@@ -99,20 +99,15 @@ func build(ctx context.Context, o *Options, log io.Writer) (err error) {
 	// only the steps for every image. A machine also gets the image tools, a
 	// kernel and VM configuration such as fstab and OpenRC base services: a
 	// disk with its own initramfs and a boot loader, a UKI with the EFI stub.
-	const (
-		every = iota
-		machine
-		disk
-		uki
-	)
-	kind := disk
-	if o.Format == FormatUKI {
-		kind = uki
-	}
+	// A disk's kernel is started by GRUB, or by the firmware as a UKI.
+	every, machine := true, o.Container == nil
+	uki := machine && o.Format == FormatUKI
+	disk := machine && !uki
+	grub, diskUKI := disk && !o.BootUKI, disk && o.BootUKI
 	steps := []struct {
 		name string
 		run  func() error
-		on   int
+		on   bool
 	}{
 		{"Installing image tools", b.installTools, machine},
 		{"Installing base system", b.installBase, every},
@@ -125,13 +120,14 @@ func build(ctx context.Context, o *Options, log io.Writer) (err error) {
 		{"Installing additional packages", b.installPackages, every},
 		{"Copying content of the skeleton into image", b.copySkeleton, every},
 		{"Executing script in chroot", b.runScript, every},
-		{"Generating initramfs", b.generateInitramfs, disk},
-		{"Installing GRUB", b.installGRUB, disk},
+		{"Generating initramfs", b.generateInitramfs, grub},
+		{"Installing GRUB", b.installGRUB, grub},
+		{"Generating initramfs and unified kernel image", b.runUKIHook, diskUKI},
 		{"Writing /init", b.writeInit, uki},
 		{"Finishing root file system", b.finish, every},
 	}
 	for _, s := range steps {
-		if o.Container != nil && s.on != every || s.on > machine && s.on != kind {
+		if !s.on {
 			continue
 		}
 		if err := ctx.Err(); err != nil {
@@ -444,7 +440,12 @@ func (b *builder) installMkinitfs() error {
 	if err := b.apk("add", mkinitfsPackage); err != nil {
 		return err
 	}
-	return b.editFile("etc/mkinitfs/mkinitfs.conf", mkinitfsFeatures, `${1}="`+strings.Join(initfsFeatures(b.o.InitfsFeatures), " ")+`"`)
+	const conf = "etc/mkinitfs/mkinitfs.conf"
+	if err := b.editFile(conf, mkinitfsFeatures, `${1}="`+strings.Join(initfsFeatures(b.o.InitfsFeatures), " ")+`"`); err != nil || !b.o.BootUKI {
+		return err
+	}
+	// The hook that makes the UKI makes its initramfs too.
+	return b.appendFile(conf, "disable_trigger=yes\n")
 }
 
 // initfsFeatures is upstream's "base $ROOTFS $INITFS_FEATURES", sorted and
@@ -681,6 +682,26 @@ func (b *builder) generateInitramfs() error {
 		return err
 	}
 	return b.chroot("/", "mkinitfs "+shellQuote(release))
+}
+
+// runUKIHook makes the UKI the firmware starts, with the hook that Alpine runs
+// in the guest on kernel upgrades. The guest script has configured it.
+func (b *builder) runUKIHook() error {
+	release, err := b.kernelRelease()
+	if err != nil {
+		return err
+	}
+	version, ok := strings.CutSuffix(release, "-"+b.o.KernelFlavour)
+	if !ok {
+		return fmt.Errorf("kernel %s is not linux-%s's", release, b.o.KernelFlavour)
+	}
+	if err := b.chroot("/", ukiHook+" "+shellQuote(b.o.KernelFlavour)+" "+shellQuote(version)); err != nil {
+		return err
+	}
+	if info, err := b.root.Lstat(EFIBootDir + "/" + EFILoader(b.o.Arch)); err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+		return errors.New("the unified kernel image was not created")
+	}
+	return nil
 }
 
 // installGRUB lays out what grub-install --removable would: the EFI image at

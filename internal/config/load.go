@@ -3,7 +3,9 @@ package config
 
 import (
 	"bytes"
+	"crypto/rsa"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -60,6 +62,13 @@ func (c *Config) HasDisk() bool { return !c.IsContainer() && !c.IsUKI() }
 func (c *Config) ImportsCredentials() bool {
 	return isOn(c.System.ImportCredentials)
 }
+
+// BootsUKI reports whether the firmware starts the disk's kernel as a UKI on
+// the EFI system partition, rather than through GRUB.
+func (c *Config) BootsUKI() bool { return c.HasDisk() && c.Boot.Loader == "uki" }
+
+// Signed reports whether the image's UKI is signed for Secure Boot.
+func (c *Config) Signed() bool { return c.Boot.SecureBoot != SecureBoot{} }
 
 func isOn(b *bool) bool { return b != nil && *b }
 
@@ -275,9 +284,14 @@ func validate(c *Config) error {
 	if c.Boot.Mode != "uefi" {
 		add("boot.mode: only uefi is supported")
 	}
-	if c.Boot.Loader != c.bootLoader() {
-		add("boot.loader: must be %s for image.format = %q", c.bootLoader(), c.Image.Format)
+	if c.Boot.Loader != c.bootLoader() && !c.BootsUKI() {
+		want := c.bootLoader()
+		if c.HasDisk() {
+			want += " or uki"
+		}
+		add("boot.loader: must be %s for image.format = %q", want, c.Image.Format)
 	}
+	validateSecureBoot(c, add)
 	if c.IsUKI() && c.System.GrowRoot {
 		add("system.grow_root: a uki image has no disk")
 	}
@@ -384,6 +398,44 @@ func validateContainer(c *Config, add func(string, ...any)) {
 	}
 	if c.Container.WorkingDir != "" && !cleanAbsolute(c.Container.WorkingDir) {
 		add("container.working_dir: must be a clean absolute path")
+	}
+}
+
+// validateSecureBoot checks that the key pair can sign what the image boots.
+func validateSecureBoot(c *Config, add func(string, ...any)) {
+	if !c.Signed() {
+		return
+	}
+	if !c.IsUKI() && !c.BootsUKI() {
+		add("boot.secure_boot: needs boot.loader = \"uki\" or image.format = \"uki\"")
+		return
+	}
+	var pair [2][]byte
+	for i, in := range []struct{ field, path string }{{"certificate", c.Boot.SecureBoot.Certificate}, {"key", c.Boot.SecureBoot.Key}} {
+		if in.path == "" {
+			add("boot.secure_boot: needs both key and certificate")
+			return
+		}
+		f, err := OpenInput(c.SourceDir, in.path)
+		if err != nil {
+			add("boot.secure_boot.%s: %v", in.field, err)
+			return
+		}
+		pair[i], err = io.ReadAll(io.LimitReader(f, 1<<20))
+		_ = f.Close()
+		if err != nil {
+			add("boot.secure_boot.%s: %v", in.field, err)
+			return
+		}
+	}
+	signer, err := tls.X509KeyPair(pair[0], pair[1])
+	if err != nil {
+		add("boot.secure_boot: not an unencrypted PEM key and its certificate: %v", err)
+		return
+	}
+	// UEFI firmware checks RSA signatures of at least 2048 bits.
+	if key, ok := signer.PrivateKey.(*rsa.PrivateKey); !ok || key.N.BitLen() < 2048 {
+		add("boot.secure_boot.key: must be an RSA key of at least 2048 bits")
 	}
 }
 
@@ -533,6 +585,9 @@ func validateFiles(c *Config, add func(string, ...any)) {
 				add("files[%d].destination: %q is inside file destination %q", i, f.Destination, other.Destination)
 			}
 		}
+		if p := f.Destination; c.BootsUKI() && (p == "/etc/kernel-hooks.d/secureboot.conf" || p == "/etc/uefi-keys" || strings.HasPrefix(p, "/etc/uefi-keys/")) {
+			add("files[%d].destination: %s is written from [boot]", i, p)
+		}
 		if f.Destination == "/etc/resolv.conf" && c.Network.Mode == "static" && len(c.Network.DNS) > 0 {
 			add("files[%d].destination: /etc/resolv.conf is written from network.dns", i)
 		}
@@ -664,7 +719,7 @@ func ParseSize(v string) (uint64, error) {
 // it. An OCI image has no kernel or boot loader, so no kernel or boot; its
 // size caps its files.
 func (c *Config) Summary() Summary {
-	s := Summary{Name: c.Image.Name, OutputDir: c.Image.OutputDir, Format: c.Image.Format, Size: c.Image.Size, Architecture: c.Image.Arch, AlpineBranch: c.Alpine.Branch, Kernel: "linux-" + c.Kernel.Flavour + "@" + c.Kernel.Version, Boot: c.Boot.Mode + "/" + c.Boot.Loader, Packages: append([]string{}, c.Alpine.Packages...), FileCount: len(c.Files), BuildHookCount: len(c.Hooks.Build), FirstBootScriptCount: len(c.FirstBoot.Scripts)}
+	s := Summary{Name: c.Image.Name, OutputDir: c.Image.OutputDir, Format: c.Image.Format, Size: c.Image.Size, Architecture: c.Image.Arch, AlpineBranch: c.Alpine.Branch, Kernel: "linux-" + c.Kernel.Flavour + "@" + c.Kernel.Version, Boot: c.Boot.Mode + "/" + c.Boot.Loader, SecureBoot: c.Signed(), Packages: append([]string{}, c.Alpine.Packages...), FileCount: len(c.Files), BuildHookCount: len(c.Hooks.Build), FirstBootScriptCount: len(c.FirstBoot.Scripts)}
 	if c.IsContainer() {
 		s.Kernel, s.Boot = "", ""
 	}
@@ -679,7 +734,11 @@ func WriteSummary(w io.Writer, c *Config) {
 	}
 	fmt.Fprintf(w, "image: %s (%s)\noutput: %s\nalpine: %s\n", s.Name, what, s.OutputDir, s.AlpineBranch)
 	if !c.IsContainer() {
-		fmt.Fprintf(w, "kernel: %s\nboot: %s\n", s.Kernel, s.Boot)
+		signed := ""
+		if s.SecureBoot {
+			signed = " (signed for Secure Boot)"
+		}
+		fmt.Fprintf(w, "kernel: %s\nboot: %s%s\n", s.Kernel, s.Boot, signed)
 	}
 	fmt.Fprintf(w, "packages: %d requested\nfiles: %d; build hooks: %d; first-boot scripts: %d\n", len(s.Packages), s.FileCount, s.BuildHookCount, s.FirstBootScriptCount)
 }
@@ -704,8 +763,8 @@ func (c *Config) Consoles() []string {
 	return out
 }
 
-// bootLoader is what starts the kernel: GRUB on a disk, and the firmware
-// itself for a UKI.
+// bootLoader is what starts the kernel by default: GRUB on a disk, and the
+// firmware itself for a UKI.
 func (c *Config) bootLoader() string {
 	if c.IsUKI() {
 		return "none"
@@ -750,7 +809,9 @@ func (c *Config) EffectivePackages() []string {
 			}
 		}
 	}
-	if c.HasDisk() {
+	if c.BootsUKI() {
+		add("secureboot-hook", "systemd-efistub")
+	} else if c.HasDisk() {
 		add("grub", "grub-efi")
 	}
 	if c.System.GrowRoot {

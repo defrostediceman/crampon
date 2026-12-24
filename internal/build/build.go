@@ -106,7 +106,7 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 	caches, release := lockedCaches(opts, opts.Stderr, backend.HostArch(), cfg.Image.Arch)
 	defer release()
 	fmt.Fprintf(opts.Stderr, "building image (%s)\n", iso)
-	err = backend.Run(ctx, iso, backend.Options{
+	options := backend.Options{
 		Work:              work,
 		Output:            imagePath,
 		Format:            cfg.Image.Format,
@@ -122,6 +122,7 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 		KernelPackage:     kernel,
 		KernelArgs:        cfg.KernelArgs(),
 		InitfsFeatures:    cfg.Kernel.InitramfsFeatures,
+		BootUKI:           cfg.BootsUKI(),
 		Consoles:          cfg.Consoles(),
 		ConsoleAutologin:  cfg.Boot.ConsoleAutologin,
 		ImportCredentials: cfg.ImportsCredentials(),
@@ -129,7 +130,11 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 		SkeletonDir:       stage.Skeleton,
 		Script:            stage.GuestScript,
 		Container:         container,
-	}, opts.Stderr)
+	}
+	if cfg.IsUKI() {
+		options.SigningKey, options.SigningCert = stage.SigningKey, stage.SigningCert
+	}
+	err = backend.Run(ctx, iso, options, opts.Stderr)
 	if err == nil {
 		// an interrupt the backend did not report still stops the build
 		err = ctx.Err()
@@ -180,6 +185,13 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 	if cfg.IsUKI() {
 		// What a UKI grows to is its root file system in memory.
 		doc.Image.VirtualSize = unpacked
+	}
+	if stage.SigningCert != "" {
+		certificate, err := os.ReadFile(stage.SigningCert)
+		if err != nil {
+			return err
+		}
+		doc.Image.SecureBootCertificate = string(certificate)
 	}
 	if err := manifest.Write(artefact, doc); err != nil {
 		return err
