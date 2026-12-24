@@ -272,7 +272,7 @@ func renderGuestScript(c *config.Config) string {
 		// setup-cloud-init has it try each cloud it cannot rule out. Without
 		// strict_id, any VM may be Amazon EC2: with no seed, SSH and the power
 		// button would wait four minutes for EC2's metadata.
-		b.WriteString("setup-cloud-init\n[ -e /etc/cloud/cloud.cfg.d/10_ec2.cfg ] || printf 'datasource:\\n  Ec2:\\n    strict_id: true\\n' > /etc/cloud/cloud.cfg.d/10_ec2.cfg\n")
+		b.WriteString("setup-cloud-init\nprintf 'datasource:\\n  Ec2:\\n    strict_id: true\\n' > /etc/cloud/cloud.cfg.d/05_crampon_ec2.cfg\n")
 	}
 	if c.IsRaspberryPi() {
 		// Most models have no hardware clock. swclock starts from the time of the
@@ -360,12 +360,9 @@ mkdir -p /etc/apk/commit_hooks.d
 cat > /etc/apk/commit_hooks.d/crampon-u-boot <<'EOF'
 #!/bin/sh
 # Written by Crampon: gives the Raspberry Pi's firmware the installed U-Boot.
-[ "$1" = post-commit ] || exit 0
 new=/usr/share/u-boot/rpi_arm64/u-boot.bin
-if [ ! -e "$new" ] || cmp -s "$new" /boot/u-boot.bin; then
-	exit 0
-fi
-cp "$new" /boot/u-boot.new && sync && mv /boot/u-boot.new /boot/u-boot.bin && exit 0
+[ "$1" = post-commit ] && [ -e "$new" ] && ! cmp -s "$new" /boot/u-boot.bin || exit 0
+cp "$new" /boot/u-boot.new && sync && mv /boot/u-boot.new /boot/u-boot.bin && { sync; exit 0; }
 rm -f /boot/u-boot.new
 echo "crampon-u-boot: ERROR: /boot still has the old U-Boot" >&2
 exit 1

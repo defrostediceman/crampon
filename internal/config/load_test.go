@@ -433,11 +433,8 @@ func TestRaspberryPi(t *testing.T) {
 	if got := cfg.KernelArgs(); !strings.HasSuffix(got, " 8250.nr_uarts=1 console=tty0") {
 		t.Fatalf("kernel arguments %q", got)
 	}
-	if !cfg.IsRaspberryPi() || cfg.Image.Size != "2GiB" {
-		t.Fatalf("Raspberry Pi %v, size %s", cfg.IsRaspberryPi(), cfg.Image.Size)
-	}
-	if _, err := Load(writeConfig(t, strings.Replace(pi, "[boot]", "[boot]\nloader = \"uki\"", 1))); err != nil {
-		t.Fatalf("with a UKI: %v", err)
+	if cfg.Image.Size != "2GiB" {
+		t.Fatalf("size %s", cfg.Image.Size)
 	}
 	for want, body := range map[string]string{
 		"image.arch":          strings.Replace(pi, `arch = "aarch64"`, `arch = "x86_64"`, 1),

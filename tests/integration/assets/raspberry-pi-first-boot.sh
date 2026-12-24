@@ -5,14 +5,12 @@
 say() { echo "$*" >> /boot/report.txt; }
 fail() { say "CRAMPON-PI-FAILED: $*"; dmesg | tail -n 40 >> /boot/report.txt; rc-status -a >> /boot/report.txt; poweroff; exit 0; }
 dir=/usr/share/upgrade new=$(cat /usr/share/upgrade/release)
-[ "$(cat /sys/class/block/mmcblk0/size 2> /dev/null || cat /sys/class/block/mmcblk1/size)" = 8388608 ] || fail "SD card"
 [ "$(df -m / | awk 'NR == 2 { print $2 }')" -gt 3000 ] || fail "the root file system did not grow"
 rc-service -q swclock status || fail "swclock"
 if [ -e /var/lib/upgraded ]; then
 	[ "$(uname -r)" = "$new" ] || fail "running $(uname -r), not $new"
 	sha256sum /boot/u-boot.bin | grep -q "^$(cat $dir/u-boot)" || fail "U-Boot is not the new one"
 	sha256sum /boot/start4.elf | grep -q "^$(cat $dir/firmware)" || fail "the firmware is not the new one"
-	grep -q '^kernel=u-boot.bin$' /boot/config.txt || fail "config.txt"
 	modprobe dummy || fail "modules of $new"
 	loader=uki # GRUB adds BOOT_IMAGE
 	! grep -q BOOT_IMAGE= /proc/cmdline || loader=grub

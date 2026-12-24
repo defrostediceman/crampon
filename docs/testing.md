@@ -60,9 +60,6 @@ crampon build tests/integration/raspberry-pi.toml
 just raspberry-pi-test tests/integration/raspberry-pi.toml
 ```
 
-QEMU emulates no Raspberry Pi 5, and does not run the Raspberry Pi's own
-firmware, so U-Boot is started directly.
-
 ## Interactive console
 
 From a checkout, `just vm` boots a qcow2 image in Podman with its serial

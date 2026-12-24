@@ -68,13 +68,9 @@ func (c *Config) ImportsCredentials() bool {
 // the EFI system partition, rather than through GRUB.
 func (c *Config) BootsUKI() bool { return c.HasDisk() && c.Boot.Loader == "uki" }
 
-// raspberryPi is the kernel flavour that makes the image one for a Raspberry
-// Pi.
-const raspberryPi = "rpi"
-
 // IsRaspberryPi reports whether the disk starts a 64-bit Raspberry Pi: its
 // firmware starts U-Boot, which starts GRUB or the UKI as UEFI firmware does.
-func (c *Config) IsRaspberryPi() bool { return c.Kernel.Flavour == raspberryPi }
+func (c *Config) IsRaspberryPi() bool { return c.Kernel.Flavour == "rpi" }
 
 // Signed reports whether the image's UKI is signed for Secure Boot.
 func (c *Config) Signed() bool { return c.Boot.SecureBoot != SecureBoot{} }
@@ -281,7 +277,7 @@ func validate(c *Config) error {
 	validateCloud(c, add)
 	validateContainer(c, add)
 	validatePackages(c, add)
-	if !slices.Contains([]string{"virt", "lts", "stable", raspberryPi}, c.Kernel.Flavour) {
+	if !slices.Contains([]string{"virt", "lts", "stable", "rpi"}, c.Kernel.Flavour) {
 		add("kernel.flavour: must be virt, lts, stable, or rpi")
 	}
 	if c.IsRaspberryPi() {

@@ -31,4 +31,4 @@ initramfs_features = ["scsi", "virtio"]
 `virt` is the small kernel for virtual machines and the only one with the
 virtio console built in. `rpi` makes the image one for a
 [Raspberry Pi](raspberry-pi.md). An exact version that is not available fails the
-build. Boot tests cover `linux-virt` on the current stable branch.
+build. Boot tests mostly cover `linux-virt` on the current stable branch.

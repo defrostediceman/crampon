@@ -1,35 +1,20 @@
 # Raspberry Pi
 
-With `kernel.flavour = "rpi"`, a disk image starts a 64-bit Raspberry Pi from an
-SD card:
+With these settings, a disk image starts a 64-bit Raspberry Pi from an SD card:
 
 ```toml
-schema_version = 1
-
 [image]
-name = "raspberry-pi"
 arch = "aarch64"
 format = "raw"
-
-[alpine]
-branch = "v3.25"
-repositories = ["main", "community"]
 
 [kernel]
 flavour = "rpi"
 
-[boot]
-console_autologin = true
-
 [system]
 physical = true
-grow_root = true
-
-[services]
-default = ["ntpd"]
 ```
 
-[`examples/raspberry-pi.toml`](../examples/raspberry-pi.toml) is this
+[`examples/raspberry-pi.toml`](../examples/raspberry-pi.toml) is a whole
 configuration. On an x86_64 machine, building it needs
 [emulation](installation.md#other-architectures).
 
@@ -53,7 +38,7 @@ The image holds what Alpine's 64-bit U-Boot supports: the Raspberry Pi 3, 4 and
 Find the card's name with `lsblk`. **This erases it.**
 
 ```sh
-crampon build raspberry-pi.toml
+crampon build examples/raspberry-pi.toml
 sudo dd if=dist/raspberry-pi/disk.raw of=/dev/sdX bs=4M conv=fsync status=progress
 ```
 
@@ -96,11 +81,12 @@ Raspberry Pi 4 or 5.
 Alpine leaves U-Boot out of `/boot`, so the image has an `apk` hook that copies
 it there, `/etc/apk/commit_hooks.d/crampon-u-boot`. `apk` succeeds even if the
 hook fails: check its output for `crampon-u-boot: ERROR` before you restart.
+Once `/boot` has space again, `apk fix` retries the copy.
 
 ## The clock
 
 Most models have no hardware clock. The image starts with the time it was last
-shut down at, so enable `ntpd`, as above, to set it from the network.
+shut down at, so enable `ntpd`, as the example does, to set it from the network.
 
 A Raspberry Pi 5 has a clock, which needs a battery. To use it, add `hwclock` to
 `services.boot`.
