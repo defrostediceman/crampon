@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -427,6 +428,14 @@ func validateSecureBoot(c *Config, add func(string, ...any)) {
 			add("boot.secure_boot.%s: %v", in.field, err)
 			return
 		}
+	}
+	// It is published in the manifest, so nothing may accompany it, such as
+	// the key in a combined file.
+	const begin = "-----BEGIN CERTIFICATE-----"
+	block, rest := pem.Decode(bytes.TrimSpace(pair[0]))
+	if !bytes.HasPrefix(bytes.TrimSpace(pair[0]), []byte(begin)) || block == nil || block.Type != "CERTIFICATE" || len(bytes.TrimSpace(rest)) > 0 {
+		add("boot.secure_boot.certificate: must be a PEM file with one certificate and nothing else")
+		return
 	}
 	signer, err := tls.X509KeyPair(pair[0], pair[1])
 	if err != nil {

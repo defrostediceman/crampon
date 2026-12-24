@@ -71,7 +71,7 @@ supported.
 | --- | --- | --- |
 | `boot.loader` | `grub` (disk images) | `grub` or `uki`: what the firmware starts; see [boot loader](#boot-loader). |
 | `boot.secure_boot.key` | none | PEM private key (RSA, unencrypted) that signs the UKI; see [Secure Boot](#secure-boot). |
-| `boot.secure_boot.certificate` | none | Its PEM certificate. |
+| `boot.secure_boot.certificate` | none | Its PEM certificate, alone in its file. |
 | `boot.serial_console` | `true` (disk images and UKIs) | Console and getty on `ttyS0` (x86_64) or `ttyAMA0` (aarch64). |
 | `boot.virtio_console` | `true` (disk images and UKIs, `virt` kernel) | Console and getty on `hvc0`, used by `systemd-vmspawn`, spawnah and libvirt's virtio console. |
 | `boot.console_autologin` | `false` | Log root in on those consoles without a password. |
@@ -106,6 +106,12 @@ the work in the guest, as Crampon configured it:
   next rebuild.
 - `secureboot-hook` keeps the previous UKI beside the new one, with `.bak`
   added to its name.
+- Install one kernel flavour only: each writes its UKI to the same file. After
+  removing a second one, rebuild the UKI of the first with
+  `apk fix --reinstall linux-virt`.
+- `apk` succeeds even if the rebuild fails. Before you restart, check its output
+  for `kernel-hooks: ERROR`, and that `/boot` is not full.
+- The `uki` loader needs Alpine 3.22 or newer.
 
 This differs from `image.format = "uki"`, where the whole system runs from
 memory and there is no disk; see

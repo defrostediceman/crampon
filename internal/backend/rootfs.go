@@ -701,6 +701,11 @@ func (b *builder) runUKIHook() error {
 	if info, err := b.root.Lstat(EFIBootDir + "/" + EFILoader(b.o.Arch)); err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
 		return errors.New("the unified kernel image was not created")
 	}
+	// Installing the kernel made an initramfs, which nothing would use or
+	// update.
+	if err := b.root.Remove("boot/initramfs-" + b.o.KernelFlavour); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
 	return nil
 }
 
@@ -715,7 +720,7 @@ func (b *builder) installGRUB() error {
 	if !ok {
 		return fmt.Errorf("no UEFI GRUB target for %s", b.o.Arch)
 	}
-	for _, d := range []string{"boot/EFI/BOOT", "boot/grub/" + efi.Platform, "boot/grub/fonts"} {
+	for _, d := range []string{EFIBootDir, "boot/grub/" + efi.Platform, "boot/grub/fonts"} {
 		if err := b.root.MkdirAll(d, 0o755); err != nil {
 			return err
 		}
@@ -723,11 +728,11 @@ func (b *builder) installGRUB() error {
 	modules := "part_gpt fat ext2 normal linux echo search search_fs_uuid search_label configfile gzio all_video test"
 	script := "cp /usr/lib/grub/" + efi.Platform + "/*.mod /usr/lib/grub/" + efi.Platform + "/*.lst /boot/grub/" + efi.Platform + "/\n" +
 		"if [ -f /usr/share/grub/unicode.pf2 ]; then cp /usr/share/grub/unicode.pf2 /boot/grub/fonts/; fi\n" +
-		"grub-mkimage -O " + efi.Platform + " -o /boot/EFI/BOOT/" + efi.Loader + " -p /grub " + modules
+		"grub-mkimage -O " + efi.Platform + " -o /" + EFIBootDir + "/" + efi.Loader + " -p /grub " + modules
 	if err := b.chroot("/", script); err != nil {
 		return err
 	}
-	if info, err := b.root.Stat("boot/EFI/BOOT/" + efi.Loader); err != nil || info.Size() == 0 {
+	if info, err := b.root.Stat(EFIBootDir + "/" + efi.Loader); err != nil || info.Size() == 0 {
 		return errors.New("GRUB EFI image was not created")
 	}
 	// An empty environment block, as grub-editenv creates it.

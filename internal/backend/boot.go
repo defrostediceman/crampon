@@ -303,8 +303,9 @@ func (b *builder) boot(o *TestOptions, args []string) error {
 // bootPassed reports a passed boot test with the guest's kernel version.
 func (b *builder) bootPassed(console *consoleWatch) error {
 	kernel := ""
-	if m := kernelVersion.FindSubmatch(console.first()); m != nil {
-		kernel = fmt.Sprintf(" (kernel %s)", m[1])
+	// the last one, as the guest may have restarted into another
+	if m := kernelVersion.FindAllSubmatch(append(console.first(), console.last()...), -1); m != nil {
+		kernel = fmt.Sprintf(" (kernel %s)", m[len(m)-1][1])
 	}
 	fmt.Fprintf(b.log, "boot test passed: Alpine reached its login prompt%s\n", kernel)
 	return nil

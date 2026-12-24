@@ -13,7 +13,12 @@ if [ -e /var/lib/upgraded ]; then
 	fi
 	# the modules on the disk are the running kernel's
 	modprobe dummy || fail "modules of $new"
-	echo "CRAMPON-UPGRADE-OK $new" > /dev/console
+	# only systemd's stub, in a UKI, sets this variable
+	mountpoint -q /sys/firmware/efi/efivars || mount -t efivarfs efivarfs /sys/firmware/efi/efivars
+	loader=grub
+	[ ! -e /sys/firmware/efi/efivars/StubInfo-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f ] || loader=uki
+	if [ -e /etc/uefi-keys/db.key ]; then loader="signed $loader"; fi
+	echo "CRAMPON-UPGRADE-OK $loader $new" > /dev/console
 	exit 0
 fi
 [ "$(uname -r)" != "$new" ] || fail "$new is already running"

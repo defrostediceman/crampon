@@ -202,17 +202,8 @@ func (b *builder) assembleUKI() error {
 
 // signUKI signs the UKI for Secure Boot.
 func (b *builder) signUKI() error {
-	unsigned := filepath.Join(b.o.Work, "unsigned.efi")
-	if err := os.Rename(b.o.Output, unsigned); err != nil {
-		return err
-	}
-	if err := b.tool(nil, "sbsign", "--key", b.inTools(b.o.SigningKey), "--cert", b.inTools(b.o.SigningCert), "--output", b.inTools(b.o.Output), b.inTools(unsigned)); err != nil {
-		return err
-	}
-	if err := os.Chmod(b.o.Output, 0o644); err != nil {
-		return err
-	}
-	return os.Remove(unsigned)
+	uki := b.inTools(b.o.Output)
+	return b.tool(nil, "sbsign", "--key", b.inTools(b.o.SigningKey), "--cert", b.inTools(b.o.SigningCert), "--output", uki, uki)
 }
 
 // readsAs reports whether f starts with want, reading into buf.

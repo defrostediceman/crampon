@@ -227,6 +227,21 @@ func TestResolveTestTargetChecksTheConfiguration(t *testing.T) {
 	}
 }
 
+func TestSameCertificate(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "db.crt"), []byte("configured"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{SourceDir: dir}
+	cfg.Boot.SecureBoot.Certificate = "db.crt"
+	if err := sameCertificate("configured", cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := sameCertificate("rotated", cfg); err == nil {
+		t.Fatal("an image signed with another key")
+	}
+}
+
 // An OCI image has no disk, kernel or boot loader, and a build recorded by an
 // older crampon, with them, is still the build its configuration asks for.
 func TestOCISummary(t *testing.T) {

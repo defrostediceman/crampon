@@ -359,6 +359,19 @@ func TestSecureBoot(t *testing.T) {
 		writeKeyPair(t, filepath.Dir(path), "good", good)
 		writeKeyPair(t, filepath.Dir(path), "other", other)
 		writeKeyPair(t, filepath.Dir(path), "ec", ec)
+		var both [2]string
+		for i, name := range []string{"good.key", "good.crt"} {
+			data, err := os.ReadFile(filepath.Join(filepath.Dir(path), name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			both[i] = string(data)
+		}
+		for name, data := range map[string]string{"key-first.pem": both[0] + both[1], "key-last.pem": both[1] + both[0], "commented.pem": "text\n" + both[1]} {
+			if err := os.WriteFile(filepath.Join(filepath.Dir(path), name), []byte(data), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
 		return Load(path)
 	}
 	cfg, err := load("good.key", "good.crt")
@@ -371,7 +384,7 @@ func TestSecureBoot(t *testing.T) {
 	if got := cfg.EffectivePackages(); !slices.Equal(got, []string{"secureboot-hook", "systemd-efistub"}) {
 		t.Fatalf("packages %q", got)
 	}
-	for _, pair := range [][2]string{{"other.key", "good.crt"}, {"ec.key", "ec.crt"}, {"good.crt", "good.crt"}, {"missing.key", "good.crt"}} {
+	for _, pair := range [][2]string{{"other.key", "good.crt"}, {"ec.key", "ec.crt"}, {"good.crt", "good.crt"}, {"missing.key", "good.crt"}, {"good.key", "key-first.pem"}, {"good.key", "key-last.pem"}, {"good.key", "commented.pem"}} {
 		if _, err := load(pair[0], pair[1]); err == nil || !strings.Contains(err.Error(), "boot.secure_boot") {
 			t.Errorf("key %s with certificate %s: %v", pair[0], pair[1], err)
 		}
