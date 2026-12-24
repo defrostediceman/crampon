@@ -129,6 +129,32 @@ jobs:
         env:
           CONFIG: ${{ matrix.config }}
 
+  raspberry-pi:
+    name: raspberry pi (${{ matrix.name }})
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: grub
+            config: tests/integration/raspberry-pi.toml
+          - name: uki
+            config: tests/integration/raspberry-pi-uki.toml
+    steps:
+      - uses: defrostediceman/actions/checkout@main
+      - uses: defrostediceman/actions/setup-just@main
+      - uses: defrostediceman/actions/setup-podman@main
+      - name: Build with the repository's action
+        uses: ./
+        with:
+          version: source
+          config: ${{ matrix.config }}
+          boot-test: "false"
+      - run: just raspberry-pi-test "$CONFIG"
+        env:
+          CONFIG: ${{ matrix.config }}
+
   container:
     uses: ./.github/workflows/container.yaml
 

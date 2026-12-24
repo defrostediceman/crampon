@@ -50,7 +50,8 @@ Getting started: [installation](docs/installation.md),
 Building images: [configuration](docs/configuration.md),
 [repositories and kernels](docs/repositories-and-kernels.md),
 [hooks](docs/hooks.md), [boot testing](docs/testing.md),
-[USB drives and physical machines](docs/physical.md).
+[USB drives and physical machines](docs/physical.md),
+[Raspberry Pi](docs/raspberry-pi.md).
 
 Running Crampon: [GitHub Action](docs/github-action.md),
 [container](docs/container.md).

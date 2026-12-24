@@ -123,6 +123,7 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 		KernelArgs:        cfg.KernelArgs(),
 		InitfsFeatures:    cfg.Kernel.InitramfsFeatures,
 		BootUKI:           cfg.BootsUKI(),
+		MBR:               cfg.IsRaspberryPi(),
 		Consoles:          cfg.Consoles(),
 		ConsoleAutologin:  cfg.Boot.ConsoleAutologin,
 		ImportCredentials: cfg.ImportsCredentials(),

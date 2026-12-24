@@ -58,7 +58,7 @@ The output is `disk.<format>`, `uki.efi` for [`uki`](#unified-kernel-images) or
 `image.tar` for [`oci`](#container-images).
 A disk is GPT with a 512 MiB EFI system partition, an ext4 root and GRUB, or a
 [unified kernel image](#boot-loader), at the removable-media path. BIOS is not
-supported.
+supported. [Raspberry Pi](raspberry-pi.md) disks differ.
 
 ## Alpine and kernel
 

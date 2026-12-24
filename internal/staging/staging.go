@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/defrostediceman/crampon/internal/backend"
@@ -254,7 +255,8 @@ func renderGuestScript(c *config.Config) string {
 		}
 	}
 	if !c.IsContainer() {
-		// The hypervisor's shutdown request is an ACPI power button press.
+		// The hypervisor's shutdown request is an ACPI power button press, and
+		// this handles the button of a Raspberry Pi 5 too.
 		b.WriteString("rc-update add acpid default\n")
 	}
 	switch c.Cloud.Init {
@@ -268,6 +270,14 @@ func renderGuestScript(c *config.Config) string {
 		fmt.Fprintf(&b, "sed -i '/^CLOUD=/d' /etc/tiny-cloud.conf\necho CLOUD=%s >> /etc/tiny-cloud.conf\ntiny-cloud --enable\n", cloud)
 	case "cloud-init":
 		b.WriteString("setup-cloud-init\n")
+	}
+	if c.IsRaspberryPi() {
+		// Most models have no hardware clock. swclock starts from the time of the
+		// last shutdown, even where the hardware clock is right.
+		b.WriteString(raspberryPiBoot)
+		if !slices.Contains(c.Services.Boot, "hwclock") {
+			b.WriteString("rc-update del hwclock boot\nrc-update add swclock boot\n")
+		}
 	}
 	for i := range c.Hooks.Build {
 		// The backend kills anything a hook leaves running before it unmounts.
@@ -330,6 +340,37 @@ output_dir="$esp/EFI/BOOT"
 output_name="%s"
 `, c.KernelArgs(), disabled, backend.EFILoader(c.Image.Arch))
 }
+
+// raspberryPiBoot has the Raspberry Pi's firmware start U-Boot. Alpine updates
+// the firmware in /boot itself, but U-Boot only in /usr/share, so an apk commit
+// hook copies it. Alpine's own config.txt, which starts the kernel without
+// U-Boot, is turned off.
+const raspberryPiBoot = `echo disable_trigger=1 > /etc/update-raspberrypi-bootloader.conf
+cat > /boot/config.txt <<'EOF'
+# https://www.raspberrypi.com/documentation/computers/config_txt.html
+arm_64bit=1
+enable_uart=1
+kernel=u-boot.bin
+include usercfg.txt
+EOF
+mkdir -p /etc/apk/commit_hooks.d
+cat > /etc/apk/commit_hooks.d/crampon-u-boot <<'EOF'
+#!/bin/sh
+# Written by Crampon: gives the Raspberry Pi's firmware the installed U-Boot.
+[ "$1" = post-commit ] || exit 0
+new=/usr/share/u-boot/rpi_arm64/u-boot.bin
+if [ ! -e "$new" ] || cmp -s "$new" /boot/u-boot.bin; then
+	exit 0
+fi
+cp "$new" /boot/u-boot.new && sync && mv /boot/u-boot.new /boot/u-boot.bin && exit 0
+rm -f /boot/u-boot.new
+echo "crampon-u-boot: ERROR: /boot still has the old U-Boot" >&2
+exit 1
+EOF
+chmod 0755 /etc/apk/commit_hooks.d/crampon-u-boot
+/etc/apk/commit_hooks.d/crampon-u-boot post-commit
+[ -s /boot/u-boot.bin ] || { echo 'Crampon: no U-Boot for the Raspberry Pi in u-boot-raspberrypi' >&2; exit 1; }
+`
 
 // installList tells Alpine's lbu which files setup-disk copies to a disk it
 // installs to, beyond the changed files of /etc it knows of. It installs the

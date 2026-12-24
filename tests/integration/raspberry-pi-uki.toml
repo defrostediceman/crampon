@@ -1,0 +1,10 @@
+# Integration test configuration: raspberry-pi.toml, booting a unified kernel
+# image instead of GRUB.
+extends = "raspberry-pi.toml"
+
+[image]
+name = "crampon-raspberry-pi-uki"
+output_dir = "../../dist/crampon-raspberry-pi-uki"
+
+[boot]
+loader = "uki"

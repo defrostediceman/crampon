@@ -1,0 +1,26 @@
+# An SD card for 64-bit Raspberry Pis: see docs/raspberry-pi.md. It logs root in
+# at the screen, so anyone at the Raspberry Pi has a root shell.
+schema_version = 1
+
+[image]
+name = "raspberry-pi"
+output_dir = "../dist/raspberry-pi"
+arch = "aarch64"
+format = "raw"
+
+[alpine]
+branch = "v3.25"
+repositories = ["main", "community"]
+
+[kernel]
+flavour = "rpi"
+
+[boot]
+console_autologin = true
+
+[system]
+physical = true
+grow_root = true
+
+[services]
+default = ["ntpd"] # most models have no clock that runs while they are off
