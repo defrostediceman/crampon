@@ -27,6 +27,12 @@ name = "operator"
 uid = 1000
 authorized_keys_files = ["assets/operator.pub"]
 
+[[users]]
+name = "keeper"
+uid = 1001
+home = "/data/keeper"
+authorized_keys_files = ["assets/operator.pub"]
+
 [[files]]
 source = "assets/install.sh"
 destination = "/etc/local.d/install.start"

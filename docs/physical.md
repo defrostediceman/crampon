@@ -71,34 +71,54 @@ setup-disk -m sys /dev/nvme0n1
 Run without arguments, it lists the disks and asks. It needs a network
 connection, since it downloads the packages again.
 
-A wired connection works by itself. For Wi-Fi, add `wpa_supplicant` to
-`alpine.packages`, and run `setup-interfaces` on the machine.
+By default the first wired port, `eth0`, uses
+[DHCP](configuration.md#networking). For another port, or for Wi-Fi with
+`wpa_supplicant` in `alpine.packages`, run `setup-interfaces` on the machine.
 
 The new system gets:
 
 - the same packages, plus firmware for the machine's hardware;
 - `/etc`, `/home`, `/root`, `/opt`, `/srv`, `/usr/local` and `/var` (without
-  caches and logs), and every file from `[[files]]`, with the changes you made;
+  caches and logs), with the changes you made;
+- the home directories and files the configuration puts elsewhere;
 - its own SSH host keys and machine ID.
 
 Files that a build hook put elsewhere are not copied, unless you add their
 paths with `lbu include`.
 
-First-boot scripts do not run again. Console autologin is copied too: to end
-it, set a password with `passwd` and give `tty1` back to
-`/sbin/getty 38400 tty1` in `/etc/inittab`.
+First-boot scripts do not run again.
+
+Afterwards, shut down and **unplug the drive**, or the machine may start from
+it again. If you keep using the drive with that machine, first remove the swap
+line that `setup-disk` added to the drive's own `/etc/fstab`: it names the
+machine's disk.
+
+### End console autologin
+
+`boot.console_autologin` is copied too. On the installed system, set a password
+for root, and make each console ask for it from the next boot:
+
+```sh
+passwd
+sed -i 's|^::respawn:/usr/libexec/crampon/getty \(.*\)|\1::respawn:/sbin/getty -L 0 \1 vt100|' /etc/inittab
+```
 
 ### Encrypt the disk
 
-`-e` encrypts the root file system with LUKS. It asks for a passphrase, and so
-does every boot:
+`-e -L` encrypts the root file system and swap with LUKS. It asks for a
+passphrase, and so does every boot:
 
 ```sh
-setup-disk -e -m sys /dev/nvme0n1
+setup-disk -e -L -m sys /dev/nvme0n1
 ```
 
-Each installation has its own encryption key. The EFI system partition, which
-holds the kernel and initramfs, is not encrypted; Secure Boot protects it.
+- Keep `-L`, or add `-s 0` for no swap: with `-e` alone, swap is a separate
+  partition that is **not encrypted**.
+- Each installation has its own encryption key.
+- The EFI system partition, which holds the kernel and initramfs, is not
+  encrypted. Someone with the machine in their hands could replace them to
+  learn the passphrase. A [signed UKI](#with-a-uki), on firmware that enforces
+  Secure Boot, makes that much harder.
 
 ### With a UKI
 
@@ -110,7 +130,7 @@ BOOTLOADER=none setup-disk -m sys /dev/nvme0n1
 ```
 
 The new disk gets its own UKI, signed if the image has a key, with or without
-`-e`.
+encryption.
 
 For [Secure Boot](configuration.md#secure-boot), add the certificate to the
 signature database (`db`) in the machine's firmware settings. Most take it in

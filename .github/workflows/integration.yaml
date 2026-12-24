@@ -107,10 +107,8 @@ jobs:
         include:
           - name: grub
             config: tests/integration/physical.toml
-            encrypt: ""
-          - name: secure boot & luks
+          - name: secure boot
             config: tests/integration/physical-secure-boot.toml
-            encrypt: "yes"
     steps:
       - uses: defrostediceman/actions/checkout@main
       - uses: defrostediceman/actions/setup-just@main
@@ -122,10 +120,12 @@ jobs:
           version: source
           config: ${{ matrix.config }}
           boot-test: "false"
-      - run: just install-test "$CONFIG" "$ENCRYPT"
+      - run: just install-test "$CONFIG"
         env:
           CONFIG: ${{ matrix.config }}
-          ENCRYPT: ${{ matrix.encrypt }}
+      - run: just install-test "$CONFIG" "-e -L"
+        env:
+          CONFIG: ${{ matrix.config }}
 
   container:
     uses: ./.github/workflows/container.yaml

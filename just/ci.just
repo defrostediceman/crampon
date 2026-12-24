@@ -77,20 +77,20 @@ test-keys:
     openssl req -x509 -newkey rsa:2048 -noenc -days 3650 -subj "/CN=crampon integration test" \
         -keyout secure-boot.key -out secure-boot.crt
 
-[doc("Boot CONFIG's image as a USB drive, install it to a blank disk with setup-disk & boot that")]
+[doc("Boot CONFIG's image as a USB drive, install it to a blank disk with setup-disk OPTIONS & boot that")]
 [group('ci')]
 [positional-arguments]
-install-test config="tests/integration/physical.toml" encrypt="": vm-container
+install-test config="tests/integration/physical.toml" options="": vm-container
     #!/usr/bin/env bash
     set -euo pipefail
     cd {{ quote(root) }}
-    config=$1 encrypt=$2
+    config=$1 options=$2
     crampon=$(command -v crampon || echo dist/crampon)
     output=$("$crampon" validate "$config" | sed -n 's/^output: //p')
     work=$(mktemp -d "$PWD/dist/install-test.XXXXXX")
     trap 'rm -rf -- "$work"' EXIT # after a failure, install-vm.sh has printed the log
     cp --sparse=always "$output/disk.raw" "$work/usb.raw"
-    truncate -s 6G "$work/target.raw"
+    truncate -s 12G "$work/target.raw"
     certificate=$(jq -r '.image.secure_boot_certificate // empty' "$output/manifest.json")
     if [[ $certificate ]]; then
         echo "$certificate" > "$work/db.crt"
@@ -102,7 +102,7 @@ install-test config="tests/integration/physical.toml" encrypt="": vm-container
     fi
     devices=(); [[ ! -r /dev/kvm ]] || devices+=(--device /dev/kvm)
     timeout 900 {{ runtime }} run --rm "${devices[@]}" -v "$work:/work:z" -v "$PWD/tests/integration/assets:/assets:ro,z" \
-        {{ vm_image }} sh /assets/install-vm.sh "$encrypt"
+        {{ vm_image }} sh /assets/install-vm.sh "$options"
 
 # A pull request's workflow under act, on this host, with the shared recipe:
 # JOB is all, list or a job's name. Nothing in PR validation changes the host;

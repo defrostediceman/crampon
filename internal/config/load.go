@@ -804,9 +804,9 @@ func (c *Config) bootLoader() string {
 // KernelArgs returns the kernel command line after root=UUID=...: the root
 // file system's type, the initramfs modules to load and the consoles. The
 // last console the VM has becomes /dev/console: hvc0 under vmspawn, otherwise
-// the serial port, and on a physical machine the screen. A UKI has no root= and no Alpine initramfs to load modules.
-// The initramfs of Alpine 3.23 and 3.24 cannot mount the root file system
-// without its type.
+// the serial port, and on a physical machine the screen. A UKI has no root=
+// and no Alpine initramfs to load modules. The initramfs of Alpine 3.23 and
+// 3.24 cannot mount the root file system without its type.
 func (c *Config) KernelArgs() string {
 	var args []string
 	if !c.IsUKI() {

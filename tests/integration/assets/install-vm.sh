@@ -1,10 +1,11 @@
 #!/bin/sh
 # In the QEMU container of `just install-test`: boot /work/usb.raw as a USB
 # drive beside a blank NVMe disk, then the disk alone. install.sh in the guest
-# does the rest. With /work/vars.fd, the firmware enforces Secure Boot with it. With $1, the disk is encrypted, and this types the passphrase
-# at the machine's USB keyboard and serial port, whichever asks for it.
+# does the rest. With /work/vars.fd, the firmware enforces Secure Boot. $1 holds
+# setup-disk options that encrypt the disk, if any: this then types the
+# passphrase at the machine's USB keyboard and serial port.
 set -eu
-encrypt=$1 accel=tcg cpu=max
+options=$1 accel=tcg cpu=max
 [ ! -r /dev/kvm ] || { accel=kvm cpu=host; }
 vars=/usr/share/qemu/edk2-i386-vars.fd code=/usr/share/qemu/edk2-x86_64-code.fd secure=
 if [ -e /work/vars.fd ]; then
@@ -27,7 +28,7 @@ boot() { # NAME WANTED QEMU-ARGUMENTS...
 		-device qemu-xhci -device usb-kbd -device virtio-rng-pci \
 		-drive if=none,id=disk,format=raw,file=/work/target.raw -device nvme,drive=disk,serial=disk \
 		-netdev user,id=net -device e1000e,netdev=net \
-		${encrypt:+-fw_cfg name=opt/crampon/encrypt,string=$encrypt} "$@" &
+		${options:+-fw_cfg "name=opt/crampon/options,string=$options"} "$@" &
 	qemu=$!
 	exec 3> /tmp/serial.in 4> /tmp/monitor.in
 	n=0
@@ -36,7 +37,7 @@ boot() { # NAME WANTED QEMU-ARGUMENTS...
 		[ $n -lt 300 ] || { echo "$name: timed out"; kill $qemu; }
 		# From when the kernel starts, as GRUB would take the keys, until
 		# install.sh lists the mounts.
-		if [ "$name" = disk ] && [ -n "$encrypt" ] && [ $((n % 8)) = 0 ] &&
+		if [ "$name" = disk ] && [ -n "$options" ] && [ $((n % 8)) = 0 ] &&
 			grep -aoE "Loading initial ramdisk|Linux version| on / type" "$log" | tail -n 1 | grep -q "^L"; then
 			for key in c r a m p o n ret; do echo "sendkey $key" >&4; sleep 0.1; done
 			! grep -q "passphrase" "$log" || echo crampon >&3

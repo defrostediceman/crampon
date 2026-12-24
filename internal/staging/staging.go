@@ -186,6 +186,8 @@ func renderGuestScript(c *config.Config) string {
 		password := rand.Text()
 		// busybox adduser -G also lists the user as a member of its own
 		// primary group; delgroup removes only that redundant membership.
+		// It does not make the home's parent directory either.
+		fmt.Fprintf(&b, "mkdir -p %s\n", sh(filepath.Dir(u.Home)))
 		fmt.Fprintf(&b, "addgroup -g %d %s\nadduser -D -u %d -G %s -h %s -s %s %s\ndelgroup %s %s\nprintf '%%s:%%s\\n' %s %s | chpasswd\n", u.GID, sh(u.Name), u.UID, sh(u.Name), sh(u.Home), sh(u.Shell), sh(u.Name), sh(u.Name), sh(u.Name), sh(u.Name), sh(password))
 		for _, dir := range homeDirs(c, u) {
 			fmt.Fprintf(&b, "chown %d:%d %s\n", u.UID, u.GID, sh(dir))
@@ -313,12 +315,12 @@ func hookConfig(c *config.Config) string {
 # It reads the root and EFI system partitions from /etc/fstab, so it also holds
 # on a disk that setup-disk installs to.
 root=$(awk '$1 !~ /^#/ && $2 == "/" { print $1; exit }' /etc/fstab)
-esp=$(awk '$1 !~ /^#/ && $3 == "vfat" { print $2; exit }' /etc/fstab)
+esp=$(awk '$1 !~ /^#/ && $2 ~ "^/boot(/efi)?$" && $3 == "vfat" { print $2; exit }' /etc/fstab)
 cmdline="root=$root %s"
-# An encrypted root is unlocked first.
-device=$(findfs "$root" 2>/dev/null || echo "$root")
-if luks=$(cryptsetup status "$device" 2>/dev/null); then
-	luks=$(echo "$luks" | awk '$1 == "device:" { print $2 }')
+# An encrypted partition, with the root file system or its LVM volume group, is
+# unlocked first: setup-disk names it root.
+luks=$(cryptsetup status root 2>/dev/null | awk '$1 == "device:" { print $2 }' || true)
+if [ -n "$luks" ]; then
 	cmdline="cryptroot=UUID=$(cryptsetup luksUUID "$luks") cryptdm=root $cmdline"
 fi
 signing_cert="/etc/uefi-keys/db.crt"
@@ -338,7 +340,10 @@ func installList(c *config.Config) string {
 		"+home", "+root", "+opt", "+srv", "+usr/local", "+usr/libexec/crampon", "+var",
 		"-var/cache", "-var/log", "-var/tmp", "-var/lib/apk",
 		// each machine has its own
-		"-etc/ssh/ssh_host_*", "-etc/machine-id", "-var/lib/dhcpcd", "-var/lib/seedrng", "-var/lib/misc/random-seed",
+		"-etc/ssh/ssh_host_*", "-etc/dropbear/dropbear_*_host_key*", "-etc/machine-id", "-var/lib/dhcpcd", "-var/lib/seedrng", "-var/lib/misc/random-seed",
+	}
+	for _, u := range c.Users {
+		rules = append(rules, "+"+strings.TrimPrefix(u.Home, "/"))
 	}
 	for _, f := range c.Files {
 		rules = append(rules, "+"+strings.TrimPrefix(f.Destination, "/"))
