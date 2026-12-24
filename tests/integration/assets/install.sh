@@ -9,7 +9,9 @@ if [ -b /dev/sda ]; then
 	echo changed-live > /home/operator/note
 	chown operator:operator /home/operator/note
 	sha256sum /etc/ssh/ssh_host_ed25519_key.pub > /home/operator/host-key
-	if [ -e /etc/kernel-hooks.d/secureboot.conf ]; then export BOOTLOADER=none; fi
+	# setup-disk of Alpine 3.24 takes the serial console from its own terminal,
+	# which is socat's here
+	if [ -e /etc/kernel-hooks.d/secureboot.conf ]; then export BOOTLOADER=none; else export KERNELOPTS="quiet console=ttyS0,115200"; fi
 	export ERASE_DISKS=/dev/nvme0n1
 	if [ -n "$options" ]; then
 		# it asks for the passphrase on a terminal, more than once
