@@ -61,7 +61,7 @@ machines, or a unified kernel image with
 - The disk has an MBR partition table, which every model can read.
 - The firmware's settings, such as overlays, go in `/boot/usercfg.txt`. Write it
   in a [build hook](hooks.md) or on the Raspberry Pi. A few, such as `gpu_mem`,
-  work only in `/boot/config.txt`: keep its `kernel` line.
+  work only in `/boot/config.txt`: keep its `kernel` line, or the build fails.
 - `/boot/cmdline.txt` has no effect: the kernel's command line comes from GRUB or
   the UKI.
 - [Secure Boot](configuration.md#secure-boot) is refused: nothing would check

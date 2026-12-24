@@ -286,6 +286,9 @@ func renderGuestScript(c *config.Config) string {
 		// The backend kills anything a hook leaves running before it unmounts.
 		fmt.Fprintf(&b, "timeout -k 5 %d /bin/sh /mnt/build-%03d.sh || { echo 'Crampon: build hook %d failed or timed out' >&2; exit 1; }\n", c.Hooks.TimeoutSeconds, i, i)
 	}
+	if c.IsRaspberryPi() {
+		b.WriteString("k=/boot/$(sed -n 's/^kernel=//p' /boot/config.txt | tail -n 1)\n[ -f \"$k\" ] && [ -s \"$k\" ] || { echo 'Crampon: /boot/config.txt needs a kernel= line that names U-Boot in /boot' >&2; exit 1; }\n")
+	}
 	b.WriteString(renderResolvConf(c))
 	// As in Alpine's own cloud and container images, root has no empty
 	// password: it is locked unless a build hook set one. Console autologin
@@ -369,7 +372,6 @@ exit 1
 EOF
 chmod 0755 /etc/apk/commit_hooks.d/crampon-u-boot
 /etc/apk/commit_hooks.d/crampon-u-boot post-commit
-[ -s /boot/u-boot.bin ] || { echo 'Crampon: no U-Boot for the Raspberry Pi in u-boot-raspberrypi' >&2; exit 1; }
 `
 
 // installList tells Alpine's lbu which files setup-disk copies to a disk it

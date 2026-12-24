@@ -266,6 +266,8 @@ func validate(c *Config) error {
 		add("image.size: must be a multiple of 512 bytes")
 	} else if c.Image.Format == "vhd" && n%(1<<20) != 0 {
 		add("image.size: a vhd image must be a multiple of 1MiB")
+	} else if c.IsRaspberryPi() && n > 2<<40 {
+		add("image.size: must be at most 2TiB, all an MBR can hold, with kernel.flavour = \"rpi\"")
 	}
 	if c.Alpine.Branch != "latest-stable" && c.Alpine.Branch != "edge" && !branchRE.MatchString(c.Alpine.Branch) {
 		add("alpine.branch: expected v<major>.<minor>, latest-stable, or edge")

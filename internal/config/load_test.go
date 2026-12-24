@@ -438,6 +438,7 @@ func TestRaspberryPi(t *testing.T) {
 	}
 	for want, body := range map[string]string{
 		"image.arch":          strings.Replace(pi, `arch = "aarch64"`, `arch = "x86_64"`, 1),
+		"image.size":          strings.Replace(pi, `arch = "aarch64"`, "arch = \"aarch64\"\nsize = \"2049GiB\"", 1),
 		"system.physical":     strings.Replace(pi, "physical = true", "physical = false", 1),
 		"boot.serial_console": strings.Replace(pi, "[boot]", "[boot]\nserial_console = true", 1),
 		"boot.secure_boot":    strings.Replace(pi, "[boot]", "[boot]\nloader = \"uki\"\nsecure_boot = { key = \"db.key\", certificate = \"db.crt\" }", 1),
