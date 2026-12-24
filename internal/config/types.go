@@ -67,6 +67,9 @@ type System struct {
 	// GrowRoot grows the root partition and file system to fill the disk at
 	// every boot.
 	GrowRoot bool `toml:"grow_root" json:"grow_root"`
+	// Physical makes a disk image for real hardware, such as a USB drive that
+	// Alpine's setup-disk can install from.
+	Physical bool `toml:"physical" json:"physical"`
 	// ImportCredentials imports the systemd credentials a hypervisor passes
 	// in SMBIOS (systemd-vmspawn, spawnah) at every boot; on by default for
 	// disk images.

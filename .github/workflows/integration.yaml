@@ -97,6 +97,36 @@ jobs:
           boot-cidata: ${{ matrix.cidata }}
           boot-timeout: "900"
 
+  install:
+    name: install from usb (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: grub
+            config: tests/integration/physical.toml
+          - name: secure boot
+            config: tests/integration/physical-secure-boot.toml
+    steps:
+      - uses: defrostediceman/actions/checkout@main
+      - uses: defrostediceman/actions/setup-just@main
+      - uses: defrostediceman/actions/setup-podman@main
+      - run: just test-keys
+      - name: Build with the repository's action
+        uses: ./
+        with:
+          version: source
+          config: ${{ matrix.config }}
+          boot-test: "false"
+      - run: just install-test "$CONFIG"
+        env:
+          CONFIG: ${{ matrix.config }}
+      - run: just install-test "$CONFIG" "-e -L"
+        env:
+          CONFIG: ${{ matrix.config }}
+
   container:
     uses: ./.github/workflows/container.yaml
 

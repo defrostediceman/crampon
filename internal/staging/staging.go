@@ -186,6 +186,8 @@ func renderGuestScript(c *config.Config) string {
 		password := rand.Text()
 		// busybox adduser -G also lists the user as a member of its own
 		// primary group; delgroup removes only that redundant membership.
+		// It does not make the home's parent directory either.
+		fmt.Fprintf(&b, "mkdir -p %s\n", sh(filepath.Dir(u.Home)))
 		fmt.Fprintf(&b, "addgroup -g %d %s\nadduser -D -u %d -G %s -h %s -s %s %s\ndelgroup %s %s\nprintf '%%s:%%s\\n' %s %s | chpasswd\n", u.GID, sh(u.Name), u.UID, sh(u.Name), sh(u.Home), sh(u.Shell), sh(u.Name), sh(u.Name), sh(u.Name), sh(u.Name), sh(password))
 		for _, dir := range homeDirs(c, u) {
 			fmt.Fprintf(&b, "chown %d:%d %s\n", u.UID, u.GID, sh(dir))
@@ -287,19 +289,22 @@ func renderGuestScript(c *config.Config) string {
 	case c.BootsUKI():
 		// The backend runs the hook with this, as Alpine does in the running
 		// guest on kernel upgrades.
-		fmt.Fprintf(&b, "cat > /etc/kernel-hooks.d/secureboot.conf <<EOF\n%sEOF\n", hookConfig(c))
+		fmt.Fprintf(&b, "cat > /etc/kernel-hooks.d/secureboot.conf <<'EOF'\n%sEOF\n", hookConfig(c))
 	case c.HasDisk():
 		// The backend installs GRUB with the same command line; grub-mkconfig
 		// in the running guest reads it from /etc/default/grub on kernel
 		// upgrades.
 		fmt.Fprintf(&b, "printf 'GRUB_TIMEOUT=1\\nGRUB_DISABLE_OS_PROBER=true\\nGRUB_CMDLINE_LINUX_DEFAULT=\"root=UUID=%%s %s\"\\n' \"$root_uuid\" > /etc/default/grub\n", c.KernelArgs())
 	}
+	if c.System.Physical {
+		b.WriteString(installList(c))
+	}
 	b.WriteString("echo 'Crampon: recording guest metadata'\napk --no-network --repositories-file /dev/null info -v > /mnt/packages.txt\n" + providedScript(c) + "uname_kernel=$(ls /lib/modules 2>/dev/null | head -n1)\nprintf '{\"kernel_release\":\"%s\",\"root_uuid\":\"%s\"}\\n' \"$uname_kernel\" \"$root_uuid\" > /mnt/guest-report.json\nrm -f /etc/ssh/ssh_host_* /var/lib/dhcpcd/*.lease /var/lib/misc/random-seed\n")
 	return b.String()
 }
 
 // hookConfig configures Alpine's secureboot-hook to write the UKI where the
-// firmware looks for a disk's boot loader. $root_uuid is the guest script's.
+// firmware looks for a disk's boot loader.
 func hookConfig(c *config.Config) string {
 	disabled := "yes"
 	if c.Signed() {
@@ -307,13 +312,43 @@ func hookConfig(c *config.Config) string {
 	}
 	return fmt.Sprintf(`# Written by Crampon. Alpine rebuilds the unified kernel image with this on
 # every kernel upgrade; see /usr/share/kernel-hooks.d/secureboot.hook.
-cmdline="root=UUID=$root_uuid %s"
+# It reads the root and EFI system partitions from /etc/fstab, so it also holds
+# on a disk that setup-disk installs to.
+root=$(awk '$1 !~ /^#/ && $2 == "/" { print $1; exit }' /etc/fstab)
+esp=$(awk '$1 !~ /^#/ && $2 ~ "^/boot(/efi)?$" && $3 == "vfat" { print $2; exit }' /etc/fstab)
+cmdline="root=$root %s"
+# An encrypted partition, with the root file system or its LVM volume group, is
+# unlocked first: setup-disk names it root.
+luks=$(cryptsetup status root 2>/dev/null | awk '$1 == "device:" { print $2 }' || true)
+if [ -n "$luks" ]; then
+	cmdline="cryptroot=UUID=$(cryptsetup luksUUID "$luks") cryptdm=root $cmdline"
+fi
 signing_cert="/etc/uefi-keys/db.crt"
 signing_key="/etc/uefi-keys/db.key"
 signing_disabled=%s
-output_dir="%s"
+output_dir="$esp/EFI/BOOT"
 output_name="%s"
-`, c.KernelArgs(), disabled, "/"+backend.EFIBootDir, backend.EFILoader(c.Image.Arch))
+`, c.KernelArgs(), disabled, backend.EFILoader(c.Image.Arch))
+}
+
+// installList tells Alpine's lbu which files setup-disk copies to a disk it
+// installs to, beyond the changed files of /etc it knows of. It installs the
+// packages afresh.
+func installList(c *config.Config) string {
+	rules := []string{
+		"+etc/init.d", // Alpine's own rules take only its links
+		"+home", "+root", "+opt", "+srv", "+usr/local", "+usr/libexec/crampon", "+var",
+		"-var/cache", "-var/log", "-var/tmp", "-var/lib/apk",
+		// each machine has its own
+		"-etc/ssh/ssh_host_*", "-etc/dropbear/dropbear_*_host_key*", "-etc/machine-id", "-var/lib/dhcpcd", "-var/lib/seedrng", "-var/lib/misc/random-seed",
+	}
+	for _, u := range c.Users {
+		rules = append(rules, "+"+strings.TrimPrefix(u.Home, "/"))
+	}
+	for _, f := range c.Files {
+		rules = append(rules, "+"+strings.TrimPrefix(f.Destination, "/"))
+	}
+	return "mkdir -p /etc/apk/protected_paths.d\ncat >> /etc/apk/protected_paths.d/lbu.list <<'EOF'\n" + strings.Join(rules, "\n") + "\nEOF\n"
 }
 
 // homeDirs returns the user's home and every directory the skeleton creates
@@ -493,6 +528,11 @@ start() {
 	# The device mounted at /, by its device number: a UUID could also
 	# match another attached copy of the image.
 	sys=$(readlink -f "/sys/dev/block/$(mountpoint -d /)")
+	# Encrypted by setup-disk, which made it fill the disk.
+	if [ -d "$sys/dm" ]; then
+		eend 0
+		return 0
+	fi
 	name=$(basename "$sys")
 	root=/dev/$name
 	if [ ! -r "$sys/partition" ] || [ ! -b "$root" ]; then

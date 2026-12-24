@@ -31,7 +31,6 @@ func TestFactsMatchUpstream(t *testing.T) {
 		"GPT ESP bootable":                         ",bootable'",
 		"GPT system partition":                     "'name=system,type=L'",
 		"fstab root entry":                         "UUID=$root_uuid / $ROOTFS " + fstabRootOptions + " 0 1",
-		"fstab ESP entry":                          "LABEL=" + espLabel + " /boot vfat",
 		"fstab ESP options":                        fstabESPOptions,
 		"resolv.conf mark":                         `RESOLVCONF_MARK="### created by $PROGNAME ###"`,
 		"default nameservers":                      squash.ReplaceAllString(strings.TrimSpace(defaultResolvConf), " "),

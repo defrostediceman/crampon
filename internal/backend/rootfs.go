@@ -32,6 +32,7 @@ type builder struct {
 	root           *os.Root // every write into the image goes through this
 	log            io.Writer
 	rootUUID       string
+	espUUID        string // a FAT volume ID, XXXX-XXXX
 	tools          string // the tools root, once installed
 	ownershipTools string
 	targetTools    string
@@ -95,6 +96,11 @@ func build(ctx context.Context, o *Options, log io.Writer) (err error) {
 	if b.rootUUID, err = newUUID(); err != nil {
 		return err
 	}
+	var volume [4]byte
+	if _, err := rand.Read(volume[:]); err != nil {
+		return err
+	}
+	b.espUUID = fmt.Sprintf("%X-%X", volume[:2], volume[2:])
 	// A container image (o.Container) is the root file system alone: it has
 	// only the steps for every image. A machine also gets the image tools, a
 	// kernel and VM configuration such as fstab and OpenRC base services: a
@@ -467,8 +473,8 @@ func (b *builder) configureSystem() error {
 	fstab := "# <fs>\t\t<mountpoint>\t<type>\t<opts>\t\t<dump/pass>\n"
 	// A UKI's root is its initramfs, and it has no EFI system partition.
 	if b.o.Format != FormatUKI {
-		fstab += fmt.Sprintf("UUID=%s\t/\t\t%s\t%s\t0 1\nLABEL=%s\t/boot\t\tvfat\t%s\t0 2\n",
-			b.rootUUID, rootfsType, fstabRootOptions, espLabel, fstabESPOptions)
+		fstab += fmt.Sprintf("UUID=%s\t/\t\t%s\t%s\t0 1\nUUID=%s\t/boot\t\tvfat\t%s\t0 2\n",
+			b.rootUUID, rootfsType, fstabRootOptions, b.espUUID, fstabESPOptions)
 	}
 	if err := b.writeFile("etc/fstab", []byte(fstab), 0o644); err != nil {
 		return err

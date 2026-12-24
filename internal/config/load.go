@@ -127,7 +127,7 @@ func applyDefaults(c *Config) {
 		c.Cloud.Init = "none"
 	}
 	if c.System.ImportCredentials == nil {
-		v := !c.IsContainer()
+		v := !c.IsContainer() && !c.System.Physical // which has no hypervisor
 		c.System.ImportCredentials = &v
 	}
 	if c.IsContainer() {
@@ -146,6 +146,10 @@ func applyDefaults(c *Config) {
 	}
 	if c.Image.Size == "" {
 		c.Image.Size = "2GiB"
+		if c.System.Physical {
+			// firmware for every device is most of a gigabyte
+			c.Image.Size = "4GiB"
+		}
 	}
 	if c.Image.Arch == "" {
 		c.Image.Arch = "x86_64"
@@ -158,15 +162,21 @@ func applyDefaults(c *Config) {
 	}
 	if c.Kernel.Flavour == "" {
 		c.Kernel.Flavour = "virt"
+		if c.System.Physical {
+			c.Kernel.Flavour = "lts"
+		}
 	}
 	if c.Kernel.Version == "" {
 		c.Kernel.Version = "latest"
 	}
 	if c.Kernel.InitramfsFeatures == nil {
 		c.Kernel.InitramfsFeatures = []string{"scsi", "virtio"}
+		if c.System.Physical {
+			c.Kernel.InitramfsFeatures = []string{"ata", "mmc", "nvme", "scsi", "usb", "virtio"}
+		}
 	}
 	if c.Boot.SerialConsole == nil {
-		v := !c.IsContainer()
+		v := !c.IsContainer() && !c.System.Physical
 		c.Boot.SerialConsole = &v
 	}
 	// Only the virt kernel builds the virtio console in.
@@ -293,6 +303,9 @@ func validate(c *Config) error {
 		add("boot.loader: must be %s for image.format = %q", want, c.Image.Format)
 	}
 	validateSecureBoot(c, add)
+	if c.System.Physical && !c.HasDisk() {
+		add("system.physical: only for disk images")
+	}
 	if c.IsUKI() && c.System.GrowRoot {
 		add("system.grow_root: a uki image has no disk")
 	}
@@ -759,8 +772,12 @@ var serialPorts = map[string]string{"x86_64": "ttyS0", "aarch64": "ttyAMA0"}
 // virtioConsole is the first virtio console's device.
 const virtioConsole = "hvc0"
 
-// Consoles returns the console devices that get a getty: the serial port
-// and then the virtio console, as enabled.
+// screen is the first virtual terminal, on a physical machine's display.
+const screen = "tty1"
+
+// Consoles returns the console devices that get Crampon's getty: the serial
+// port and then the virtio console, as enabled, and the screen of a physical
+// machine that logs root in. Alpine's own getty is on the screen otherwise.
 func (c *Config) Consoles() []string {
 	var out []string
 	if isOn(c.Boot.SerialConsole) {
@@ -768,6 +785,9 @@ func (c *Config) Consoles() []string {
 	}
 	if isOn(c.Boot.VirtioConsole) {
 		out = append(out, virtioConsole)
+	}
+	if c.System.Physical && c.Boot.ConsoleAutologin {
+		out = append(out, screen)
 	}
 	return out
 }
@@ -784,20 +804,25 @@ func (c *Config) bootLoader() string {
 // KernelArgs returns the kernel command line after root=UUID=...: the root
 // file system's type, the initramfs modules to load and the consoles. The
 // last console the VM has becomes /dev/console: hvc0 under vmspawn, otherwise
-// the serial port. A UKI has no root= and no Alpine initramfs to load modules.
-// The initramfs of Alpine 3.23 and 3.24 cannot mount the root file system
-// without its type.
+// the serial port, and on a physical machine the screen. A UKI has no root=
+// and no Alpine initramfs to load modules. The initramfs of Alpine 3.23 and
+// 3.24 cannot mount the root file system without its type.
 func (c *Config) KernelArgs() string {
 	var args []string
 	if !c.IsUKI() {
 		args = append(args, "rootfstype=ext4", "modules="+strings.Join(c.Kernel.InitramfsFeatures, ","))
 	}
 	for _, port := range c.Consoles() {
-		if port == virtioConsole {
+		switch port {
+		case screen: // below
+		case virtioConsole:
 			args = append(args, "console="+port)
-		} else {
+		default:
 			args = append(args, "console="+port+",115200")
 		}
+	}
+	if c.System.Physical {
+		args = append(args, "console=tty0")
 	}
 	return strings.Join(args, " ")
 }
@@ -822,6 +847,9 @@ func (c *Config) EffectivePackages() []string {
 		add("secureboot-hook", "systemd-efistub")
 	} else if c.HasDisk() {
 		add("grub", "grub-efi")
+	}
+	if c.System.Physical && !slices.ContainsFunc(out, func(p string) bool { return strings.HasPrefix(p, "linux-firmware") }) {
+		add("linux-firmware")
 	}
 	if c.System.GrowRoot {
 		add("cloud-utils-growpart", "e2fsprogs-extra")

@@ -34,6 +34,7 @@ Inline file contents, keys and hook environments are not logged.
 
 ## Not supported
 
-BIOS, disk encryption, custom partitions, physical devices and
-third-party repository keys. For cross-architecture builds, the host's QEMU
+BIOS, custom partitions and third-party repository keys. Crampon does not
+encrypt disks itself, but `setup-disk` can when it
+[installs an image](physical.md#encrypt-the-disk). For cross-architecture builds, the host's QEMU
 user-mode emulator is part of the trusted host.

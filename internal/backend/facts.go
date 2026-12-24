@@ -17,7 +17,8 @@ const (
 	ext4Label    = "root"
 	ext4Features = "^64bit"
 	ext4Extended = "nodiscard"
-	// fstab mounts the EFI system partition by this label.
+	// Upstream's fstab mounts the EFI system partition by this label. Crampon's
+	// uses its volume ID, as a machine may have another disk with the label.
 	espLabel = "EFI"
 
 	fstabRootOptions = "relatime"

@@ -34,6 +34,19 @@ runs rootless or as root, and in the container image.
 | `--set table.key=value` | none | The overrides the image was built with. |
 | `--no-cache` | off | Do not use the [package cache](installation.md#package-cache). |
 
+## USB drives
+
+From a checkout, `just install-test` boots an image for
+[physical machines](physical.md) as a USB drive, installs it to a blank NVMe
+disk with `setup-disk`, and boots that disk alone. A second argument holds
+`setup-disk` options that encrypt the disk:
+
+```sh
+just test-keys   # for the Secure Boot configuration
+crampon build tests/integration/physical-secure-boot.toml
+just install-test tests/integration/physical-secure-boot.toml "-e -L"
+```
+
 ## Interactive console
 
 From a checkout, `just vm` boots a qcow2 image in Podman with its serial

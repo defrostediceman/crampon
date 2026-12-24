@@ -1,0 +1,20 @@
+# A USB drive that boots real machines, and that Alpine's setup-disk can install
+# to their disks: see docs/physical.md. It logs root in at the screen, so
+# anyone at the machine has a root shell.
+schema_version = 1
+
+[image]
+name = "usb"
+output_dir = "../dist/usb"
+format = "raw"
+
+[alpine]
+branch = "v3.25"
+repositories = ["main", "community"]
+
+[boot]
+console_autologin = true
+
+[system]
+physical = true
+grow_root = true

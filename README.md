@@ -31,6 +31,8 @@ default = ["nginx"]
 - Nothing is mounted on the host. Builds run in private namespaces, rootless
   where the host allows it.
 - x86_64 and aarch64, natively or cross-built.
+- Secure Boot with your own key, and USB drives that install to a machine's
+  disk, encrypted if you like.
 - Users, SSH keys, files, networking, services, build and first-boot hooks,
   root growth, cloud-init or tiny-cloud, systemd-vmspawn credentials.
 - Each image comes with a `manifest.json` recording how it was built.
@@ -47,7 +49,8 @@ Getting started: [installation](docs/installation.md),
 
 Building images: [configuration](docs/configuration.md),
 [repositories and kernels](docs/repositories-and-kernels.md),
-[hooks](docs/hooks.md), [boot testing](docs/testing.md).
+[hooks](docs/hooks.md), [boot testing](docs/testing.md),
+[USB drives and physical machines](docs/physical.md).
 
 Running Crampon: [GitHub Action](docs/github-action.md),
 [container](docs/container.md).

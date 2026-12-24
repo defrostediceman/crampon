@@ -1,0 +1,53 @@
+# Integration test configuration: a USB drive that installs itself to the
+# machine's disk with Alpine's setup-disk (`just install-test`).
+schema_version = 1
+
+[image]
+name = "crampon-physical"
+output_dir = "../../dist/crampon-physical"
+format = "raw"
+
+[alpine]
+branch = "v3.25"
+repositories = ["main", "community"]
+packages = ["socat"] # types the passphrase
+
+[boot]
+serial_console = true
+
+[system]
+physical = true
+grow_root = true
+
+[ssh]
+enabled = true
+
+[[users]]
+name = "operator"
+uid = 1000
+authorized_keys_files = ["assets/operator.pub"]
+
+[[users]]
+name = "keeper"
+uid = 1001
+home = "/data/keeper"
+authorized_keys_files = ["assets/operator.pub"]
+
+[[files]]
+source = "assets/install.sh"
+destination = "/etc/local.d/install.start"
+mode = "0755"
+
+[[files]]
+source = "assets/secure-boot.sh"
+destination = "/usr/share/upgrade/secure-boot.sh"
+
+[[files]]
+content = "outside /etc\n"
+destination = "/usr/share/crampon-test/file"
+
+[services]
+default = ["local"]
+
+[first_boot]
+scripts = ["assets/install-first-boot.sh"]

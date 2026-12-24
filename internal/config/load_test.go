@@ -170,6 +170,7 @@ func TestInvalidConfigurations(t *testing.T) {
 		"secure boot with grub":           strings.Replace(minimal, "[boot]", "[boot]\nsecure_boot = { key = \"db.key\", certificate = \"db.crt\" }", 1),
 		"secure boot without a key":       strings.Replace(minimal, "[boot]", "[boot]\nloader = \"uki\"\nsecure_boot = { certificate = \"db.crt\" }", 1),
 		"managed uki hook file":           strings.Replace(minimal, "[boot]", "[boot]\nloader = \"uki\"", 1) + "\n[[files]]\ncontent = \"x\"\ndestination = \"/etc/uefi-keys/db.key\"\n",
+		"physical container":              strings.Replace(strings.Replace(minimal, `name = "test"`, "name = \"test\"\nformat = \"oci\"", 1), "[system]", "[system]\nphysical = true", 1),
 		"disk without a boot loader":      strings.Replace(minimal, "[boot]", "[boot]\nloader = \"none\"", 1),
 		"control character in output_dir": strings.Replace(minimal, `name = "test"`, "name = \"test\"\noutput_dir = \"out\\nx\"", 1),
 		"unsupported arch":                strings.Replace(minimal, `name = "test"`, "name = \"test\"\narch = \"riscv64\"", 1),
@@ -388,5 +389,33 @@ func TestSecureBoot(t *testing.T) {
 		if _, err := load(pair[0], pair[1]); err == nil || !strings.Contains(err.Error(), "boot.secure_boot") {
 			t.Errorf("key %s with certificate %s: %v", pair[0], pair[1], err)
 		}
+	}
+}
+
+func TestPhysical(t *testing.T) {
+	physical := strings.Replace(minimal, "[system]", "[system]\nphysical = true", 1)
+	cfg, err := Load(writeConfig(t, physical))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Kernel.Flavour != "lts" || cfg.Image.Size != "4GiB" || cfg.ImportsCredentials() || len(cfg.Consoles()) != 0 {
+		t.Fatalf("kernel %s, size %s, credentials %v, consoles %q", cfg.Kernel.Flavour, cfg.Image.Size, cfg.ImportsCredentials(), cfg.Consoles())
+	}
+	if got := cfg.KernelArgs(); !strings.HasSuffix(got, " console=tty0") {
+		t.Fatalf("kernel arguments %q", got)
+	}
+	if got := cfg.EffectivePackages(); !slices.Contains(got, "linux-firmware") {
+		t.Fatalf("packages %q", got)
+	}
+	// chosen firmware replaces all of it, and autologin covers the screen
+	cfg, err = Load(writeConfig(t, strings.Replace(strings.Replace(physical, `branch = "v3.25"`, "branch = \"v3.25\"\npackages = [\"linux-firmware-intel\"]", 1), "[boot]", "[boot]\nconsole_autologin = true", 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.EffectivePackages(); slices.Contains(got, "linux-firmware") {
+		t.Fatalf("packages %q", got)
+	}
+	if got := cfg.Consoles(); !slices.Equal(got, []string{"tty1"}) || strings.Contains(cfg.KernelArgs(), "tty1") {
+		t.Fatalf("consoles %q, kernel arguments %q", got, cfg.KernelArgs())
 	}
 }

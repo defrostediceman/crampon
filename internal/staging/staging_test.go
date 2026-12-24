@@ -291,3 +291,18 @@ func TestSigningKeyIsOnlyOnDisks(t *testing.T) {
 		}
 	}
 }
+
+func TestInstallListIsForPhysicalImages(t *testing.T) {
+	content := "x"
+	cfg := &config.Config{Files: []config.File{{Destination: "/usr/share/app/file", Content: &content}}, Users: []config.User{{Name: "bob", Home: "/data/bob"}}}
+	if strings.Contains(renderGuestScript(cfg), "lbu.list") {
+		t.Fatal("lbu.list in a virtual machine's image")
+	}
+	cfg.System.Physical = true
+	script := renderGuestScript(cfg)
+	for _, want := range []string{"\n+etc/init.d\n", "\n+usr/share/app/file\n", "\n+data/bob\n", "\n-etc/ssh/ssh_host_*\n"} {
+		if !strings.Contains(script, want) {
+			t.Errorf("no %q in lbu.list", want)
+		}
+	}
+}

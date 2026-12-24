@@ -170,6 +170,7 @@ key.
 | `system.hostname` | the image name, if valid | Short hostname. |
 | `system.timezone` | `UTC` | IANA timezone, such as `Europe/London`. |
 | `system.grow_root` | `false` | Grow the root partition and file system to the disk at every boot. Needs `community`. |
+| `system.physical` | `false` | Build for real hardware, such as a USB drive to install from; see [physical machines](physical.md). |
 | `system.import_credentials` | `true` (disk images and UKIs) | Import the hypervisor's systemd credentials at every boot. |
 
 ### Hypervisor credentials
