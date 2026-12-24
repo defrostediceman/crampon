@@ -44,7 +44,7 @@ boot() { # NAME WANTED QEMU-ARGUMENTS...
 		fi
 	done
 	exec 3>&- 4>&-
-	grep -q "$want" "$log" || { tail -n 80 "$log"; echo "$name: no $want"; exit 1; }
+	grep -q "$want" "$log" || { tail -n 80 "$log"; grep -aoE "ERROR: .{0,200}" "$log"; echo "$name: no $want"; exit 1; }
 	grep "$want" "$log"
 }
 boot usb CRAMPON-INSTALLED -drive if=none,id=usb,format=raw,file=/work/usb.raw -device usb-storage,drive=usb,bootindex=0
