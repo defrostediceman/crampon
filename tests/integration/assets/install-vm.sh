@@ -34,7 +34,7 @@ boot() { # NAME WANTED QEMU-ARGUMENTS...
 	n=0
 	while kill -0 $qemu 2> /dev/null; do
 		sleep 1; n=$((n + 1))
-		[ $n -lt 300 ] || { echo "$name: timed out"; kill $qemu; }
+		[ $n -lt 900 ] || { echo "$name: timed out"; kill $qemu || true; }
 		# From when the kernel starts, as GRUB would take the keys, until
 		# install.sh lists the mounts.
 		if [ "$name" = disk ] && [ -n "$options" ] && [ $((n % 8)) = 0 ] &&

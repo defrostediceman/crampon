@@ -38,7 +38,8 @@ runs rootless or as root, and in the container image.
 
 From a checkout, `just install-test` boots an image for
 [physical machines](physical.md) as a USB drive, installs it to a blank NVMe
-disk with `setup-disk`, and boots that disk alone. A second argument holds
+disk with `setup-disk`, and boots that disk alone, which then upgrades itself
+to the next Alpine release and restarts. A second argument holds
 `setup-disk` options that encrypt the disk:
 
 ```sh

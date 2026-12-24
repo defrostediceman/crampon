@@ -101,7 +101,7 @@ install-test config="tests/integration/physical.toml" options="": vm-container
             --secure-boot --set-pk "$id" $c --add-kek "$id" $c --add-db "$id" $c
     fi
     devices=(); [[ ! -r /dev/kvm ]] || devices+=(--device /dev/kvm)
-    timeout 900 {{ runtime }} run --rm "${devices[@]}" -v "$work:/work:z" -v "$PWD/tests/integration/assets:/assets:ro,z" \
+    timeout 1500 {{ runtime }} run --rm "${devices[@]}" -v "$work:/work:z" -v "$PWD/tests/integration/assets:/assets:ro,z" \
         {{ vm_image }} sh /assets/install-vm.sh "$options"
 
 # A pull request's workflow under act, on this host, with the shared recipe:

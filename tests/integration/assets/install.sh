@@ -44,17 +44,20 @@ if [ -e /etc/kernel-hooks.d/secureboot.conf ]; then
 	sh /usr/share/upgrade/secure-boot.sh || fail "Secure Boot is off"
 	[ "$(stat -c %a /etc/uefi-keys/db.key)" = 600 ] || fail "others can read the signing key"
 fi
-# Alpine must keep it bootable: install the kernel again, and restart into that.
-if [ ! -e /root/kernel-installed ]; then
-	touch /root/kernel-installed
+# Alpine must keep it bootable: move to its next release, with a newer kernel,
+# and restart into that.
+if [ ! -e /root/upgraded-from ]; then
+	uname -r > /root/upgraded-from
 	# another FAT file system is not where the kernel goes
 	sed -i '1i UUID=1234-5678 /media/data vfat noauto 0 0' /etc/fstab
-	sleep 2 # FAT times are that coarse
-	apk update && apk fix --reinstall linux-lts || fail "installing the kernel"
-	if [ -e /etc/kernel-hooks.d/secureboot.conf ]; then boot='*.efi'; else boot='initramfs-*'; fi
-	find /boot -iname "$boot" -newer /root/kernel-installed | grep . || fail "the kernel's boot files were not rebuilt"
+	sed -i 's/v3\.24/v3.25/' /etc/apk/repositories
+	apk update && apk upgrade --available || fail "apk upgrade"
 	reboot
 	exit 0
 fi
-echo "CRAMPON-INSTALL-OK $(uname -r)"
+old=$(cat /root/upgraded-from)
+[ "$(uname -r)" != "$old" ] || fail "still running $old"
+grep -q '^3\.25' /etc/alpine-release || fail "Alpine $(cat /etc/alpine-release)"
+modprobe dummy || fail "modules of $(uname -r)"
+echo "CRAMPON-INSTALL-OK $old to $(uname -r)"
 poweroff

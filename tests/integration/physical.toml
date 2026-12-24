@@ -8,7 +8,7 @@ output_dir = "../../dist/crampon-physical"
 format = "raw"
 
 [alpine]
-branch = "v3.25"
+branch = "v3.24" # the installed system upgrades itself to v3.25
 repositories = ["main", "community"]
 packages = ["socat"] # types the passphrase
 
