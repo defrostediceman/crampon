@@ -48,6 +48,18 @@ crampon build tests/integration/physical-secure-boot.toml
 just install-test tests/integration/physical-secure-boot.toml "-e -L"
 ```
 
+## Raspberry Pi
+
+`crampon test` cannot boot [Raspberry Pi](raspberry-pi.md) images. From a
+checkout, `just raspberry-pi-test` boots one as the SD card of an emulated
+Raspberry Pi 3 B and 4 B. The image then upgrades its own kernel, U-Boot and
+firmware from Alpine 3.23's to 3.25's, and restarts:
+
+```sh
+crampon build tests/integration/raspberry-pi.toml
+just raspberry-pi-test tests/integration/raspberry-pi.toml
+```
+
 ## Interactive console
 
 From a checkout, `just vm` boots a qcow2 image in Podman with its serial

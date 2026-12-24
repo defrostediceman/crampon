@@ -195,7 +195,7 @@ func TestInvalidConfigurations(t *testing.T) {
 		"cloud-init without community":    minimal + "\n[cloud]\ninit = \"cloud-init\"\n",
 		"unknown tiny-cloud provider":     minimal + "\n[cloud]\ninit = \"tiny-cloud\"\nproviders = [\"ibm\"]\n",
 		"providers without tiny-cloud":    strings.Replace(minimal, "branch = \"v3.25\"", "branch = \"v3.25\"\nrepositories = [\"main\", \"community\"]", 1) + "\n[cloud]\ninit = \"cloud-init\"\nproviders = [\"aws\"]\n",
-		"virtio console without virt":     strings.Replace(minimal, "[boot]", "[boot]\nvirtio_console = true", 1) + "[kernel]\nflavour = \"lts\"\n",
+		"virtio console without virt":     strings.Replace(strings.Replace(minimal, "[boot]", "[boot]\nvirtio_console = true", 1), "[kernel]", "[kernel]\nflavour = \"lts\"", 1),
 		"malformed network MAC":           strings.Replace(minimal, "[network]", "[network]\nmac = \"not-a-mac\"", 1),
 		"64-bit network MAC":              strings.Replace(minimal, "[network]", "[network]\nmac = \"52:54:00:12:34:56:78:90\"", 1),
 		"network MAC without networking":  strings.Replace(minimal, "[network]", "[network]\nmode = \"none\"\nmac = \"52:54:00:12:34:56\"", 1),
@@ -417,5 +417,34 @@ func TestPhysical(t *testing.T) {
 	}
 	if got := cfg.Consoles(); !slices.Equal(got, []string{"tty1"}) || strings.Contains(cfg.KernelArgs(), "tty1") {
 		t.Fatalf("consoles %q, kernel arguments %q", got, cfg.KernelArgs())
+	}
+}
+
+func TestRaspberryPi(t *testing.T) {
+	pi := strings.Replace(strings.Replace(minimal, `name = "test"`, "name = \"test\"\narch = \"aarch64\"", 1), "[system]", "[system]\nphysical = true", 1)
+	pi = strings.Replace(pi, "[kernel]", "[kernel]\nflavour = \"rpi\"", 1)
+	cfg, err := Load(writeConfig(t, pi))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.EffectivePackages(); !slices.Contains(got, "u-boot-raspberrypi") || !slices.Contains(got, "raspberrypi-bootloader") || slices.Contains(got, "linux-firmware") {
+		t.Fatalf("packages %q", got)
+	}
+	if got := cfg.KernelArgs(); !strings.HasSuffix(got, " 8250.nr_uarts=1 console=tty0") {
+		t.Fatalf("kernel arguments %q", got)
+	}
+	if cfg.Image.Size != "2GiB" {
+		t.Fatalf("size %s", cfg.Image.Size)
+	}
+	for want, body := range map[string]string{
+		"image.arch":          strings.Replace(pi, `arch = "aarch64"`, `arch = "x86_64"`, 1),
+		"image.size":          strings.Replace(pi, `arch = "aarch64"`, "arch = \"aarch64\"\nsize = \"2049GiB\"", 1),
+		"system.physical":     strings.Replace(pi, "physical = true", "physical = false", 1),
+		"boot.serial_console": strings.Replace(pi, "[boot]", "[boot]\nserial_console = true", 1),
+		"boot.secure_boot":    strings.Replace(pi, "[boot]", "[boot]\nloader = \"uki\"\nsecure_boot = { key = \"db.key\", certificate = \"db.crt\" }", 1),
+	} {
+		if _, err := Load(writeConfig(t, body)); err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "rpi") {
+			t.Errorf("%s: %v", want, err)
+		}
 	}
 }

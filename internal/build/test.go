@@ -83,6 +83,9 @@ func ResolveTestTarget(target string, overrides []string) (*TestTarget, error) {
 			return nil, fmt.Errorf("%s holds another build than %s asks for: %w; build it first, or pass the --set options it was built with", dir, target, err)
 		}
 	}
+	if strings.HasPrefix(m.Effective.Kernel, "linux-rpi@") {
+		return nil, errors.New("cannot boot a Raspberry Pi image here: it starts only on a Raspberry Pi")
+	}
 	return &TestTarget{Image: filepath.Join(dir, file), Format: m.Effective.Format, Arch: m.Effective.Architecture, SHA256: m.Image.SHA256, Mirror: mirror, Unpacked: m.Image.VirtualSize, Certificate: m.Image.SecureBootCertificate}, nil
 }
 

@@ -37,7 +37,8 @@ grow_root = true
 - Kernel and service messages go to the screen.
 - `linux-firmware` is added: all of it, nearly 1 GB. To save space, list only
   what the machine needs in `alpine.packages`, such as `linux-firmware-intel`.
-- Machines need UEFI. BIOS is not supported.
+- Machines need UEFI, except a [Raspberry Pi](raspberry-pi.md). BIOS is not
+  supported.
 
 ### Logging in
 
@@ -69,7 +70,8 @@ setup-disk -m sys /dev/nvme0n1
 ```
 
 Run without arguments, it lists the disks and asks. It needs a network
-connection, since it downloads the packages again.
+connection, since it downloads the packages again. If that fails with an error
+from `apk`, such as `I/O error`, run it again.
 
 By default the first wired port, `eth0`, uses
 [DHCP](configuration.md#networking). For another port, or for Wi-Fi with

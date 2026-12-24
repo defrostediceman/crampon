@@ -36,8 +36,14 @@ func gptScript(espSize uint64) string {
 	return fmt.Sprintf("label: gpt\nname=efi,type=U,size=%dKiB,bootable\nname=system,type=L\n", espSize>>10)
 }
 
+// mbrScript is the same layout for a Raspberry Pi: the boot ROM of a Pi 3
+// finds its firmware on a FAT partition (type c) of an MBR.
+func mbrScript(espSize uint64) string {
+	return fmt.Sprintf("label: dos\ntype=c,size=%dKiB,bootable\ntype=83\n", espSize>>10)
+}
+
 // assemble turns the root file system directory into the disk image:
-// a GPT disk file, an ESP holding /boot, and an ext4 root file system.
+// a partitioned disk file, an ESP holding /boot, and an ext4 root file system.
 func (b *builder) assemble() error {
 	o, dir := b.o, b.dir
 	raw := filepath.Join(o.Work, "disk.raw")
@@ -159,7 +165,11 @@ func (b *builder) partitionDisk(raw string, espSize uint64) (*partitionTable, er
 	if err != nil {
 		return nil, err
 	}
-	cmd.Stdin = bytes.NewBufferString(gptScript(espSize))
+	script := gptScript(espSize)
+	if b.o.MBR {
+		script = mbrScript(espSize)
+	}
+	cmd.Stdin = bytes.NewBufferString(script)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("sfdisk: %v: %s", err, out)
 	}

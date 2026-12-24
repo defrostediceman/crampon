@@ -68,6 +68,10 @@ func (c *Config) ImportsCredentials() bool {
 // the EFI system partition, rather than through GRUB.
 func (c *Config) BootsUKI() bool { return c.HasDisk() && c.Boot.Loader == "uki" }
 
+// IsRaspberryPi reports whether the disk starts a 64-bit Raspberry Pi: its
+// firmware starts U-Boot, which starts GRUB or the UKI as UEFI firmware does.
+func (c *Config) IsRaspberryPi() bool { return c.Kernel.Flavour == "rpi" }
+
 // Signed reports whether the image's UKI is signed for Secure Boot.
 func (c *Config) Signed() bool { return c.Boot.SecureBoot != SecureBoot{} }
 
@@ -146,7 +150,7 @@ func applyDefaults(c *Config) {
 	}
 	if c.Image.Size == "" {
 		c.Image.Size = "2GiB"
-		if c.System.Physical {
+		if c.System.Physical && !c.IsRaspberryPi() {
 			// firmware for every device is most of a gigabyte
 			c.Image.Size = "4GiB"
 		}
@@ -262,6 +266,8 @@ func validate(c *Config) error {
 		add("image.size: must be a multiple of 512 bytes")
 	} else if c.Image.Format == "vhd" && n%(1<<20) != 0 {
 		add("image.size: a vhd image must be a multiple of 1MiB")
+	} else if c.IsRaspberryPi() && n > 2<<40 {
+		add("image.size: must be at most 2TiB, all an MBR can hold, with kernel.flavour = \"rpi\"")
 	}
 	if c.Alpine.Branch != "latest-stable" && c.Alpine.Branch != "edge" && !branchRE.MatchString(c.Alpine.Branch) {
 		add("alpine.branch: expected v<major>.<minor>, latest-stable, or edge")
@@ -273,8 +279,21 @@ func validate(c *Config) error {
 	validateCloud(c, add)
 	validateContainer(c, add)
 	validatePackages(c, add)
-	if c.Kernel.Flavour != "virt" && c.Kernel.Flavour != "lts" && c.Kernel.Flavour != "stable" {
-		add("kernel.flavour: must be virt, lts, or stable")
+	if !slices.Contains([]string{"virt", "lts", "stable", "rpi"}, c.Kernel.Flavour) {
+		add("kernel.flavour: must be virt, lts, stable, or rpi")
+	}
+	if c.IsRaspberryPi() {
+		if c.Image.Arch != "aarch64" || !c.System.Physical {
+			add("kernel.flavour: rpi needs image.arch = \"aarch64\" and system.physical = true")
+		}
+		// The port's name differs between models.
+		if isOn(c.Boot.SerialConsole) {
+			add("boot.serial_console: not supported with kernel.flavour = \"rpi\"")
+		}
+		// Nothing on a Raspberry Pi verifies U-Boot, and Alpine's trusts no key.
+		if c.Signed() {
+			add("boot.secure_boot: not supported with kernel.flavour = \"rpi\"")
+		}
 	}
 	if c.Boot.ConsoleAutologin && len(c.Consoles()) == 0 {
 		add("boot.console_autologin: needs boot.serial_console or boot.virtio_console")
@@ -821,6 +840,11 @@ func (c *Config) KernelArgs() string {
 			args = append(args, "console="+port+",115200")
 		}
 	}
+	if c.IsRaspberryPi() {
+		// linux-rpi makes the serial port of most models only with this, which
+		// the device tree's own command line has but a boot loader's replaces.
+		args = append(args, "8250.nr_uarts=1")
+	}
 	if c.System.Physical {
 		args = append(args, "console=tty0")
 	}
@@ -848,7 +872,10 @@ func (c *Config) EffectivePackages() []string {
 	} else if c.HasDisk() {
 		add("grub", "grub-efi")
 	}
-	if c.System.Physical && !slices.ContainsFunc(out, func(p string) bool { return strings.HasPrefix(p, "linux-firmware") }) {
+	if c.IsRaspberryPi() {
+		// linux-rpi brings the firmware of its Wi-Fi and Bluetooth.
+		add("raspberrypi-bootloader", "u-boot-raspberrypi")
+	} else if c.System.Physical && !slices.ContainsFunc(out, func(p string) bool { return strings.HasPrefix(p, "linux-firmware") }) {
 		add("linux-firmware")
 	}
 	if c.System.GrowRoot {

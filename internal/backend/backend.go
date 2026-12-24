@@ -46,6 +46,7 @@ type Options struct {
 	KernelArgs        string            `json:"kernel_args"`    // after root=UUID=...
 	InitfsFeatures    []string          `json:"initfs_features"`
 	BootUKI           bool              `json:"boot_uki,omitempty"`     // a disk that boots a UKI, not GRUB
+	MBR               bool              `json:"mbr,omitempty"`          // partition the disk with an MBR, not GPT
 	SigningKey        string            `json:"signing_key,omitempty"`  // signs a UKI image; in Work
 	SigningCert       string            `json:"signing_cert,omitempty"` // its certificate
 	Consoles          []string          `json:"consoles"`               // devices that get a getty

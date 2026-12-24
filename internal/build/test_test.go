@@ -221,6 +221,13 @@ func TestResolveTestTargetChecksTheConfiguration(t *testing.T) {
 	if _, err := ResolveTestTarget(conf, nil); err != nil {
 		t.Fatalf("a project that moved: %v", err)
 	}
+	pi := cfg.Summary()
+	pi.Kernel = "linux-rpi@latest"
+	write(pi)
+	if _, err := ResolveTestTarget(out, nil); err == nil || !strings.Contains(err.Error(), "Raspberry Pi") {
+		t.Fatalf("a Raspberry Pi image: %v", err)
+	}
+	write(moved)
 	// an output directory is tested as it is
 	if _, err := ResolveTestTarget(out, nil); err != nil {
 		t.Fatal(err)

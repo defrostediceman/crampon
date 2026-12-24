@@ -104,6 +104,29 @@ install-test config="tests/integration/physical.toml" options="": vm-container
     timeout 1500 {{ runtime }} run --rm "${devices[@]}" -v "$work:/work:z" -v "$PWD/tests/integration/assets:/assets:ro,z" \
         {{ vm_image }} sh /assets/install-vm.sh "$options"
 
+[doc("Boot CONFIG's image as the SD card of emulated Raspberry Pis, upgrade it & boot that")]
+[group('ci')]
+[positional-arguments]
+raspberry-pi-test config="tests/integration/raspberry-pi.toml": vm-container
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd {{ quote(root) }}
+    crampon=$(command -v crampon || echo dist/crampon)
+    output=$("$crampon" validate "$1" | sed -n 's/^output: //p')
+    loader=$(jq -r '.effective.boot | sub("uefi/"; "")' "$output/manifest.json")
+    work=$(mktemp -d "$PWD/dist/raspberry-pi-test.XXXXXX")
+    trap 'rm -rf -- "$work"' EXIT # after a failure, raspberry-pi-vm.sh has printed the log
+    pids=()
+    for model in 3b 4b; do
+        cp --sparse=always "$output/disk.raw" "$work/$model.raw"
+        truncate -s 4G "$work/$model.raw"
+        {{ runtime }} run --rm -v "$work:/work:z" -v "$PWD/tests/integration/assets:/assets:ro,z" \
+            {{ vm_image }} sh /assets/raspberry-pi-vm.sh $model "$loader" & pids+=($!)
+    done
+    failed=0
+    for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+    exit $failed
+
 # A pull request's workflow under act, on this host, with the shared recipe:
 # JOB is all, list or a job's name. Nothing in PR validation changes the host;
 # Integration would, with sudo & Docker.

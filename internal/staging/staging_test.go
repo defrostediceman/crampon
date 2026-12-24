@@ -306,3 +306,25 @@ func TestInstallListIsForPhysicalImages(t *testing.T) {
 		}
 	}
 }
+
+func TestRaspberryPiBoot(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Kernel.Flavour = "lts"
+	if strings.Contains(renderGuestScript(cfg), "u-boot") {
+		t.Fatal("U-Boot in another machine's image")
+	}
+	cfg.Kernel.Flavour = "rpi"
+	cfg.Hooks.Build = []string{"hook.sh"}
+	script := renderGuestScript(cfg)
+	boot, hook := strings.Index(script, "\nkernel=u-boot.bin\n"), strings.Index(script, "/mnt/build-000.sh")
+	if boot < 0 || hook < boot {
+		t.Fatalf("config.txt is not written before build hooks can change it: %d, %d", boot, hook)
+	}
+	if !strings.Contains(script, "rc-update add swclock boot") {
+		t.Fatal("no swclock")
+	}
+	cfg.Services.Boot = []string{"hwclock"}
+	if script := renderGuestScript(cfg); strings.Contains(script, "swclock") || strings.Contains(script, "del hwclock") {
+		t.Fatal("the hardware clock asked for is turned off")
+	}
+}

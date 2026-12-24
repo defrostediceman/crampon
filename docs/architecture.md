@@ -13,7 +13,7 @@ backend (crampon re-run in private mount and PID namespaces,
     | configure it, run the guest script and build hooks in a chroot
     | initramfs and GRUB, or a UKI
     v
-ESP (mkfs.fat, mcopy) + ext4 (mkfs.ext4 -d) -> GPT disk -> qemu-img convert
+ESP (mkfs.fat, mcopy) + ext4 (mkfs.ext4 -d) -> GPT (or MBR) disk -> qemu-img convert
    or, for uki: the directory as an initramfs (cpio, zstd), appended with the
                 kernel to systemd's EFI stub as PE sections
    or, for oci: the directory as one layer of an OCI image archive

@@ -1,0 +1,28 @@
+# Integration test configuration: a Raspberry Pi's SD card, whose kernel, U-Boot
+# and firmware Alpine then upgrades (`just raspberry-pi-test`). The image is
+# Alpine 3.23 and the new packages 3.25's: 3.24 often has the same kernel.
+schema_version = 1
+
+[image]
+name = "crampon-raspberry-pi"
+output_dir = "../../dist/crampon-raspberry-pi"
+arch = "aarch64"
+format = "raw"
+
+[alpine]
+branch = "v3.23"
+repositories = ["main", "community"]
+
+[kernel]
+flavour = "rpi"
+
+[system]
+physical = true
+grow_root = true
+
+[hooks]
+build = ["assets/raspberry-pi-hook.sh"]
+
+[first_boot]
+scripts = ["assets/raspberry-pi-first-boot.sh"]
+timeout_seconds = 1500

@@ -731,7 +731,7 @@ func (b *builder) installGRUB() error {
 			return err
 		}
 	}
-	modules := "part_gpt fat ext2 normal linux echo search search_fs_uuid search_label configfile gzio all_video test"
+	modules := "part_gpt part_msdos fat ext2 normal linux echo search search_fs_uuid search_label configfile gzio all_video test"
 	script := "cp /usr/lib/grub/" + efi.Platform + "/*.mod /usr/lib/grub/" + efi.Platform + "/*.lst /boot/grub/" + efi.Platform + "/\n" +
 		"if [ -f /usr/share/grub/unicode.pf2 ]; then cp /usr/share/grub/unicode.pf2 /boot/grub/fonts/; fi\n" +
 		"grub-mkimage -O " + efi.Platform + " -o /" + EFIBootDir + "/" + efi.Loader + " -p /grub " + modules

@@ -23,11 +23,12 @@ packages = ["curl", "example-agent=1.2.3-r0"]      # a name, or an exact version
 
 ```toml
 [kernel]
-flavour = "virt"                          # virt, lts or stable
+flavour = "virt"                          # virt, lts, stable or rpi
 version = "latest"                        # or an exact version, "7.3.7-r1"
 initramfs_features = ["scsi", "virtio"]
 ```
 
 `virt` is the small kernel for virtual machines and the only one with the
-virtio console built in. An exact version that is not available fails the
-build. Boot tests cover `linux-virt` on the current stable branch.
+virtio console built in. `rpi` makes the image one for a
+[Raspberry Pi](raspberry-pi.md). An exact version that is not available fails the
+build. Boot tests mostly cover `linux-virt` on the current stable branch.

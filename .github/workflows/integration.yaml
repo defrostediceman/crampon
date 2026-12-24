@@ -76,6 +76,11 @@ jobs:
             config: tests/integration/cloud-init.toml
             expect: CRAMPON-CLOUD-OK cloudy
             cidata: tests/integration/cloud
+          - name: cloud-init without a seed
+            runner: ubuntu-latest
+            config: tests/integration/cloud-init.toml
+            expect: Datasource DataSourceNone
+            timeout: "180" # it must not wait for clouds the VM is not in
           - name: aarch64
             runner: ubuntu-24.04-arm
             config: tests/integration/aarch64.toml
@@ -95,7 +100,7 @@ jobs:
           config: ${{ matrix.config }}
           boot-expect: ${{ matrix.expect }}
           boot-cidata: ${{ matrix.cidata }}
-          boot-timeout: "900"
+          boot-timeout: ${{ matrix.timeout || '900' }}
 
   install:
     name: install from usb (${{ matrix.name }})
@@ -126,6 +131,32 @@ jobs:
         env:
           CONFIG: ${{ matrix.config }}
       - run: just install-test "$CONFIG" "-e -L"
+        env:
+          CONFIG: ${{ matrix.config }}
+
+  raspberry-pi:
+    name: raspberry pi (${{ matrix.name }})
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: grub
+            config: tests/integration/raspberry-pi.toml
+          - name: uki
+            config: tests/integration/raspberry-pi-uki.toml
+    steps:
+      - uses: defrostediceman/actions/checkout@main
+      - uses: defrostediceman/actions/setup-just@main
+      - uses: defrostediceman/actions/setup-podman@main
+      - name: Build with the repository's action
+        uses: ./
+        with:
+          version: source
+          config: ${{ matrix.config }}
+          boot-test: "false"
+      - run: just raspberry-pi-test "$CONFIG"
         env:
           CONFIG: ${{ matrix.config }}
 

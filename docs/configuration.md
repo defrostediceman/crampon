@@ -58,7 +58,7 @@ The output is `disk.<format>`, `uki.efi` for [`uki`](#unified-kernel-images) or
 `image.tar` for [`oci`](#container-images).
 A disk is GPT with a 512 MiB EFI system partition, an ext4 root and GRUB, or a
 [unified kernel image](#boot-loader), at the removable-media path. BIOS is not
-supported.
+supported. [Raspberry Pi](raspberry-pi.md) disks differ.
 
 ## Alpine and kernel
 
@@ -278,6 +278,21 @@ providers = ["aws", "nocloud"]   # tiny-cloud only; default all
 The image takes its hostname, SSH keys and user-data from the cloud's metadata,
 which can replace what the configuration set, such as the hostname or, with
 cloud-init, networking.
+
+cloud-init uses Amazon EC2's metadata only on a machine that identifies itself
+as EC2 or a known compatible cloud, since it would otherwise hold up the boot
+of a VM with no metadata for minutes. For another cloud that offers EC2's
+metadata, such as OpenStack with its own product name, add
+`/etc/cloud/cloud.cfg.d/20_ec2.cfg`:
+
+```yaml
+datasource:
+  Ec2:
+    strict_id: false
+```
+
+Neither tiny-cloud nor cloud-init installs `doas` or `sudo`. Add one to
+`alpine.packages` if the users that the cloud creates should become root.
 
 ## Unified kernel images
 
