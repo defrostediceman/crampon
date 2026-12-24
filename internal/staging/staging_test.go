@@ -306,3 +306,10 @@ func TestInstallListIsForPhysicalImages(t *testing.T) {
 		}
 	}
 }
+
+func TestCloudInitDoesNotWaitForEC2(t *testing.T) {
+	cfg := &config.Config{Cloud: config.Cloud{Init: "cloud-init"}}
+	if !strings.Contains(renderGuestScript(cfg), "strict_id: true\\n' > /etc/cloud/cloud.cfg.d/10_ec2.cfg\n") {
+		t.Fatal("cloud-init tries EC2's metadata on every machine")
+	}
+}

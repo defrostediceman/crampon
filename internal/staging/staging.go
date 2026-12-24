@@ -267,7 +267,10 @@ func renderGuestScript(c *config.Config) string {
 		}
 		fmt.Fprintf(&b, "sed -i '/^CLOUD=/d' /etc/tiny-cloud.conf\necho CLOUD=%s >> /etc/tiny-cloud.conf\ntiny-cloud --enable\n", cloud)
 	case "cloud-init":
-		b.WriteString("setup-cloud-init\n")
+		// setup-cloud-init has it try each cloud it cannot rule out. Without
+		// strict_id, any VM may be Amazon EC2: with no seed, SSH and the power
+		// button would wait four minutes for EC2's metadata.
+		b.WriteString("setup-cloud-init\nprintf 'datasource:\\n  Ec2:\\n    strict_id: true\\n' > /etc/cloud/cloud.cfg.d/10_ec2.cfg\n")
 	}
 	for i := range c.Hooks.Build {
 		// The backend kills anything a hook leaves running before it unmounts.
