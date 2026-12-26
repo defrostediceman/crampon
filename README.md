@@ -68,8 +68,8 @@ Internals: [security](docs/security.md),
 [architecture](docs/architecture.md), [development](docs/development.md).
 
 More configurations are in [`examples/`](examples/), including an
-[XFCE desktop image](examples/desktop.toml) and a
-[rescue disk](examples/rescue.toml).
+[XFCE desktop image](examples/desktop.toml) and rescue disks, with
+[a desktop](examples/rescue-desktop.toml) or [without](examples/rescue.toml).
 
 ## Licence
 
