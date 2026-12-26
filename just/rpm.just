@@ -1,23 +1,18 @@
 # The Fedora RPMs
 
 rpm_key := "packaging/RPM-GPG-KEY-defrostediceman"
-nfpm := "go tool -modfile=tools/nfpm/go.mod nfpm"
 
-# An RPM of each binary, unsigned: a release signs them.
+# An RPM of each binary, built by the shared rpm-build recipe, unsigned: a release
+# signs them.
 [doc("Build an RPM of each binary, unsigned")]
 [group('release')]
 rpm: release
     #!/usr/bin/env bash
     set -euo pipefail
     v=$({{ just_executable() }} _package-version)
-    epoch=$(git log -1 --format=%ct)
     rm -f dist/crampon-*.rpm
-    trap 'rm -f -- dist/.nfpm-*.yaml' EXIT
-    for a in amd64 arm64; do
-        case $a in amd64) rpmarch=x86_64 ;; arm64) rpmarch=aarch64 ;; esac
-        sed -e "s|@ARCH@|$a|" -e "s|@VERSION@|$v|" -e "s|@BIN@|dist/crampon-linux-$a|" packaging/nfpm.yaml > "dist/.nfpm-$a.yaml"
-        just go env SOURCE_DATE_EPOCH="$epoch" {{ nfpm }} package -f "dist/.nfpm-$a.yaml" -p rpm -t "dist/crampon-$v-1.$rpmarch.rpm"
-    done
+    actions=$({{ just_executable() }} _actions)
+    {{ just_executable() }} --justfile "$actions/just/shared.just" --working-directory "{{ root }}" rpm-build packaging/crampon.spec "$v" dist
 
 # The RPMs hold only files under /usr, and this machine's one installs with
 # dnf, which resolves what it needs, and runs in a clean Fedora. A signed RPM
