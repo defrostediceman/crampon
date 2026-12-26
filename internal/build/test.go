@@ -99,7 +99,19 @@ func ResolveTarget(target string, overrides []string) (*Target, error) {
 			return nil, fmt.Errorf("%s holds another build than %s asks for: %w; build it first, or pass the --set options it was built with", dir, target, err)
 		}
 	}
-	return &Target{Name: m.Effective.Name, Branch: m.Alpine.Branch, BuiltAt: m.BuiltAt, RaspberryPi: strings.HasPrefix(m.Effective.Kernel, "linux-rpi@"), Image: filepath.Join(dir, file), Format: m.Effective.Format, Arch: m.Effective.Architecture, SHA256: m.Image.SHA256, Mirror: mirror, Unpacked: m.Image.VirtualSize, Certificate: m.Image.SecureBootCertificate}, nil
+	return &Target{
+		Name:        m.Effective.Name,
+		Image:       filepath.Join(dir, file),
+		Format:      m.Effective.Format,
+		Arch:        m.Effective.Architecture,
+		SHA256:      m.Image.SHA256,
+		Mirror:      mirror,
+		Branch:      m.Alpine.Branch,
+		BuiltAt:     m.BuiltAt,
+		Unpacked:    m.Image.VirtualSize,
+		Certificate: m.Image.SecureBootCertificate,
+		RaspberryPi: strings.HasPrefix(m.Effective.Kernel, "linux-rpi@"),
+	}, nil
 }
 
 // sameBuild reports how the build a manifest describes differs from the one a

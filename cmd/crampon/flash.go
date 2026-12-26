@@ -47,9 +47,8 @@ func flash(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 2
 	}
 	disks := drives.Disks("/sys")
-	name := filepath.Base(*drive)
 	if *drive != "" {
-		disks = slices.DeleteFunc(disks, func(d drives.Disk) bool { return d.Name != name })
+		disks = slices.DeleteFunc(disks, func(d drives.Disk) bool { return d.Name != filepath.Base(*drive) })
 	}
 	if len(disks) == 0 {
 		fmt.Fprintln(stderr, "flash: no such USB drive or SD card; built-in disks are never offered")
@@ -74,7 +73,7 @@ func flash(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	defer stop()
 	same := func() bool { return slices.Contains(drives.Disks("/sys"), disk) }
 	err = drives.Write(ctx, t.Image, t.SHA256, filepath.Join("/dev", disk.Name), same, func(what string, done, total int64) {
-		fmt.Fprintf(stderr, "\r%s: %d%% ", what, done*100/total)
+		fmt.Fprintf(stderr, "\r%-18s %3d%%", what, done*100/total) // the longest is 18
 	})
 	fmt.Fprintln(stderr)
 	if errors.Is(err, fs.ErrPermission) {
@@ -87,6 +86,6 @@ func flash(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		return 1
 	}
-	fmt.Fprintf(stdout, "%s holds the image, and was read back to check. You can unplug it.\n", name)
+	fmt.Fprintf(stdout, "%s holds the image, and was read back to check. You can unplug it.\n", disk.Name)
 	return 0
 }

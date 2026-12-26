@@ -362,7 +362,7 @@ Containers run as root, and there is no systemd, so no Quadlet files. Update the
 as on any Alpine machine, with `podman pull` and
 `podman kube play --replace /etc/containers/kube/web.yaml`.
 
-Only disk images can have `[podman]`.
+Only disk images can have `[podman]`, and `images` needs Alpine 3.22 or newer.
 
 ## Unified kernel images
 

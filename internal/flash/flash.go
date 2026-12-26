@@ -83,10 +83,7 @@ func Write(ctx context.Context, image, sum, device string, same func() bool, pro
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("%s is not a regular file", image)
 	}
-	check := func(r io.ReadSeeker, what string) (bool, error) {
-		if _, err := r.Seek(0, io.SeekStart); err != nil {
-			return false, err
-		}
+	check := func(r io.ReaderAt, what string) (bool, error) {
 		h := sha256.New()
 		err := pass(ctx, h, r, info.Size(), func(done int64) error {
 			progress(what, done, info.Size())
@@ -125,12 +122,7 @@ func Write(ctx context.Context, image, sum, device string, same func() bool, pro
 	} else if !ok {
 		return errors.New("the image is not the one its manifest.json describes: nothing was written")
 	}
-	for _, f := range []io.Seeker{in, out} {
-		if _, err := f.Seek(0, io.SeekStart); err != nil {
-			return err
-		}
-	}
-	if err := pass(ctx, out, in, info.Size(), func(done int64) error {
+	if err := pass(ctx, io.NewOffsetWriter(out, 0), in, info.Size(), func(done int64) error {
 		progress("writing", done, info.Size())
 		return out.Sync()
 	}); err != nil {
@@ -149,14 +141,14 @@ func Write(ctx context.Context, image, sum, device string, same func() bool, pro
 	return nil
 }
 
-// pass copies size bytes, stopping when ctx ends.
-func pass(ctx context.Context, w io.Writer, r io.Reader, size int64, each func(done int64) error) error {
-	buf := make([]byte, 4<<20)
+// pass copies the first size bytes, stopping when ctx ends.
+func pass(ctx context.Context, w io.Writer, from io.ReaderAt, size int64, each func(done int64) error) error {
+	r, buf := io.NewSectionReader(from, 0, size), make([]byte, 4<<20)
 	for done := int64(0); done < size; {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		n, err := io.CopyBuffer(struct{ io.Writer }{w}, io.LimitReader(r, min(syncEvery, size-done)), buf)
+		n, err := io.CopyBuffer(struct{ io.Writer }{w}, io.LimitReader(r, syncEvery), buf)
 		if err != nil {
 			return err
 		}

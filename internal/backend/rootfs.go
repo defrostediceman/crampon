@@ -102,9 +102,10 @@ func build(ctx context.Context, o *Options, log io.Writer) (err error) {
 	}
 	b.espUUID = fmt.Sprintf("%X-%X", volume[:2], volume[2:])
 	// A container image (o.Container) is the root file system alone: it has
-	// only the steps for every image. A machine also gets the image tools, a
-	// kernel and VM configuration such as fstab and OpenRC base services: a
-	// disk with its own initramfs and a boot loader, a UKI with the EFI stub.
+	// only the steps for every image. A machine also gets a kernel and VM
+	// configuration such as fstab and OpenRC base services: a disk with its own
+	// initramfs and a boot loader, a UKI with the EFI stub. The image tools
+	// make a machine's image, and list the software in any (o.SBOM).
 	// A disk's kernel is started by GRUB, or by the firmware as a UKI.
 	every, machine := true, o.Container == nil
 	uki := machine && o.Format == FormatUKI
@@ -115,7 +116,7 @@ func build(ctx context.Context, o *Options, log io.Writer) (err error) {
 		run  func() error
 		on   bool
 	}{
-		{"Installing image tools", b.installTools, every},
+		{"Installing image tools", b.installTools, machine || o.SBOM},
 		{"Installing base system", b.installBase, every},
 		{"Preparing chroot", b.prepareChroot, every},
 		{"Installing kernel " + o.KernelPackage, b.installKernel, machine},

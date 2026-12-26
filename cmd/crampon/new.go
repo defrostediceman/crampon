@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -162,10 +163,10 @@ func (w *wizard) askLogin() {
 	def := "none"
 	home, _ := os.UserHomeDir()
 	for _, name := range []string{"id_ed25519.pub", "id_ecdsa.pub", "id_rsa.pub"} {
-		if p := filepath.Join(home, ".ssh", name); def == "none" {
-			if _, err := os.Stat(p); err == nil {
-				def = p
-			}
+		p := filepath.Join(home, ".ssh", name)
+		if _, err := os.Stat(p); err == nil {
+			def = p
+			break
 		}
 	}
 	w.ask("Your SSH public key file, or none for no SSH", def, func(s string) error {
@@ -177,6 +178,9 @@ func (w *wizard) askLogin() {
 			s = filepath.Join(home, rest)
 		}
 		b, err := os.ReadFile(s)
+		if err == nil && len(b) == 0 {
+			err = fmt.Errorf("%s is empty", s)
+		}
 		w.user, w.key = "operator", string(b)
 		return err
 	})
@@ -303,13 +307,8 @@ type newFile struct {
 	mode          os.FileMode
 }
 
-// writeNew writes files, or none if one of them exists.
+// writeNew writes files, and never over one that exists.
 func writeNew(dir string, files []newFile) error {
-	for _, f := range files {
-		if exists(filepath.Join(dir, f.name)) {
-			return fmt.Errorf("%s already exists; nothing was written", filepath.Join(dir, f.name))
-		}
-	}
 	for _, f := range files {
 		out, err := os.OpenFile(filepath.Join(dir, f.name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, f.mode)
 		if err != nil {
@@ -347,7 +346,7 @@ func (w *wizard) files(name string) []newFile {
 	if w.key != "" {
 		packages = append([]string{"doas"}, packages...)
 	}
-	fmt.Fprintf(&b, "\n[alpine]\nbranch = \"latest-stable\"\nrepositories = [\"main\", \"community\"]\npackages = %s\n", list(packages))
+	fmt.Fprintf(&b, "\n[alpine]\nbranch = \"latest-stable\"\nrepositories = [\"main\", \"community\"]\npackages = %s\n", list(slices.Compact(slices.Sorted(slices.Values(packages)))))
 	if w.kind == forPi {
 		b.WriteString("\n[kernel]\nflavour = \"rpi\"\n")
 	}

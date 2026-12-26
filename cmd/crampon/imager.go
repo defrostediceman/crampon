@@ -36,7 +36,7 @@ func imager(args []string, stdout, stderr io.Writer) int {
 	if !ok {
 		return 2
 	}
-	list, err := imagerList(target, *link, *overrides)
+	entry, err := imagerEntry(target, *link, *overrides)
 	if err != nil {
 		fmt.Fprintf(stderr, "imager: %v\n", err)
 		return 2
@@ -45,7 +45,7 @@ func imager(args []string, stdout, stderr io.Writer) int {
 	enc.SetIndent("", "  ")
 	if err := enc.Encode(map[string]any{
 		"imager":  map[string]any{"devices": imagerDevices},
-		"os_list": []any{list},
+		"os_list": []any{entry},
 	}); err != nil {
 		fmt.Fprintf(stderr, "imager: %v\n", err)
 		return 1
@@ -53,7 +53,7 @@ func imager(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func imagerList(target, link string, overrides []string) (map[string]any, error) {
+func imagerEntry(target, link string, overrides []string) (map[string]any, error) {
 	t, err := buildrun.ResolveTarget(target, overrides)
 	if err != nil {
 		return nil, err

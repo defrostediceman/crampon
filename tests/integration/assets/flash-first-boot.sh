@@ -24,6 +24,7 @@ expect "no such USB drive" --yes --drive "$root"
 plug dev_size_mb=100
 echo wrong | crampon flash /tmp/image > /tmp/out 2>&1 && fail "took a wrong name"
 echo "$drive" | crampon flash /tmp/image > /tmp/out 2>&1 || fail "asking first"
+grep -q "^$drive holds" /tmp/out || fail "named another drive at the end"
 dd if="/dev/$drive" bs=1M count=90 2>/dev/null | sha256sum | grep -q "^$sum" || fail "the drive holds something else"
 [ -b "/dev/${drive}1" ] || fail "the new partition did not appear"
 mkfs.ext4 -q "/dev/${drive}1" && mount "/dev/${drive}1" /mnt || fail mount

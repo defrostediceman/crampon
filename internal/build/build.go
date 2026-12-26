@@ -88,6 +88,9 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 		return fmt.Errorf("stage inputs: %w", err)
 	}
 	if images := cfg.Podman.Images; len(images) > 0 {
+		if !alpine.AtLeast(resolution.Branch, 3, 22) {
+			return errors.New("podman.images: needs Alpine 3.22 or newer, as older ones' Podman cannot load every image")
+		}
 		fmt.Fprintf(opts.Stderr, "downloading %d container images\n", len(images))
 		digests, err := podman.Fetch(ctx, filepath.Join(stage.Skeleton, staging.ImagesDir), cfg.Image.Arch, images)
 		if err != nil {

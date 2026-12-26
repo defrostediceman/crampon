@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/defrostediceman/crampon/internal/alpine"
+	"github.com/defrostediceman/crampon/internal/backend"
 	"github.com/defrostediceman/crampon/internal/config"
 	"github.com/defrostediceman/crampon/internal/staging"
 )
@@ -140,8 +141,8 @@ func Write(dir string, doc *Document) error {
 		return err
 	}
 	names := []string{doc.Image.File, "manifest.json"}
-	if _, err := os.Stat(filepath.Join(dir, "sbom.cdx.json")); err == nil {
-		names = append(names, "sbom.cdx.json")
+	if _, err := os.Stat(filepath.Join(dir, backend.SBOMFile)); err == nil {
+		names = append(names, backend.SBOMFile)
 	}
 	return WriteChecksums(dir, names)
 }
