@@ -1,0 +1,60 @@
+# A live ISO with a desktop to rescue a machine: the tools of rescue.toml, plus
+# GParted, a file manager, a browser and Wi-Fi. It runs from memory, so the machine
+# needs 4 GiB: see docs/live-iso.md. Anyone at the machine is root, with no password.
+schema_version = 1
+
+[image]
+name = "rescue-desktop"
+output_dir = "../dist/rescue-desktop"
+format = "iso"
+
+[alpine]
+branch = "v3.25"
+repositories = ["main", "community"]
+packages = [
+  # The desktop
+  "adwaita-icon-theme", "eudev", "eudev-hwids", "gvfs", "gvfs-smb", "mesa-dri-gallium", "xf86-input-libinput",
+  "xfce4", "xfce4-terminal", "xinit", "xorg-server",
+  # Its programs
+  "firefox-esr", "gnome-disk-utility", "gparted", "mousepad", "unzip", "xarchiver",
+  # The network, with Wi-Fi
+  "network-manager-applet", "networkmanager", "networkmanager-tui", "networkmanager-wifi", "wireless-regdb",
+  "wpa_supplicant",
+  # Tools for the terminal
+  "blkid", "btrfs-progs", "chntpw", "cryptsetup", "ddrescue", "dosfstools", "e2fsprogs-extra", "efibootmgr",
+  "exfatprogs", "gptfdisk", "lsblk", "lvm2", "mdadm", "mount", "nano", "ntfs-3g", "ntfs-3g-progs", "nvme-cli",
+  "openssh-client", "parted", "partclone", "pciutils", "rsync", "smartmontools", "testdisk", "usbutils", "wipefs",
+  "xfsprogs",
+]
+
+[boot]
+console_autologin = true
+
+[system]
+physical = true
+
+[network]
+mode = "none" # NetworkManager connects instead: its icon is in the panel
+
+[services]
+default = ["dbus", "networkmanager", "wpa_supplicant"]
+
+[hooks]
+build = ["assets/udev.sh"]
+
+# Start the desktop when root is logged in at the screen. If it cannot start, or
+# after Log Out, there is a shell.
+[[files]]
+destination = "/root/.profile"
+content = """
+if [ "$(tty)" = /dev/tty1 ]; then startx; fi
+"""
+
+# Open Windows disks with ntfs-3g. The kernel's driver, the default, refuses one
+# that was not shut down cleanly, and would write to one that is hibernated.
+[[files]]
+destination = "/etc/udisks2/mount_options.conf"
+content = """
+[defaults]
+ntfs_drivers=ntfs
+"""

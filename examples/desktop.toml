@@ -14,15 +14,18 @@ repositories = ["main", "community"]
 packages = [
   "dbus",
   "elogind",
+  "eudev",
   "firefox-esr",
   "lightdm",
   "lightdm-gtk-greeter",
   "mesa-dri-gallium",
   "polkit-elogind",
   "qemu-guest-agent",
+  "xf86-input-libinput",
   "xfce4",
   "xfce4-screensaver",
   "xfce4-terminal",
+  "xorg-server",
 ]
 
 [[users]]
@@ -43,3 +46,6 @@ autologin-session=xfce
 
 [services]
 default = ["dbus", "lightdm", "qemu-guest-agent"]
+
+[hooks]
+build = ["assets/udev.sh"]

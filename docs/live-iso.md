@@ -22,8 +22,9 @@ console_autologin = true # a root shell for anyone at the screen
 physical = true
 ```
 
-[`examples/rescue.toml`](../examples/rescue.toml) has more tools, and
-`crampon new` writes a configuration with answer 5.
+[`examples/rescue.toml`](../examples/rescue.toml) has more tools,
+[`examples/rescue-desktop.toml`](#a-rescue-disk-with-a-desktop) a desktop as well,
+and `crampon new` writes a configuration with answer 5.
 
 - `system.physical` adds the drivers and firmware of
   [real machines](physical.md#what-it-changes). Leave it out for VMs.
@@ -39,6 +40,26 @@ sudo crampon flash rescue.toml   # erases the USB drive you choose
 The output is `disk.iso`, an ISO 9660 image that is also a disk image. Burn it to
 a CD, attach it to a VM as a CD, or write it to a USB drive. Tools that ask, such
 as Rufus, must write it as an image ("DD mode"), not copy its files.
+
+## A rescue disk with a desktop
+
+[`examples/rescue-desktop.toml`](../examples/rescue-desktop.toml) starts Xfce, with
+GParted, Disks, Firefox, a file manager and the terminal tools of `rescue.toml`.
+From a copy of this repository:
+
+```sh
+crampon build examples/rescue-desktop.toml
+sudo crampon flash examples/rescue-desktop.toml
+```
+
+- The ISO is about 1.5 GB, and the machine needs 4 GiB of memory.
+- **Disks:** double-click one on the desktop to open it, encrypted ones included.
+  Nothing is mounted until you do. A hibernated Windows disk opens read-only.
+- **Wi-Fi:** click the network icon at the top right. A cable needs no setting up.
+- **Keyboard:** the layout is US. Change it under *Settings*, *Keyboard*, *Layout*.
+- **You are root**, without a password, and so is anyone at the machine.
+- If the desktop cannot start, there is a root shell on the screen instead.
+  `startx` tries again, and `nmtui` connects to Wi-Fi.
 
 ## In memory, or persistent
 
