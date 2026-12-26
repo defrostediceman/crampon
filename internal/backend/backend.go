@@ -37,8 +37,9 @@ type Options struct {
 	Format            string            `json:"format"`
 	Size              uint64            `json:"size"` // bytes
 	Arch              string            `json:"arch"`
-	APK               string            `json:"apk"` // verified apk.static
-	KeysDir           string            `json:"keys_dir"`
+	APK               string            `json:"apk"`                // verified apk.static
+	KeysDir           string            `json:"keys_dir"`           // Alpine's signing keys
+	GuestKeysDir      string            `json:"guest_keys_dir"`     // keys that only the guest trusts too
 	Repositories      string            `json:"repositories"`       // the guest's repositories file
 	ToolsRepositories string            `json:"tools_repositories"` // main and community, for the tools root
 	ToolsCache        string            `json:"tools_cache"`        // apk cache directories; "" for none

@@ -334,9 +334,15 @@ func (b *builder) mountpoint(name string) (string, error) {
 	return filepath.Join(b.dir, name), nil
 }
 
-// seedAPK gives a new root its repositories file and the Alpine signing
-// keys, writing each with write (path relative to the root).
-func (b *builder) seedAPK(repositories string, write func(name string, data []byte) error) error {
+// seedGuestAPK is seedAPK for the image. Alpine's keys come last, so that no
+// other key can take the place of one.
+func (b *builder) seedGuestAPK(write func(name string, data []byte) error) error {
+	return seedAPK(b.o.Repositories, []string{b.o.GuestKeysDir, b.o.KeysDir}, write)
+}
+
+// seedAPK gives a new root its repositories file and the signing keys in
+// keysDirs, writing each with write (path relative to the root).
+func seedAPK(repositories string, keysDirs []string, write func(name string, data []byte) error) error {
 	repos, err := os.ReadFile(repositories)
 	if err != nil {
 		return err
@@ -344,29 +350,36 @@ func (b *builder) seedAPK(repositories string, write func(name string, data []by
 	if err := write("etc/apk/repositories", repos); err != nil {
 		return err
 	}
-	keys, err := os.ReadDir(b.o.KeysDir)
-	if err != nil {
-		return err
-	}
-	for _, k := range keys {
-		data, err := os.ReadFile(filepath.Join(b.o.KeysDir, k.Name()))
+	for _, dir := range keysDirs {
+		keys, err := os.ReadDir(dir)
 		if err != nil {
 			return err
 		}
-		if err := write("etc/apk/keys/"+k.Name(), data); err != nil {
-			return err
+		for _, k := range keys {
+			data, err := os.ReadFile(filepath.Join(dir, k.Name()))
+			if err != nil {
+				return err
+			}
+			if err := write("etc/apk/keys/"+k.Name(), data); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
 }
 
 func (b *builder) installBase() error {
-	err := b.seedAPK(b.o.Repositories, func(name string, data []byte) error { return b.writeFile(name, data, 0o644) })
+	err := b.seedGuestAPK(func(name string, data []byte) error { return b.writeFile(name, data, 0o644) })
 	if err != nil {
 		return err
 	}
 	if err := b.apk("add", "--update-cache", "--initdb", basePackage); err != nil {
 		return err
+	}
+	// apk add only warns of a repository it cannot use, and takes what the
+	// others have instead.
+	if err := b.apk("update"); err != nil {
+		return fmt.Errorf("a package repository is unavailable, or not signed by its key: %w", err)
 	}
 	if b.o.Container != nil || b.o.Format == FormatUKI {
 		return nil

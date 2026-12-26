@@ -54,7 +54,9 @@ if [ -z "$old" ] && grep -q '^3\.24' /etc/alpine-release; then
 	# another FAT file system is not where the kernel goes
 	sed -i '1i UUID=1234-5678 /media/data vfat noauto 0 0' /etc/fstab
 	sed -i 's/v3\.24/v3.25/' /etc/apk/repositories
-	apk update && apk upgrade --available || fail "apk upgrade"
+	apk update || fail "apk update"
+	# a second try finishes what a dropped download broke off
+	apk upgrade --available || apk upgrade --available || fail "apk upgrade"
 	reboot
 	exit 0
 fi

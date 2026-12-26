@@ -210,6 +210,49 @@ func TestInvalidConfigurations(t *testing.T) {
 	}
 }
 
+func TestExtraRepositories(t *testing.T) {
+	const key = "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n-----END PUBLIC KEY-----\n"
+	load := func(repositories ...[2]string) error {
+		body := minimal
+		for _, r := range repositories {
+			body += "\n[[alpine.extra_repositories]]\nurl = \"" + r[0] + "\"\nkey_file = \"" + r[1] + "\"\n"
+		}
+		p := writeConfig(t, body)
+		for name, content := range map[string]string{
+			"a.pub": key, "other/a.pub": key, "two.pub": key + key,
+			"private": strings.ReplaceAll(key, "PUBLIC", "PRIVATE"),
+		} {
+			name = filepath.Join(filepath.Dir(p), name)
+			if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(name, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_, err := Load(p)
+		return err
+	}
+	const url = "https://example.org/v3.25/main"
+	if err := load([2]string{url, "a.pub"}, [2]string{url + "2", "a.pub"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range [][3]string{
+		{"http://example.org", "a.pub", "[1].url"},
+		{"https://me:secret@example.org", "a.pub", "[1].url"},
+		{"https://example.org/a b", "a.pub", "[1].url"},
+		{url, "a.pub", "repeated"},
+		{url + "2", "none.pub", "[1].key_file"},
+		{url + "2", "private", "one PEM public key"},
+		{url + "2", "two.pub", "one PEM public key"},
+		{url + "2", "other/a.pub", "another key"},
+	} {
+		if err := load([2]string{url, "a.pub"}, [2]string{tc[0], tc[1]}); err == nil || !strings.Contains(err.Error(), tc[2]) || strings.Contains(err.Error(), "secret") {
+			t.Errorf("%v: got %v", tc, err)
+		}
+	}
+}
+
 func TestPodman(t *testing.T) {
 	const image = "docker.io/library/busybox:1.37"
 	load := func(format, images, kube string) (*Config, error) {

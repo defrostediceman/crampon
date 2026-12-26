@@ -14,10 +14,36 @@ packages = ["curl", "example-agent=1.2.3-r0"]      # a name, or an exact version
   at build time and recorded in `manifest.json`; it cannot resolve below the
   `v3.25` branch trusted by this Crampon release. Select an older branch
   explicitly when it is intentional.
-- `main` is required; `testing` is allowed on `edge` only. Third-party
-  repositories are not supported, though a build hook can add them.
+- `main` is required; `testing` is allowed on `edge` only.
 - Packages are resolved at build time. Crampon adds what its features need,
   and `manifest.json` lists every installed package.
+
+## Other package repositories
+
+To install packages that are not Alpine's, such as your own, name their
+repository and the public key that signs it:
+
+```toml
+[alpine]
+packages = ["nginx"]
+
+[[alpine.extra_repositories]]
+url = "https://nginx.org/packages/alpine/v3.25/main"   # HTTPS only
+key_file = "nginx_signing.rsa.pub"                     # beside the configuration
+```
+
+- The URL is what you would add to `/etc/apk/repositories`, without the
+  architecture. The machine keeps it, so `apk upgrade` updates these packages too.
+- Keep the key's file name as its publisher gives it, since `apk` looks it up by
+  name.
+- Get the key from its publisher over HTTPS, and check it. The key can sign any
+  package, and packages run scripts as root, so add only repositories you trust.
+- If two repositories have a package, `apk` installs the newer version. An exact
+  version, such as `nginx=1.30.9-r1`, picks one, and `apk upgrade` then keeps it.
+- To move the machine to a new Alpine release, change the release in this URL too.
+
+A repository that needs a login is not supported: the login would be left in the
+image.
 
 ## Kernel
 

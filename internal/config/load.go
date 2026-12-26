@@ -285,7 +285,7 @@ func validate(c *Config) error {
 	if c.Alpine.Branch != "latest-stable" && c.Alpine.Branch != "edge" && !branchRE.MatchString(c.Alpine.Branch) {
 		add("alpine.branch: expected v<major>.<minor>, latest-stable, or edge")
 	}
-	if u, err := url.Parse(c.Alpine.Mirror); err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+	if !plainHTTPS(c.Alpine.Mirror) {
 		add("alpine.mirror: must be an HTTPS base URL without credentials, query, or fragment")
 	}
 	validateRepositories(c, add)
@@ -400,6 +400,41 @@ func validateRepositories(c *Config, add func(string, ...any)) {
 	if c.System.GrowRoot && !seen["community"] {
 		add("system.grow_root: needs the community repository (cloud-utils-growpart)")
 	}
+	keys := map[string]string{}
+	for i, r := range c.Alpine.Extra {
+		if !plainHTTPS(r.URL) || seen[r.URL] {
+			// without the URL, as it may hold a login
+			add("alpine.extra_repositories[%d].url: repeated, or not an HTTPS URL without credentials, query or fragment", i)
+		}
+		seen[r.URL] = true
+		if err := validateRepositoryKey(c.SourceDir, r.KeyFile); err != nil {
+			add("alpine.extra_repositories[%d].key_file: %v", i, err)
+		}
+		// apk finds a key by its file name.
+		name := filepath.Base(r.KeyFile)
+		if other, ok := keys[name]; ok && other != r.KeyFile {
+			add("alpine.extra_repositories[%d].key_file: another key is called %q too", i, name)
+		}
+		keys[name] = r.KeyFile
+	}
+}
+
+// plainHTTPS reports whether s is an HTTPS URL that apk can read from its
+// repositories file, with nothing secret in it.
+func plainHTTPS(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && u.Scheme == "https" && u.Host != "" && u.User == nil && u.RawQuery == "" && u.Fragment == "" && !strings.ContainsFunc(s, unicode.IsSpace)
+}
+
+func validateRepositoryKey(base, p string) error {
+	b, err := readInput(base, p)
+	if err != nil {
+		return err
+	}
+	if block, rest := pem.Decode(b); block == nil || block.Type != "PUBLIC KEY" || len(bytes.TrimSpace(rest)) > 0 {
+		return fmt.Errorf("%q must hold one PEM public key", p)
+	}
+	return nil
 }
 
 var (
@@ -465,14 +500,8 @@ func validateSecureBoot(c *Config, add func(string, ...any)) {
 			add("boot.secure_boot: needs both key and certificate")
 			return
 		}
-		f, err := OpenInput(c.SourceDir, in.path)
-		if err != nil {
-			add("boot.secure_boot.%s: %v", in.field, err)
-			return
-		}
-		pair[i], err = io.ReadAll(io.LimitReader(f, 1<<20))
-		_ = f.Close()
-		if err != nil {
+		var err error
+		if pair[i], err = readInput(c.SourceDir, in.path); err != nil {
 			add("boot.secure_boot.%s: %v", in.field, err)
 			return
 		}
@@ -699,12 +728,7 @@ func validateUsers(c *Config, add func(string, ...any)) {
 
 // validatePublicKeys keeps out a private key, which the image would give away.
 func validatePublicKeys(base, p string) error {
-	f, err := OpenInput(base, p)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, 1<<20))
+	b, err := readInput(base, p)
 	if err != nil {
 		return err
 	}
@@ -785,6 +809,16 @@ func validateInput(base, p string) error {
 		return err
 	}
 	return f.Close()
+}
+
+// readInput reads a small input, such as a key.
+func readInput(base, p string) ([]byte, error) {
+	f, err := OpenInput(base, p)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, 1<<20))
 }
 
 // OpenInput opens the local input p for reading. Symlinks in the directories

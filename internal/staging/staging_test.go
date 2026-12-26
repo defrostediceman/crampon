@@ -31,6 +31,27 @@ func TestPrepareMinimal(t *testing.T) {
 	}
 }
 
+func TestPrepareExtraRepositories(t *testing.T) {
+	cfg, err := config.Load(filepath.Join("..", "..", "tests", "integration", "full.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := cfg.Alpine.Extra[0]
+	second.URL += "line"
+	cfg.Alpine.Extra = append(cfg.Alpine.Extra, second) // with the same key
+	got, err := Prepare(t.TempDir(), cfg, "v3.25")
+	if err != nil {
+		t.Fatal(err)
+	}
+	repos, _ := os.ReadFile(got.Repositories)
+	if !strings.HasSuffix(string(repos), "/v3.25/community\n"+cfg.Alpine.Extra[0].URL+"\n"+second.URL+"\n") {
+		t.Errorf("repositories: %s", repos)
+	}
+	if keys, _ := os.ReadDir(got.KeysDir); len(keys) != 1 || keys[0].Name() != "nginx_signing.rsa.pub" {
+		t.Errorf("keys: %v", keys)
+	}
+}
+
 func TestHomeDirectoriesAreOwnedByTheUser(t *testing.T) {
 	content := "x"
 	u := config.User{Name: "a", UID: 1000, GID: 1000, Home: "/home/a", Shell: "/bin/ash"}

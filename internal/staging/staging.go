@@ -26,7 +26,7 @@ type Input struct {
 	SHA256 string `json:"sha256"`
 }
 type Result struct {
-	Root, Skeleton, HookDir, Repositories, GuestScript string
+	Root, Skeleton, HookDir, Repositories, KeysDir, GuestScript string
 	// SigningKey and SigningCert are the Secure Boot key pair, "" without one.
 	SigningKey, SigningCert string
 	Inputs                  []Input
@@ -36,8 +36,8 @@ type Result struct {
 const ImagesDir = "/var/lib/crampon/images"
 
 func Prepare(root string, cfg *config.Config, branch string) (*Result, error) {
-	r := &Result{Root: root, Skeleton: filepath.Join(root, "skeleton"), HookDir: filepath.Join(root, "hook")}
-	for _, d := range []string{r.Skeleton, r.HookDir} {
+	r := &Result{Root: root, Skeleton: filepath.Join(root, "skeleton"), HookDir: filepath.Join(root, "hook"), KeysDir: filepath.Join(root, "keys")}
+	for _, d := range []string{r.Skeleton, r.HookDir, r.KeysDir} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return nil, err
 		}
@@ -147,6 +147,19 @@ func Prepare(root string, cfg *config.Config, branch string) (*Result, error) {
 	var repos strings.Builder
 	for _, name := range cfg.Alpine.Repositories {
 		fmt.Fprintf(&repos, "%s/%s/%s\n", strings.TrimSuffix(cfg.Alpine.Mirror, "/"), branch, name)
+	}
+	staged := map[string]bool{} // repositories may share a key
+	for _, extra := range cfg.Alpine.Extra {
+		repos.WriteString(extra.URL + "\n")
+		if staged[extra.KeyFile] {
+			continue
+		}
+		staged[extra.KeyFile] = true
+		in, err := snapshot(cfg.SourceDir, extra.KeyFile, filepath.Join(r.KeysDir, filepath.Base(extra.KeyFile)), "repository_key")
+		if err != nil {
+			return nil, err
+		}
+		r.Inputs = append(r.Inputs, in)
 	}
 	if err := os.WriteFile(r.Repositories, []byte(repos.String()), 0o600); err != nil {
 		return nil, err

@@ -41,6 +41,14 @@ type Alpine struct {
 	Mirror       string   `toml:"mirror" json:"mirror"`
 	Repositories []string `toml:"repositories" json:"repositories"`
 	Packages     []string `toml:"packages" json:"packages"`
+	// Extra are package repositories that are not Alpine's.
+	Extra []Repository `toml:"extra_repositories" json:"extra_repositories"`
+}
+
+// Repository is a package repository and the public key that signs its index.
+type Repository struct {
+	URL     string `toml:"url" json:"url"`
+	KeyFile string `toml:"key_file" json:"key_file"`
 }
 type Kernel struct {
 	Flavour           string   `toml:"flavour" json:"flavour"`

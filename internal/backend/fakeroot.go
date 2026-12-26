@@ -207,7 +207,7 @@ func (b *builder) bootstrapVirtualGuest() error {
 			return err
 		}
 	}
-	if err := b.seedAPK(b.o.Repositories, func(name string, data []byte) error {
+	if err := b.seedGuestAPK(func(name string, data []byte) error {
 		return os.WriteFile(filepath.Join(b.dir, name), data, 0o644)
 	}); err != nil {
 		return err
