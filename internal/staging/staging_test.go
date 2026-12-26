@@ -31,6 +31,34 @@ func TestPrepareMinimal(t *testing.T) {
 	}
 }
 
+func TestResolvConfNamesTheInterfaceOfALinkLocalServer(t *testing.T) {
+	c := &config.Config{Network: config.Network{Mode: "static", Interface: "eth0", DNS: []string{"192.0.2.53", "2001:db8::53", "fe80::1"}}}
+	if got, want := renderResolvConf(c), "nameserver 192.0.2.53\nnameserver 2001:db8::53\nnameserver fe80::1%eth0\n"; !strings.Contains(got, want) {
+		t.Errorf("got %s", got)
+	}
+}
+
+func TestPrepareExtraRepositories(t *testing.T) {
+	cfg, err := config.Load(filepath.Join("..", "..", "tests", "integration", "full.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := cfg.Alpine.Extra[0]
+	second.URL += "line"
+	cfg.Alpine.Extra = append(cfg.Alpine.Extra, second) // with the same key
+	got, err := Prepare(t.TempDir(), cfg, "v3.25")
+	if err != nil {
+		t.Fatal(err)
+	}
+	repos, _ := os.ReadFile(got.Repositories)
+	if !strings.HasSuffix(string(repos), "/v3.25/community\n"+cfg.Alpine.Extra[0].URL+"\n"+second.URL+"\n") {
+		t.Errorf("repositories: %s", repos)
+	}
+	if keys, _ := os.ReadDir(got.KeysDir); len(keys) != 1 || keys[0].Name() != "nginx_signing.rsa.pub" {
+		t.Errorf("keys: %v", keys)
+	}
+}
+
 func TestHomeDirectoriesAreOwnedByTheUser(t *testing.T) {
 	content := "x"
 	u := config.User{Name: "a", UID: 1000, GID: 1000, Home: "/home/a", Shell: "/bin/ash"}

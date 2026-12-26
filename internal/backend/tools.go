@@ -59,7 +59,7 @@ func (b *builder) installRoot(name string, packages []string, ownership bool, ar
 		return err
 	}
 	// The tools root is Crampon's own, so plain writes are safe here.
-	err := b.seedAPK(b.o.ToolsRepositories, func(name string, data []byte) error {
+	err := seedAPK(b.o.ToolsRepositories, []string{b.o.KeysDir}, func(name string, data []byte) error {
 		return os.WriteFile(filepath.Join(dir, name), data, 0o644)
 	})
 	if err != nil {

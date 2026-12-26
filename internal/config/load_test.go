@@ -210,6 +210,75 @@ func TestInvalidConfigurations(t *testing.T) {
 	}
 }
 
+func TestStaticNetwork(t *testing.T) {
+	const v4, v6 = "address = \"192.0.2.2/24\"\n", "address6 = \"2001:db8::2/64\"\n"
+	for network, want := range map[string]string{
+		"mode = \"static\"\n" + v4: "",
+		"mode = \"static\"\n" + v6 + "gateway6 = \"fe80::1\"\ndns = [\"2001:db8::53\", \"192.0.2.53\"]\n": "",
+		"mode = \"static\"\n" + v4 + v6:                     "",
+		"mode = \"dhcp\"\n" + v6:                            "",
+		"mode = \"static\"\n":                               "network.address:",
+		"mode = \"static\"\ngateway = \"192.0.2.1\"\n" + v6: "network.address:",
+		"mode = \"static\"\naddress = \"2001:db8::2/64\"\n": "network.address:",
+		"mode = \"static\"\ndns = [\"example.org\"]\n" + v4: "network.dns:",
+		"mode = \"none\"\n" + v6:                            "not allowed with none",
+		"address6 = \"192.0.2.2/24\"\n":                     "network.address6:",
+		"address6 = \"2001:db8::2\"\n":                      "network.address6:",
+		"gateway6 = \"fe80::1\"\n":                          "network.address6:",
+		"address6 = \"ff02::5/64\"\n":                       "network.address6:",
+		"gateway6 = \"::\"\n" + v6:                          "network.gateway6:",
+		"gateway6 = \"192.0.2.1\"\n" + v6:                   "network.gateway6:",
+	} {
+		_, err := Load(writeConfig(t, strings.Replace(minimal, "[network]\n", "[network]\n"+network, 1)))
+		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+			t.Errorf("%q: got %v", network, err)
+		}
+	}
+}
+
+func TestExtraRepositories(t *testing.T) {
+	const key = "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n-----END PUBLIC KEY-----\n"
+	load := func(repositories ...[2]string) error {
+		body := minimal
+		for _, r := range repositories {
+			body += "\n[[alpine.extra_repositories]]\nurl = \"" + r[0] + "\"\nkey_file = \"" + r[1] + "\"\n"
+		}
+		p := writeConfig(t, body)
+		for name, content := range map[string]string{
+			"a.pub": key, "other/a.pub": key, "two.pub": key + key,
+			"private": strings.ReplaceAll(key, "PUBLIC", "PRIVATE"),
+		} {
+			name = filepath.Join(filepath.Dir(p), name)
+			if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(name, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_, err := Load(p)
+		return err
+	}
+	const url = "https://example.org/v3.25/main"
+	if err := load([2]string{url, "a.pub"}, [2]string{url + "2", "a.pub"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range [][3]string{
+		{"http://example.org", "a.pub", "[1].url"},
+		{"https://me:secret@example.org", "a.pub", "[1].url"},
+		{"https://example.org/a b", "a.pub", "[1].url"},
+		{url, "a.pub", "repeated"},
+		{url + "2", "none.pub", "[1].key_file"},
+		{url + "2", "private", "one PEM public key"},
+		{url + "2", "two.pub", "one PEM public key"},
+		{url + "2", "other/a.pub", "another key"},
+	} {
+		if err := load([2]string{url, "a.pub"}, [2]string{tc[0], tc[1]}); err == nil || !strings.Contains(err.Error(), tc[2]) || strings.Contains(err.Error(), "secret") {
+			t.Errorf("%v: got %v", tc, err)
+		}
+	}
+}
+
 func TestPodman(t *testing.T) {
 	const image = "docker.io/library/busybox:1.37"
 	load := func(format, images, kube string) (*Config, error) {

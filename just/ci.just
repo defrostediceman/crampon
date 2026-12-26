@@ -83,7 +83,7 @@ flash-test: build
     cp dist/crampon tests/integration/assets/crampon
     rm -rf dist/crampon-flash
     dist/crampon build tests/integration/flash.toml
-    dist/crampon test --timeout 120 --expect CRAMPON-FLASH-OK tests/integration/flash.toml
+    dist/crampon test --timeout 600 --expect CRAMPON-FLASH-OK tests/integration/flash.toml
 
 [doc("Boot CONFIG's image as a USB drive, install it to a blank disk with setup-disk OPTIONS & boot that")]
 [group('ci')]

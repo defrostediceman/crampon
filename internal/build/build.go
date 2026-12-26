@@ -130,6 +130,7 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 		Arch:              cfg.Image.Arch,
 		APK:               boot.apk,
 		KeysDir:           boot.keys,
+		GuestKeysDir:      stage.KeysDir,
 		Repositories:      stage.Repositories,
 		ToolsRepositories: boot.repos,
 		ToolsCache:        caches[0],

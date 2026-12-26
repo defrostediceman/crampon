@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path"
 	"path/filepath"
@@ -26,7 +27,7 @@ type Input struct {
 	SHA256 string `json:"sha256"`
 }
 type Result struct {
-	Root, Skeleton, HookDir, Repositories, GuestScript string
+	Root, Skeleton, HookDir, Repositories, KeysDir, GuestScript string
 	// SigningKey and SigningCert are the Secure Boot key pair, "" without one.
 	SigningKey, SigningCert string
 	Inputs                  []Input
@@ -36,8 +37,8 @@ type Result struct {
 const ImagesDir = "/var/lib/crampon/images"
 
 func Prepare(root string, cfg *config.Config, branch string) (*Result, error) {
-	r := &Result{Root: root, Skeleton: filepath.Join(root, "skeleton"), HookDir: filepath.Join(root, "hook")}
-	for _, d := range []string{r.Skeleton, r.HookDir} {
+	r := &Result{Root: root, Skeleton: filepath.Join(root, "skeleton"), HookDir: filepath.Join(root, "hook"), KeysDir: filepath.Join(root, "keys")}
+	for _, d := range []string{r.Skeleton, r.HookDir, r.KeysDir} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return nil, err
 		}
@@ -147,6 +148,19 @@ func Prepare(root string, cfg *config.Config, branch string) (*Result, error) {
 	var repos strings.Builder
 	for _, name := range cfg.Alpine.Repositories {
 		fmt.Fprintf(&repos, "%s/%s/%s\n", strings.TrimSuffix(cfg.Alpine.Mirror, "/"), branch, name)
+	}
+	staged := map[string]bool{} // repositories may share a key
+	for _, extra := range cfg.Alpine.Extra {
+		repos.WriteString(extra.URL + "\n")
+		if staged[extra.KeyFile] {
+			continue
+		}
+		staged[extra.KeyFile] = true
+		in, err := snapshot(cfg.SourceDir, extra.KeyFile, filepath.Join(r.KeysDir, filepath.Base(extra.KeyFile)), "repository_key")
+		if err != nil {
+			return nil, err
+		}
+		r.Inputs = append(r.Inputs, in)
 	}
 	if err := os.WriteFile(r.Repositories, []byte(repos.String()), 0o600); err != nil {
 		return nil, err
@@ -558,15 +572,23 @@ func homeDirs(c *config.Config, u config.User) []string {
 func renderNetwork(c *config.Config) string {
 	var b strings.Builder
 	b.WriteString("cat > /etc/network/interfaces <<'EOF'\nauto lo\niface lo inet loopback\n")
-	switch c.Network.Mode {
-	case "dhcp":
-		fmt.Fprintf(&b, "auto %s\niface %s inet dhcp\n", c.Network.Interface, c.Network.Interface)
-	case "static":
-		fmt.Fprintf(&b, "auto %s\niface %s inet static\n  address %s\n", c.Network.Interface, c.Network.Interface, c.Network.Address)
-		if c.Network.Gateway != "" {
-			fmt.Fprintf(&b, "  gateway %s\n", c.Network.Gateway)
+	if c.Network.Mode != "none" {
+		fmt.Fprintf(&b, "auto %s\n", c.Network.Interface)
+	}
+	static := func(family, address, gateway string) {
+		if address == "" {
+			return
+		}
+		fmt.Fprintf(&b, "iface %s %s static\n  address %s\n", c.Network.Interface, family, address)
+		if gateway != "" {
+			fmt.Fprintf(&b, "  gateway %s\n", gateway)
 		}
 	}
+	if c.Network.Mode == "dhcp" {
+		fmt.Fprintf(&b, "iface %s inet dhcp\n", c.Network.Interface)
+	}
+	static("inet", c.Network.Address, c.Network.Gateway)
+	static("inet6", c.Network.Address6, c.Network.Gateway6)
 	if c.HasWiFi() {
 		// Services that need the network start after this, so it waits for
 		// wpa_supplicant to join, but not for ever.
@@ -667,6 +689,9 @@ func renderResolvConf(c *config.Config) string {
 	var b strings.Builder
 	b.WriteString("cat > /etc/resolv.conf <<'EOF'\n")
 	for _, d := range c.Network.DNS {
+		if ip := net.ParseIP(d); ip.To4() == nil && ip.IsLinkLocalUnicast() {
+			d += "%" + c.Network.Interface // or no reply is taken as its
+		}
 		fmt.Fprintf(&b, "nameserver %s\n", d)
 	}
 	b.WriteString("EOF\n")

@@ -22,4 +22,7 @@ test "$(stat -c %a /home/operator/.config/app)" = 755
 # package cache, and GRUB's trigger does not fail it.
 apk add -q --no-progress jq
 apk del -q --no-progress jq
+# nginx is the other repository's, which apk upgrade will go on using.
+apk policy nginx | grep -A3 "^  $(nginx -v 2>&1 | cut -d/ -f2)-r" | grep -q https://nginx.org/packages/alpine
+test -f /etc/apk/keys/nginx_signing.rsa.pub
 echo "crampon build checks passed"

@@ -41,6 +41,14 @@ type Alpine struct {
 	Mirror       string   `toml:"mirror" json:"mirror"`
 	Repositories []string `toml:"repositories" json:"repositories"`
 	Packages     []string `toml:"packages" json:"packages"`
+	// Extra are package repositories that are not Alpine's.
+	Extra []Repository `toml:"extra_repositories" json:"extra_repositories"`
+}
+
+// Repository is a package repository and the public key that signs its index.
+type Repository struct {
+	URL     string `toml:"url" json:"url"`
+	KeyFile string `toml:"key_file" json:"key_file"`
 }
 type Kernel struct {
 	Flavour           string   `toml:"flavour" json:"flavour"`
@@ -82,6 +90,8 @@ type Network struct {
 	MAC       string   `toml:"mac" json:"mac,omitempty"`
 	Address   string   `toml:"address" json:"address,omitempty"`
 	Gateway   string   `toml:"gateway" json:"gateway,omitempty"`
+	Address6  string   `toml:"address6" json:"address6,omitempty"` // IPv6, beside DHCP or a static IPv4 address, or alone
+	Gateway6  string   `toml:"gateway6" json:"gateway6,omitempty"`
 	DNS       []string `toml:"dns" json:"dns,omitempty"`
 	WiFi      WiFi     `toml:"wifi" json:"wifi"`
 }

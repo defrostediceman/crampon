@@ -1,15 +1,17 @@
 # Security
 
-Configurations, their files and hooks are trusted input: hooks run as root in a
-chroot, which is not a security boundary. Run Crampon on a trusted host. A
-rootless build maps the image's root to you, but is still not a sandbox.
+Configurations, their files, hooks and package repositories are trusted input:
+hooks and package scripts run as root in a chroot, which is not a security
+boundary. Run Crampon on a trusted host. A rootless build maps the image's root
+to you, but is still not a sandbox.
 
 ## What Crampon guards against
 
 - **Bad input:** strict TOML, and local paths are checked and copied before
   use.
 - **Untrusted downloads:** `apk.static` is pinned, and every package is
-  checked against Alpine's embedded signing keys.
+  checked against Alpine's embedded signing keys, or in the image also those of
+  the [repositories you add](repositories-and-kernels.md#other-package-repositories).
 - **Harm to the host:** disk images are never mounted, builds run in private
   namespaces, and image writes cannot follow symlinks out. The single-ID
   rootless fallback mounts `fuse-overlayfs` only inside the private mount
@@ -53,7 +55,6 @@ they apply. The list describes the image as built. A running machine changes wit
 
 ## Not supported
 
-BIOS, custom partitions and third-party repository keys. Crampon does not
-encrypt disks itself, but `setup-disk` can when it
+BIOS and custom partitions. Crampon does not encrypt disks itself, but `setup-disk` can when it
 [installs an image](physical.md#encrypt-the-disk). For cross-architecture builds, the host's QEMU
 user-mode emulator is part of the trusted host.

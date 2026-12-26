@@ -1,6 +1,7 @@
-# Integration test configuration: exercises users, SSH, files, a build hook,
-# a first-boot script, a non-UTC timezone and static networking. CI builds it
-# with the repository's GitHub Action and boots it.
+# Integration test configuration: exercises users, SSH, files, another
+# package repository, a build hook, a first-boot script, a non-UTC timezone and
+# static networking. CI builds it with the repository's GitHub Action and boots
+# it.
 schema_version = 1
 
 [image]
@@ -10,7 +11,12 @@ output_dir = "../../dist/crampon-full"
 [alpine]
 branch = "v3.25"
 repositories = ["main", "community"]
-packages = ["qemu-guest-agent"]
+packages = ["qemu-guest-agent", "nginx"]
+
+# Its nginx is newer than Alpine's.
+[[alpine.extra_repositories]]
+url = "https://nginx.org/packages/alpine/v3.25/main"
+key_file = "assets/nginx_signing.rsa.pub"
 
 [kernel]
 flavour = "virt"
@@ -25,7 +31,9 @@ interface = "lan0"
 mac = "52:54:00:12:34:56"
 address = "10.0.2.15/24"
 gateway = "10.0.2.2"
-dns = ["10.0.2.3"]
+address6 = "fd00:6372::15/64"
+gateway6 = "fe80::2"
+dns = ["10.0.2.3", "fd00:6372::3"]
 
 [ssh]
 enabled = true

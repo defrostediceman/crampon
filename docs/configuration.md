@@ -213,8 +213,16 @@ interface = "eth0"
 mac = "52:54:00:12:34:56" # optional: find this NIC and name it "eth0"
 address = "192.0.2.10/24"
 gateway = "192.0.2.1"
-dns = ["192.0.2.53"]
+address6 = "2001:db8::10/64"
+gateway6 = "fe80::1"
+dns = ["192.0.2.53", "2001:db8::53"]
 ```
+
+- With `mode = "static"`, give an IPv4 address, an IPv6 one, or both.
+- With `mode = "dhcp"`, you can add `address6` and `gateway6`: IPv4 comes from
+  DHCP, and so do the name servers.
+- Without `address6`, a machine still gets IPv6 addresses by itself where the
+  router announces the network.
 
 `mac` binds the configuration to one VM NIC even when discovery order changes.
 At boot Crampon finds that MAC before networking starts, moves any NIC already
