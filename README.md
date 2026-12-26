@@ -7,8 +7,10 @@ images.
 [Install](docs/installation.md) the static binary, then:
 
 ```sh
+crampon new                # answer a few questions to write image.toml
 crampon build image.toml   # rootless, or with sudo
 crampon test image.toml    # boot it and wait for the login prompt
+crampon flash image.toml   # write it to a USB drive or SD card
 crampon update             # verified update from the latest GitHub release
 ```
 
@@ -33,9 +35,11 @@ default = ["nginx"]
 - x86_64 and aarch64, natively or cross-built.
 - Secure Boot with your own key, and USB drives that install to a machine's
   disk, encrypted if you like.
+- Container images and kube files built in, which start without a network.
 - Users, SSH keys, files, networking, services, build and first-boot hooks,
   root growth, cloud-init or tiny-cloud, systemd-vmspawn credentials.
-- Each image comes with a `manifest.json` recording how it was built.
+- Each image comes with a `manifest.json` recording how it was built, and an SBOM
+  for vulnerability scanners.
 
 It follows [`alpine-make-vm-image`](https://github.com/alpinelinux/alpine-make-vm-image)
 step by step, without mounting the image. A pinned copy is embedded for its

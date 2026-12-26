@@ -1,0 +1,45 @@
+# Integration test configuration: joins a Wi-Fi network of simulated radios,
+# which appear late, as real ones do while their firmware loads. The access
+# point is in the VM too, in a network namespace of its own.
+schema_version = 1
+
+[image]
+name = "crampon-wifi"
+output_dir = "../../dist/crampon-wifi"
+
+[alpine]
+branch = "v3.25"
+repositories = ["main", "community"]
+packages = ["hostapd", "iw"]
+
+[kernel]
+flavour = "lts"
+
+# With DHCP, the time it takes to get an address would hide a script that
+# starts before the image has joined.
+[network]
+mode = "static"
+address = "192.0.2.10/24"
+
+[network.wifi]
+ssid = 'Crampon 5" #1'
+passphrase_file = "assets/wifi-passphrase"
+country = "GB"
+
+[[files]]
+source = "assets/wifi-radios.sh"
+destination = "/etc/init.d/radios"
+mode = "0755"
+
+[[files]]
+source = "assets/wifi-access-point.sh"
+destination = "/usr/libexec/access-point"
+mode = "0755"
+
+[services]
+boot = ["radios"]
+
+[first_boot]
+scripts = ["assets/wifi-first-boot.sh"]
+needs_network = true
+timeout_seconds = 300

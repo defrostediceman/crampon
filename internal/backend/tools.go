@@ -26,11 +26,16 @@ const toolsWork = "/work"
 
 func (b *builder) installTools() error {
 	packages := toolPackages
-	if b.o.Format == FormatUKI {
+	if b.o.Container != nil {
+		packages = nil
+	} else if b.o.Format == FormatUKI {
 		packages = ukiToolPackages
 		if b.o.SigningKey != "" {
 			packages = append(slices.Clone(packages), "sbsigntool")
 		}
+	}
+	if b.o.SBOM {
+		packages = append(slices.Clone(packages), "syft")
 	}
 	if err := b.installRoot("tools", packages, false, HostArch()); err != nil {
 		return err
@@ -119,6 +124,17 @@ func (b *builder) installRoot(name string, packages []string, ownership bool, ar
 		b.tools = dir
 	}
 	return nil
+}
+
+// SBOMFile is written into the work directory: the software in the image, in
+// CycloneDX.
+const SBOMFile = "sbom.cdx.json"
+
+// writeSBOM lists the packages and programs in the root file system.
+func (b *builder) writeSBOM() error {
+	// The kernel's package covers its hundreds of modules.
+	return b.tool([]string{"SYFT_CHECK_FOR_APP_UPDATE=false", "SYFT_FILE_METADATA_SELECTION=none", "SYFT_LINUX_KERNEL_CATALOG_MODULES=false"},
+		"syft", "scan", "--quiet", "--source-name", b.o.Name, "--output", "cyclonedx-json="+path.Join(toolsWork, SBOMFile), "dir:"+b.inTools(b.dir))
 }
 
 // inTools returns where a path in the work directory appears in the tools root.

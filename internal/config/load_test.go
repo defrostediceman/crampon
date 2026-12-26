@@ -210,6 +210,65 @@ func TestInvalidConfigurations(t *testing.T) {
 	}
 }
 
+func TestPodman(t *testing.T) {
+	const image = "docker.io/library/busybox:1.37"
+	load := func(format, images, kube string) (*Config, error) {
+		body := strings.Replace(minimal, "[alpine]", "[alpine]\nrepositories = [\"main\", \"community\"]", 1)
+		p := writeConfig(t, strings.Replace(body, "[image]", "[image]\nformat = \""+format+"\"", 1)+"\n[podman]\nimages = ["+images+"]\nkube = [\""+kube+"\"]\n")
+		if err := os.WriteFile(filepath.Join(filepath.Dir(p), "web.yaml"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return Load(p)
+	}
+	if _, err := load("raw", `"`+image+`", "`+image+"@sha256:"+strings.Repeat("a", 64)+`"`, "web.yaml"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range [][4]string{
+		{"raw", `"busybox"`, "web.yaml", "not a full name"},
+		{"raw", `"` + image + `", "` + image + `"`, "web.yaml", "repeated"},
+		{"raw", `"` + image + `"`, "none.yaml", "podman.kube[0]"},
+		{"uki", `"` + image + `"`, "web.yaml", "only for disk images"},
+	} {
+		if _, err := load(tc[0], tc[1], tc[2]); err == nil || !strings.Contains(err.Error(), tc[3]) {
+			t.Errorf("%v: got %v", tc, err)
+		}
+	}
+}
+
+func TestWiFi(t *testing.T) {
+	const wifi = "\n[network.wifi]\nssid = \"a \\\"b\\\" # c\"\npassphrase_file = \"wifi\"\ncountry = \"GB\"\n"
+	load := func(body, passphrase string) (*Config, error) {
+		p := writeConfig(t, strings.Replace(minimal, "[kernel]", "[kernel]\nflavour = \"lts\"", 1)+body)
+		if err := os.WriteFile(filepath.Join(filepath.Dir(p), "wifi"), []byte(passphrase), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return Load(p)
+	}
+	cfg, err := load(wifi, "correct horse\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Network.Interface != "wlan0" || !slices.Contains(cfg.EffectivePackages(), "wpa_supplicant") {
+		t.Errorf("interface %q, packages %q", cfg.Network.Interface, cfg.EffectivePackages())
+	}
+	for name, c := range map[string]struct{ body, passphrase, want string }{
+		"country":    {strings.Replace(wifi, "GB", "gb", 1), "correct horse", "country"},
+		"ssid":       {strings.Replace(wifi, "a ", `a\n`, 1), "correct horse", "wifi.ssid"},
+		"cloud-init": {wifi + "[cloud]\ninit = \"tiny-cloud\"\n", "correct horse", "cloud.init"},
+		"file":       {wifi + "[[files]]\ndestination = \"/etc/conf.d/wpa_supplicant\"\ncontent = \"\"\n", "correct horse", "written from network.wifi"},
+		"not a file": {strings.Replace(wifi, "= \"wifi\"", "= \"correct horse\"", 1), "correct horse", "no such file"},
+		"short":      {wifi, "secret", "8 to 63"},
+		"two lines":  {wifi, "correct horse\nbattery staple\n", "8 to 63"},
+	} {
+		_, err := load(c.body, c.passphrase)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v", name, err)
+		} else if strings.Contains(err.Error(), c.passphrase) {
+			t.Errorf("%s: the error holds the passphrase", name)
+		}
+	}
+}
+
 func TestParseSize(t *testing.T) {
 	for in, want := range map[string]uint64{"1GiB": 1 << 30, "512MiB": 512 << 20, "42": 42} {
 		got, err := ParseSize(in)

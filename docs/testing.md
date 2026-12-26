@@ -48,6 +48,8 @@ crampon build tests/integration/physical-secure-boot.toml
 just install-test tests/integration/physical-secure-boot.toml "-e -L"
 ```
 
+`just flash-test` tries `crampon flash` in a VM, on simulated drives.
+
 ## Raspberry Pi
 
 `crampon test` cannot boot [Raspberry Pi](raspberry-pi.md) images. From a

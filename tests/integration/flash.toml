@@ -1,0 +1,22 @@
+# Integration test configuration: crampon flash, inside a VM, on simulated
+# removable drives. `just flash-test` puts the crampon binary beside it.
+schema_version = 1
+
+[image]
+name = "crampon-flash"
+output_dir = "../../dist/crampon-flash"
+
+[alpine]
+branch = "v3.25"
+packages = ["e2fsprogs", "sfdisk"]
+
+[kernel]
+flavour = "lts" # virt has no scsi_debug
+
+[[files]]
+source = "assets/crampon"
+destination = "/usr/local/bin/crampon"
+mode = "0755"
+
+[first_boot]
+scripts = ["assets/flash-first-boot.sh"]

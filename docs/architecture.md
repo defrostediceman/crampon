@@ -18,7 +18,7 @@ ESP (mkfs.fat, mcopy) + ext4 (mkfs.ext4 -d) -> GPT (or MBR) disk -> qemu-img con
                 kernel to systemd's EFI stub as PE sections
    or, for oci: the directory as one layer of an OCI image archive
     v
-frontend: verify, write manifest.json and SHA256SUMS, publish
+frontend: verify, write manifest.json and SHA256SUMS, publish with sbom.cdx.json
 ```
 
 ## Following alpine-make-vm-image

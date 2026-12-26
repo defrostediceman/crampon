@@ -115,7 +115,7 @@ func build(ctx context.Context, o *Options, log io.Writer) (err error) {
 		run  func() error
 		on   bool
 	}{
-		{"Installing image tools", b.installTools, machine},
+		{"Installing image tools", b.installTools, every},
 		{"Installing base system", b.installBase, every},
 		{"Preparing chroot", b.prepareChroot, every},
 		{"Installing kernel " + o.KernelPackage, b.installKernel, machine},
@@ -152,6 +152,12 @@ func build(ctx context.Context, o *Options, log io.Writer) (err error) {
 	}
 	if o.VirtualOwnership {
 		if err := b.normalizeOwnership(o.Container == nil); err != nil {
+			return err
+		}
+	}
+	if o.SBOM {
+		fmt.Fprintln(log, "\n> Listing the image's software")
+		if err := b.writeSBOM(); err != nil {
 			return err
 		}
 	}
@@ -205,6 +211,11 @@ func (b *builder) chroot(dir, script string) error {
 // and renamed into place, so it replaces an existing file, or a symlink, rather
 // than writing through it, and leaves other hard links to an old file alone.
 func (b *builder) writeFile(name string, data []byte, mode os.FileMode) error {
+	return b.copyFile(name, bytes.NewReader(data), mode)
+}
+
+// copyFile is writeFile for data that may not fit in memory.
+func (b *builder) copyFile(name string, data io.Reader, mode os.FileMode) error {
 	dir, err := b.resolveDir(path.Dir(name))
 	if err != nil {
 		return err
@@ -216,7 +227,7 @@ func (b *builder) writeFile(name string, data []byte, mode os.FileMode) error {
 	if err != nil {
 		return err
 	}
-	_, writeErr := f.Write(data)
+	_, writeErr := io.Copy(f, data)
 	if err := errors.Join(writeErr, f.Close()); err != nil {
 		_ = b.root.Remove(tmp)
 		return err
@@ -637,16 +648,17 @@ func (b *builder) copySkeleton() error {
 			_, err := b.resolveDir(rel)
 			return err
 		case d.Type().IsRegular():
-			data, err := os.ReadFile(p)
+			data, err := os.Open(p)
 			if err != nil {
 				return err
 			}
+			defer data.Close()
 			info, err := d.Info()
 			if err != nil {
 				return err
 			}
 			fmt.Fprintf(b.log, "/%s\n", rel)
-			return b.writeFile(rel, data, info.Mode().Perm()&^0o022)
+			return b.copyFile(rel, data, info.Mode().Perm()&^0o022)
 		default:
 			return fmt.Errorf("skeleton entry %s is not a regular file or directory", rel)
 		}

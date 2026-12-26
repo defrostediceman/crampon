@@ -2,7 +2,9 @@
 package staging
 
 import (
+	"crypto/pbkdf2"
 	"crypto/rand"
+	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -29,6 +31,9 @@ type Result struct {
 	SigningKey, SigningCert string
 	Inputs                  []Input
 }
+
+// ImagesDir holds container images, in an OCI layout, until the first boot.
+const ImagesDir = "/var/lib/crampon/images"
 
 func Prepare(root string, cfg *config.Config, branch string) (*Result, error) {
 	r := &Result{Root: root, Skeleton: filepath.Join(root, "skeleton"), HookDir: filepath.Join(root, "hook")}
@@ -98,8 +103,28 @@ func Prepare(root string, cfg *config.Config, branch string) (*Result, error) {
 		}
 	}
 	services := map[string]string{}
+	if cfg.HasWiFi() {
+		if err := stageWiFi(r.Skeleton, cfg); err != nil {
+			return nil, err
+		}
+		services["crampon-wifi"] = wifiService(cfg)
+	}
 	if cfg.System.GrowRoot {
 		services["crampon-growroot"] = growRootService
+	}
+	if cfg.HasPodman() {
+		dir := filepath.Join(r.Skeleton, "etc", "containers", "kube")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return nil, err
+		}
+		for _, p := range cfg.Podman.Kube {
+			in, err := snapshot(cfg.SourceDir, p, filepath.Join(dir, filepath.Base(p)), "kube")
+			if err != nil {
+				return nil, err
+			}
+			r.Inputs = append(r.Inputs, in)
+		}
+		services["crampon-podman"] = podmanService(cfg)
 	}
 	if cfg.Network.MAC != "" {
 		services["crampon-network-name"] = networkNameService(cfg)
@@ -155,6 +180,115 @@ func stageKeyPair(r *Result, cfg *config.Config) error {
 	}
 	r.Inputs = append(r.Inputs, in)
 	return nil
+}
+
+// stageWiFi writes what Alpine's setup-interfaces would. The passphrase stays
+// out of the inputs, as the manifest's digest of it could be guessed.
+func stageWiFi(root string, cfg *config.Config) error {
+	passphrase, err := cfg.WiFiPassphrase()
+	if err != nil {
+		return fmt.Errorf("network.wifi.passphrase_file: %w", err)
+	}
+	dir := filepath.Join(root, "etc", "wpa_supplicant")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	// In hexadecimal, as wpa_supplicant takes a # after a lone " in a quoted
+	// value for a comment. WPA2 uses the key, and WPA3 the passphrase.
+	key, err := pbkdf2.Key(sha1.New, passphrase, []byte(cfg.Network.WiFi.SSID), 4096, 32)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, "wpa_supplicant.conf"), fmt.Appendf(nil, `ctrl_interface=/run/wpa_supplicant
+country=%s
+sae_pwe=2
+# %s
+network={
+	ssid=%x
+	scan_ssid=1
+	key_mgmt=WPA-PSK WPA-PSK-SHA256 SAE
+	psk=%x
+	sae_password=%x
+	ieee80211w=1
+}
+`, cfg.Network.WiFi.Country, cfg.Network.WiFi.SSID, cfg.Network.WiFi.SSID, key, passphrase), 0o600)
+}
+
+// wifiService waits for the wireless interface, which appears once its driver
+// has loaded its firmware; Alpine's services would fail without it.
+func wifiService(c *config.Config) string {
+	return fmt.Sprintf(`#!/sbin/openrc-run
+description="Wait for the wireless interface"
+
+depend() {
+	after hwdrivers modules
+	before wpa_supplicant networking
+}
+
+start() {
+	ebegin "Waiting for %[1]s"
+	timeout 30 sh -c 'until [ -e /sys/class/net/%[1]s ]; do sleep 1; done'
+	eend $? "no wireless interface %[1]s"
+	return 0 # or OpenRC would try, and wait, again
+}
+`, c.Network.Interface)
+}
+
+// podmanService loads the images that the build left in ImagesDir into Podman's
+// storage and starts the kube files, each of them once. Alpine's podman service
+// starts the containers at later boots, by their restart policy.
+func podmanService(c *config.Config) string {
+	var images, files strings.Builder
+	for _, image := range c.Podman.Images {
+		images.WriteString(" " + sh(image))
+	}
+	for _, p := range c.Podman.Kube {
+		files.WriteString(" " + sh(filepath.Base(p)))
+	}
+	return `#!/sbin/openrc-run
+description="Load container images and start kube files, once"
+
+depend() {
+	need sysfs cgroups
+	use net
+	before podman
+}
+
+start() {
+	local state=/var/lib/crampon/podman images=` + ImagesDir + ` started="" failed=""
+	mkdir -p $state
+	# without the images, on a disk that setup-disk installed to, Podman
+	# downloads them
+	if [ ! -e $state/.loaded ] && [ -e $images ]; then
+		ebegin "Loading container images"
+		# Podman does not wait for the disk, so a power cut can break its storage.
+		if [ -e $state/.loading ]; then
+			rm -rf /var/lib/containers/storage /etc/containers/networks/podman-default-kube-network.json
+		fi
+		touch $state/.loading
+		sync
+		for image in` + images.String() + `; do
+			podman pull -q "oci:$images:$image" >/dev/null || { eend 1; return 1; }
+		done
+		eend 0
+	fi
+	for file in` + files.String() + `; do
+		[ ! -e "$state/$file" ] || continue
+		ebegin "Starting $file"
+		podman kube play --replace "/etc/containers/kube/$file" >/dev/null
+		if eend $?; then
+			started="$started $file"
+		else
+			failed=1
+		fi
+	done
+	sync
+	for file in .loaded $started; do touch "$state/$file"; done
+	sync
+	rm -rf $images
+	[ -z "$failed" ]
+}
+`
 }
 
 func snapshot(base, source, dest, kind string) (Input, error) {
@@ -240,6 +374,11 @@ func renderGuestScript(c *config.Config) string {
 		if c.Network.MAC != "" {
 			b.WriteString("cat >> /etc/conf.d/networking <<'EOF'\nrc_need=\"${rc_need:+$rc_need }crampon-network-name\"\nEOF\nrc-update add crampon-network-name boot\n")
 		}
+		if c.HasWiFi() {
+			// Alpine is to run it as a user of its own, who could not read its
+			// configuration.
+			fmt.Fprintf(&b, "printf 'wpa_supplicant_args=\"-i%s\"\\ncommand_user=root:root\\n' >> /etc/conf.d/wpa_supplicant\nrc-update add crampon-wifi boot\nrc-update add wpa_supplicant boot\n", c.Network.Interface)
+		}
 		b.WriteString("rc-update add networking boot\n")
 	}
 	if c.SSH.Enabled {
@@ -247,6 +386,9 @@ func renderGuestScript(c *config.Config) string {
 	}
 	if c.System.GrowRoot {
 		b.WriteString("rc-update add crampon-growroot boot\n")
+	}
+	if c.HasPodman() {
+		b.WriteString("rc-update add podman default\nrc-update add crampon-podman default\n")
 	}
 	if c.ImportsCredentials() {
 		b.WriteString("rc-update add crampon-credentials boot\n")
@@ -382,6 +524,8 @@ func installList(c *config.Config) string {
 		"+etc/init.d", // Alpine's own rules take only its links
 		"+home", "+root", "+opt", "+srv", "+usr/local", "+usr/libexec/crampon", "+var",
 		"-var/cache", "-var/log", "-var/tmp", "-var/lib/apk",
+		// lbu loses the extended attributes that container images rely on
+		"-var/lib/containers", "-var/lib/crampon/images", "-var/lib/crampon/podman",
 		// each machine has its own
 		"-etc/ssh/ssh_host_*", "-etc/dropbear/dropbear_*_host_key*", "-etc/machine-id", "-var/lib/dhcpcd", "-var/lib/seedrng", "-var/lib/misc/random-seed",
 	}
@@ -422,6 +566,11 @@ func renderNetwork(c *config.Config) string {
 		if c.Network.Gateway != "" {
 			fmt.Fprintf(&b, "  gateway %s\n", c.Network.Gateway)
 		}
+	}
+	if c.HasWiFi() {
+		// Services that need the network start after this, so it waits for
+		// wpa_supplicant to join, but not for ever.
+		fmt.Fprintf(&b, "  pre-up ! [ -e /sys/class/net/%[1]s ] || timeout 30 sh -c 'until grep -q up /sys/class/net/%[1]s/operstate; do sleep 1; done' || true\n", c.Network.Interface)
 	}
 	b.WriteString("EOF\n")
 	return b.String()
@@ -545,9 +694,9 @@ func stageFirstBoot(root string, cfg *config.Config, inputs []Input) error {
 	if err := os.WriteFile(filepath.Join(libexec, "first-boot-runner"), []byte(runner.String()), 0o700); err != nil {
 		return err
 	}
-	depend := "\tafter localmount\n"
+	depend := "\tafter localmount podman\n"
 	if cfg.FirstBoot.NeedsNetwork {
-		depend = "\tneed net\n\tafter localmount\n"
+		depend = "\tneed net\n\tafter localmount podman\n"
 	}
 	service := "#!/sbin/openrc-run\nname=\"Crampon first boot\"\ncommand=/usr/libexec/crampon/first-boot-runner\ncommand_background=no\n\ndepend() {\n" + depend + "}\n"
 	return os.WriteFile(filepath.Join(initDir, "crampon-first-boot"), []byte(service), 0o755)

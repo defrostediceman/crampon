@@ -30,6 +30,8 @@ const guestIDs = 65536
 
 // Options describes one build, passed to the helper as JSON.
 type Options struct {
+	Name              string            // of the image
+	SBOM              bool              // list the software in it, in SBOMFile
 	Work              string            `json:"work"`   // private work directory; must exist
 	Output            string            `json:"output"` // image to create, in Work
 	Format            string            `json:"format"`

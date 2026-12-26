@@ -49,12 +49,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "-V", "--version":
 		fmt.Fprintf(stdout, "crampon %s (schema 1, backend %s)\n", version, backendRevision)
 		return 0
+	case "new":
+		return newConfig(args[1:], os.Stdin, stdout, stderr)
 	case "validate":
 		return validate(args[1:], stdout, stderr)
 	case "build":
 		return build(args[1:], stdout, stderr)
 	case "test":
 		return test(args[1:], stderr)
+	case "flash":
+		return flash(args[1:], os.Stdin, stdout, stderr)
+	case "imager":
+		return imager(args[1:], stdout, stderr)
 	case "update":
 		return update(args[1:], stdout, stderr)
 	default:
@@ -70,16 +76,9 @@ func validate(args []string, stdout, stderr io.Writer) int {
 	jsonOutput := fs.Bool("json", false, "write a machine-readable validation result")
 	overrides := setFlag(fs)
 	fs.Usage = func() { fmt.Fprintln(stderr, "usage: crampon validate [--json] [--set table.key=value]... [config]") }
-	args, err := parseArgs(fs, args)
-	if err != nil || len(args) > 1 {
-		if err == nil {
-			fs.Usage()
-		}
+	path, ok := parseTarget(fs, args)
+	if !ok {
 		return 2
-	}
-	path := "./image.toml"
-	if len(args) == 1 {
-		path = args[0]
 	}
 	cfg, err := config.LoadWith(path, *overrides)
 	if *jsonOutput {
@@ -124,16 +123,13 @@ func build(args []string, stdout, stderr io.Writer) int {
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "usage: crampon build [--container [--runtime podman|docker] [--image ref]] [--no-cache] [--set table.key=value]... [config]")
 	}
-	args, err := parseArgs(fs, args)
-	if err != nil || len(args) > 1 || ((*runtime != "" || *image != "") && !*container) {
-		if err == nil {
-			fs.Usage()
-		}
+	path, ok := parseTarget(fs, args)
+	if !ok {
 		return 2
 	}
-	path := "./image.toml"
-	if len(args) == 1 {
-		path = args[0]
+	if (*runtime != "" || *image != "") && !*container {
+		fs.Usage()
+		return 2
 	}
 	cfg, err := config.LoadWith(path, *overrides)
 	if err != nil {
@@ -354,6 +350,21 @@ func parseArgs(fs *flag.FlagSet, args []string) ([]string, error) {
 	}
 }
 
+// parseTarget parses the flags and the one argument a command may have.
+func parseTarget(fs *flag.FlagSet, args []string) (string, bool) {
+	args, err := parseArgs(fs, args)
+	switch {
+	case err != nil:
+		return "", false
+	case len(args) == 0:
+		return "./image.toml", true
+	case len(args) == 1:
+		return args[0], true
+	}
+	fs.Usage()
+	return "", false
+}
+
 // setFlag adds the repeatable --set table.key=value flag.
 func setFlag(fs *flag.FlagSet) *[]string {
 	var overrides []string
@@ -375,16 +386,13 @@ func test(args []string, stderr io.Writer) int {
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "usage: crampon test [--no-cache] [--set table.key=value]... [--expect regex] [--timeout seconds] [--cidata dir] [config | output-dir]")
 	}
-	args, err := parseArgs(fs, args)
-	if err != nil || len(args) > 1 || *timeout <= 0 {
-		if err == nil {
-			fs.Usage()
-		}
+	target, ok := parseTarget(fs, args)
+	if !ok {
 		return 2
 	}
-	target := "./image.toml"
-	if len(args) == 1 {
-		target = args[0]
+	if *timeout <= 0 {
+		fs.Usage()
+		return 2
 	}
 	t, err := buildrun.ResolveTestTarget(target, *overrides)
 	if err != nil {
@@ -420,9 +428,12 @@ func usage(w io.Writer) {
 	fmt.Fprintln(w, `Crampon builds Alpine VM images from declarative TOML.
 
 Usage:
+  crampon new [config]
   crampon validate [--json] [--set table.key=value]... [config]
   crampon build [--container [--runtime podman|docker] [--image ref]] [--no-cache] [--set table.key=value]... [config]
   crampon test [--no-cache] [--set table.key=value]... [--expect regex] [--timeout seconds] [--cidata dir] [config | output-dir]
+  crampon flash [--set table.key=value]... [[--yes] --drive name] [config | output-dir]
+  crampon imager [--set table.key=value]... [--url https://...] [config | output-dir]
   crampon update
   crampon --version
 

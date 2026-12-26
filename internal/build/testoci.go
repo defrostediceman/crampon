@@ -23,7 +23,7 @@ import (
 // testContainer loads an OCI image into Podman or Docker and runs it. With
 // Expect, the image's own command runs and its output must match; otherwise a
 // shell prints the Alpine release.
-func testContainer(ctx context.Context, t *TestTarget, o backend.TestOptions, stderr io.Writer) error {
+func testContainer(ctx context.Context, t *Target, o backend.TestOptions, stderr io.Writer) error {
 	if o.CIDATA != "" {
 		return errors.New("a NoCloud seed is not used by an OCI image")
 	}

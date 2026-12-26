@@ -139,7 +139,11 @@ func Write(dir string, doc *Document) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	return WriteChecksums(dir, []string{doc.Image.File, "manifest.json"})
+	names := []string{doc.Image.File, "manifest.json"}
+	if _, err := os.Stat(filepath.Join(dir, "sbom.cdx.json")); err == nil {
+		names = append(names, "sbom.cdx.json")
+	}
+	return WriteChecksums(dir, names)
 }
 
 func WriteChecksums(dir string, names []string) error {

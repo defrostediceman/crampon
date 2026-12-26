@@ -4,5 +4,6 @@
 *.qcow2
 *.raw
 *.log
+/tests/integration/assets/crampon
 /tests/integration/assets/secure-boot.key
 /tests/integration/assets/secure-boot.crt

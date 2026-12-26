@@ -82,11 +82,20 @@ func Resolve(ctx context.Context, mirror, selector, arch string) (Resolution, er
 }
 
 func supportedLatestStable(branch string) bool {
+	return branch != "edge" && AtLeast(branch, minimumLatestStableMajor, minimumLatestStableMinor)
+}
+
+// AtLeast reports whether branch is edge, or a stable branch no older than
+// vwantMajor.wantMinor.
+func AtLeast(branch string, wantMajor, wantMinor int) bool {
+	if branch == "edge" {
+		return true
+	}
 	var major, minor int
 	if _, err := fmt.Sscanf(branch, "v%d.%d", &major, &minor); err != nil {
 		return false
 	}
-	return major > minimumLatestStableMajor || major == minimumLatestStableMajor && minor >= minimumLatestStableMinor
+	return major > wantMajor || major == wantMajor && minor >= wantMinor
 }
 
 func parseMetadata(body []byte, arch string) (string, string, bool) {

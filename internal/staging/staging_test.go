@@ -292,6 +292,27 @@ func TestSigningKeyIsOnlyOnDisks(t *testing.T) {
 	}
 }
 
+func TestWiFiPassphraseStaysOutOfTheManifest(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "wifi"), []byte("correct horse\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{SourceDir: dir}
+	cfg.Network.WiFi = config.WiFi{SSID: "Home", PassphraseFile: "wifi", Country: "GB"}
+	r, err := Prepare(t.TempDir(), cfg, "v3.25")
+	if err != nil {
+		t.Fatal(err)
+	}
+	conf, err := os.ReadFile(filepath.Join(r.Skeleton, "etc", "wpa_supplicant", "wpa_supplicant.conf"))
+	if err != nil || !strings.Contains(string(conf), "\tssid=486f6d65\n") || !strings.Contains(string(conf), "\tsae_password=636f727265637420686f727365\n") {
+		t.Fatalf("%v: %s", err, conf)
+	}
+	// The manifest publishes the inputs, and a passphrase's digest can be guessed.
+	if len(r.Inputs) > 0 {
+		t.Fatalf("inputs: %v", r.Inputs)
+	}
+}
+
 func TestInstallListIsForPhysicalImages(t *testing.T) {
 	content := "x"
 	cfg := &config.Config{Files: []config.File{{Destination: "/usr/share/app/file", Content: &content}}, Users: []config.User{{Name: "bob", Home: "/data/bob"}}}

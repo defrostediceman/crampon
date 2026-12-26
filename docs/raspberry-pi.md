@@ -35,19 +35,40 @@ The image holds what Alpine's 64-bit U-Boot supports: the Raspberry Pi 3, 4 and
 
 ## Write the card
 
-Find the card's name with `lsblk`. **This erases it.**
-
 ```sh
 crampon build examples/raspberry-pi.toml
-sudo dd if=dist/raspberry-pi/disk.raw of=/dev/sdX bs=4M conv=fsync status=progress
+sudo crampon flash examples/raspberry-pi.toml
 ```
+
+[`flash`](physical.md#write-the-drive) lists the SD cards and USB drives, and
+**erases the one whose name you type**.
+
+### With Raspberry Pi Imager
+
+`crampon imager` writes a list that shows the image in
+[Raspberry Pi Imager](https://www.raspberrypi.com/software/) 2, on Linux, macOS
+or Windows. To let others download the image, compress it and say where you will
+publish it:
+
+```sh
+xz -k -T0 dist/raspberry-pi/disk.raw
+crampon imager --url https://example.org/pi/disk.raw.xz examples/raspberry-pi.toml > pi.rpi-imager-manifest
+```
+
+- Open the list by double-clicking it, or in Imager under **App Options**,
+  **Content Repository**. It can be published too, as `pi.json`.
+- Without `--url`, the list points at the image on this computer.
+- Imager offers no customisation: set the user, SSH keys and Wi-Fi in the
+  configuration.
+
+## The running card
 
 The card is a normal, writable system, and `system.grow_root` lets it fill the
 card. There is nothing to install: `setup-disk` is for
 [other machines](physical.md).
 
-The Zero 2 W and 3 A+ have no wired network. For Wi-Fi, add `wpa_supplicant` to
-`alpine.packages` and run `setup-interfaces`.
+The Zero 2 W and 3 A+ have no wired network: give them
+[Wi-Fi](configuration.md#wi-fi). It has not been tested on a Raspberry Pi.
 
 Log in at the screen or over [SSH](configuration.md#users-and-ssh); see
 [logging in](physical.md#logging-in).
