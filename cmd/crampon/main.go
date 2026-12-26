@@ -56,7 +56,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "build":
 		return build(args[1:], stdout, stderr)
 	case "test":
-		return test(args[1:], stderr)
+		return test(args[1:], stdout, stderr)
 	case "flash":
 		return flash(args[1:], os.Stdin, stdout, stderr)
 	case "imager":
@@ -71,14 +71,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 func validate(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("validate", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	fs := newFlags("validate", "[--json] [--set table.key=value]... [config]", stderr)
 	jsonOutput := fs.Bool("json", false, "write a machine-readable validation result")
 	overrides := setFlag(fs)
-	fs.Usage = func() { fmt.Fprintln(stderr, "usage: crampon validate [--json] [--set table.key=value]... [config]") }
-	path, ok := parseTarget(fs, args)
+	path, code, ok := parseTarget(fs, args, stdout)
 	if !ok {
-		return 2
+		return code
 	}
 	cfg, err := config.LoadWith(path, *overrides)
 	if *jsonOutput {
@@ -113,19 +111,15 @@ func validate(args []string, stdout, stderr io.Writer) int {
 }
 
 func build(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("build", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	fs := newFlags("build", "[--container [--runtime podman|docker] [--image ref]] [--no-cache] [--set table.key=value]... [config]", stderr)
 	noCache := fs.Bool("no-cache", false, "do not reuse or keep downloaded packages")
 	container := fs.Bool("container", false, "run the build in Crampon's container image")
 	runtime := fs.String("runtime", "", "container runtime: podman or docker (default: auto-detect)")
 	image := fs.String("image", "", "container image to build in (default: this release's)")
 	overrides := setFlag(fs)
-	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: crampon build [--container [--runtime podman|docker] [--image ref]] [--no-cache] [--set table.key=value]... [config]")
-	}
-	path, ok := parseTarget(fs, args)
+	path, code, ok := parseTarget(fs, args, stdout)
 	if !ok {
-		return 2
+		return code
 	}
 	if (*runtime != "" || *image != "") && !*container {
 		fs.Usage()
@@ -141,7 +135,7 @@ func build(args []string, stdout, stderr io.Writer) int {
 		return containerBuild(cfg, *runtime, *image, *noCache, *overrides, stdout, stderr)
 	}
 	if err := preflight.Check(cfg); err != nil {
-		fmt.Fprintf(stderr, "host requirements not met: %v\n", err)
+		fmt.Fprintf(stderr, "cannot build: %v\n", err)
 		return 3
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -331,6 +325,17 @@ func packageCache(stderr io.Writer) string {
 	return filepath.Join(dir, "crampon", "apk")
 }
 
+// newFlags makes a command's flags, with a usage that describes them.
+func newFlags(command, synopsis string, stderr io.Writer) *flag.FlagSet {
+	fs := flag.NewFlagSet(command, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.Usage = func() {
+		fmt.Fprintf(fs.Output(), "usage: crampon %s\n", strings.TrimSpace(command+" "+synopsis))
+		fs.PrintDefaults()
+	}
+	return fs
+}
+
 // parseArgs parses flags before and after the arguments, so
 // "crampon test image.toml --expect x" works, and returns the arguments.
 func parseArgs(fs *flag.FlagSet, args []string) ([]string, error) {
@@ -350,45 +355,59 @@ func parseArgs(fs *flag.FlagSet, args []string) ([]string, error) {
 	}
 }
 
-// parseTarget parses the flags and the one argument a command may have.
-func parseTarget(fs *flag.FlagSet, args []string) (string, bool) {
-	args, err := parseArgs(fs, args)
+// parseCommand parses a command's flags and returns its arguments, of which
+// there may be up to most. If the command is not to run, it returns the exit
+// code: --help prints the usage to stdout and succeeds.
+func parseCommand(fs *flag.FlagSet, args []string, most int, stdout io.Writer) (rest []string, code int, ok bool) {
+	usage := fs.Usage
+	fs.Usage = func() {} // until it is known where it goes
+	rest, err := parseArgs(fs, args)
+	fs.Usage = usage
 	switch {
+	case errors.Is(err, flag.ErrHelp):
+		fs.SetOutput(stdout)
 	case err != nil:
-		return "", false
-	case len(args) == 0:
-		return "./image.toml", true
-	case len(args) == 1:
-		return args[0], true
+		code = 2
+	case len(rest) > most:
+		fmt.Fprintf(fs.Output(), "unexpected argument %q\n", rest[most])
+		code = 2
+	default:
+		return rest, 0, true
 	}
 	fs.Usage()
-	return "", false
+	return nil, code, false
+}
+
+// parseTarget is parseCommand for a command whose one argument is a
+// configuration, or its output.
+func parseTarget(fs *flag.FlagSet, args []string, stdout io.Writer) (target string, code int, ok bool) {
+	rest, code, ok := parseCommand(fs, args, 1, stdout)
+	if len(rest) == 0 {
+		return "./image.toml", code, ok
+	}
+	return rest[0], code, ok
 }
 
 // setFlag adds the repeatable --set table.key=value flag.
 func setFlag(fs *flag.FlagSet) *[]string {
 	var overrides []string
-	fs.Func("set", "override a configuration value, as table.key=value (repeatable)", func(v string) error {
+	fs.Func("set", "override a configuration value, as `table.key=value` (repeatable)", func(v string) error {
 		overrides = append(overrides, v)
 		return nil
 	})
 	return &overrides
 }
 
-func test(args []string, stderr io.Writer) int {
-	fs := flag.NewFlagSet("test", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+func test(args []string, stdout, stderr io.Writer) int {
+	fs := newFlags("test", "[--no-cache] [--set table.key=value]... [--expect regex] [--timeout seconds] [--cidata dir] [config | output-dir]", stderr)
 	expect := fs.String("expect", "", "regular expression that must also appear on the console, or in an OCI image's output")
-	timeout := fs.Int("timeout", 300, "seconds to wait for the boot")
-	cidata := fs.String("cidata", "", "directory with user-data and meta-data to attach as a NoCloud seed")
+	timeout := fs.Int("timeout", 300, "`seconds` to wait for the boot")
+	cidata := fs.String("cidata", "", "`directory` with user-data and meta-data to attach as a NoCloud seed")
 	noCache := fs.Bool("no-cache", false, "do not reuse or keep downloaded packages")
 	overrides := setFlag(fs)
-	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: crampon test [--no-cache] [--set table.key=value]... [--expect regex] [--timeout seconds] [--cidata dir] [config | output-dir]")
-	}
-	target, ok := parseTarget(fs, args)
+	target, code, ok := parseTarget(fs, args, stdout)
 	if !ok {
-		return 2
+		return code
 	}
 	if *timeout <= 0 {
 		fs.Usage()
@@ -425,18 +444,21 @@ func splitErrors(err error) []error {
 }
 
 func usage(w io.Writer) {
-	fmt.Fprintln(w, `Crampon builds Alpine VM images from declarative TOML.
+	fmt.Fprintln(w, `Crampon builds Alpine Linux images from one TOML file: disks for virtual
+machines, USB drives, live ISOs, Raspberry Pi SD cards and containers.
 
-Usage:
-  crampon new [config]
-  crampon validate [--json] [--set table.key=value]... [config]
-  crampon build [--container [--runtime podman|docker] [--image ref]] [--no-cache] [--set table.key=value]... [config]
-  crampon test [--no-cache] [--set table.key=value]... [--expect regex] [--timeout seconds] [--cidata dir] [config | output-dir]
-  crampon flash [--set table.key=value]... [[--yes] --drive name] [config | output-dir]
-  crampon imager [--set table.key=value]... [--url https://...] [config | output-dir]
-  crampon update
-  crampon --version
+Usage: crampon COMMAND [options] [config]
 
-Commands default to ./image.toml. --set overrides a configuration value,
-for example --set image.arch=aarch64; it may be repeated.`)
+Commands:
+  new       answer a few questions to write a configuration
+  validate  check a configuration
+  build     build its image
+  test      boot the image in a VM, or run a container image, to check it
+  flash     write the image to a USB drive or an SD card
+  imager    write a list that shows the image in Raspberry Pi Imager
+  update    replace crampon with its latest release
+
+The configuration is ./image.toml unless you name another.
+crampon COMMAND --help shows a command's options, and crampon --version the
+version.`)
 }

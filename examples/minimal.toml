@@ -1,3 +1,5 @@
+# Nobody can log in to this image: add a user with an SSH key, as ssh.toml does,
+# or boot.console_autologin.
 schema_version = 1
 
 [image]

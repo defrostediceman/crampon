@@ -25,6 +25,8 @@ rc-service acpid status >/dev/null 2>&1 || fail acpid
 if [ -e /etc/init.d/crampon-credentials ]; then
 	rc-service crampon-credentials status >/dev/null 2>&1 || fail "credentials service"
 	# Without system.hostname, the credentials service sets the image name.
-	if [ -e /etc/hostname ]; then [ "$(hostname)" = "$(cat /etc/hostname)" ]; else [ "$(hostname)" = crampon-full ]; fi || fail hostname
+	# An upgrade of Alpine's own package would bring a missing file back.
+	[ -e /etc/hostname ] || fail "no /etc/hostname"
+	if [ -s /etc/hostname ]; then [ "$(hostname)" = "$(cat /etc/hostname)" ]; else [ "$(hostname)" = crampon-full ]; fi || fail hostname
 fi
 echo "CRAMPON-FIRST-BOOT-OK" > /dev/console

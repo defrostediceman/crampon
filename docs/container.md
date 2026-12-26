@@ -4,8 +4,8 @@ Each release publishes Crampon as a signed container image for amd64 and
 arm64, holding only Crampon and CA certificates:
 
 ```text
-ghcr.io/defrostediceman/crampon:<version>   # for example v0.2.0
-ghcr.io/defrostediceman/crampon:latest      # the latest final release
+ghcr.io/defrostediceman/crampon:vX.Y.Z   # one release
+ghcr.io/defrostediceman/crampon:latest   # the latest final release
 ```
 
 See [verifying releases](verification.md#container-image). To build container
@@ -13,10 +13,9 @@ images *with* Crampon, see [`format = "oci"`](configuration.md#container-images)
 
 ## Running a build
 
-From an installed release, Crampon can run its matching release image itself.
-It prefers Podman, falls back to Docker, validates the configuration locally,
-and mounts only the configuration tree and output parent at their existing
-absolute paths:
+An installed release can run its matching image itself. It prefers Podman, falls
+back to Docker, validates the configuration locally, and mounts only the
+configuration tree and output parent at their existing absolute paths:
 
 ```sh
 crampon build --container image.toml
@@ -24,17 +23,13 @@ crampon build --container --runtime docker image.toml
 ```
 
 Package downloads persist in the `crampon-cache` volume unless `--no-cache`
-is set. A development binary uses the locally built `crampon:dev` image, and
-`--image` names any other.
+is set. `--image` names another image.
 
-The equivalent direct runtime commands are below.
-
-Mount the configuration's directory at `/work`, with `image.output_dir` inside
-it. Use a release tag instead of `latest` to pin one or run a pre-release.
+Where Crampon is not installed, run the image from the configuration's directory,
+with `podman` or `docker`. `image.output_dir` must be inside that directory:
 
 ```sh
 podman run --rm --privileged -v "$PWD:/work" ghcr.io/defrostediceman/crampon:latest build image.toml
-docker run --rm --privileged -v "$PWD:/work" ghcr.io/defrostediceman/crampon:latest build image.toml
 ```
 
 Mount a volume at `/root/.cache/crampon` to keep downloaded packages.

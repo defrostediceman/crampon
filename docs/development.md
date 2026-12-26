@@ -5,16 +5,24 @@ in `tools/Containerfile`, locally and in CI. Every CI step is a recipe:
 
 ```sh
 just check                  # vendored reference, tests, vet and lint
-just ci                     # everything the PR checks run
+just ci                     # what the PR checks run, but for `just sysext-merge-test`
 just build                  # dist/crampon
 just image                  # build examples/minimal.toml
 just image examples/desktop.toml aarch64
 just boot                   # build it if needed, then run crampon test
-just vm disk.qcow2          # interactive console; Ctrl-C stops the VM
+just vm disk.qcow2          # interactive console; Ctrl-C stops the VM, which changes the disk
+just vm disk.qcow2 x86_64 4G 4      # architecture, memory and CPUs
+just install-test CONFIG "-e -L"    # install to a blank disk, here encrypted, and boot that
+just flash-test             # crampon flash in a VM, on simulated drives
+just iso-test               # boot a live ISO as a USB drive, with changes kept and without
+just raspberry-pi-test      # boot an image on emulated Raspberry Pis, upgrade it and restart
 just test -run Config -v    # arguments go to go test
 just vuln                   # govulncheck
 just container              # crampon:dev, with Podman
 ```
+
+`install-test`, `iso-test` and `raspberry-pi-test` need their configuration built
+first, from `tests/integration/`. For `physical-secure-boot.toml`, first run `just test-keys`.
 
 Unit tests need no root. Image builds and boot tests run in the Integration
 workflow through the repository's own action.
@@ -23,35 +31,20 @@ Pull requests are squashed, so a pull request's title becomes the commit on
 `main`. CI checks that it is a conventional commit of at most 100 characters;
 `just lint-title "TITLE"` does the same here.
 
-`just act` runs the PR validation workflow on this machine with
-[act](https://github.com/nektos/act), and `just act list` names its jobs. The
-steps run as you, so run only branches you trust.
+`just act` runs the PR validation workflow
+[on this machine](https://github.com/defrostediceman/actions#running-ci-locally-with-act).
+The steps run as you, so run only branches you trust. Integration also builds
+images with `sudo` and Docker.
 
-The steps of PR validation that would change the machine are skipped. Those of
-Integration are not: it builds images with `sudo` and Docker.
+The `justfile` holds what the recipes share, and imports one file per area from
+`just/`.
 
-Every step of Crampon's workflows is a `just` recipe or an action. The
-`justfile` holds what the recipes share, and imports one file per area from
-`just/`: `dev`, `ci`, `release`, `rpm`, `sysext`, `container` and `deps`.
-
-Dependencies, Actions, images and tools are pinned. Renovate proposes updates
-weekly, with the settings shared in
-[defrostediceman/actions](https://github.com/defrostediceman/actions#renovate).
-Patch, minor and digest updates merge once the checks pass.
-
-cosign is pinned by checksum too. Renovate moves its version, and `just ci`
-fails until `just repin` on its branch writes the checksums the release
-publishes.
-
-The shared actions and recipes of
-[defrostediceman/actions](https://github.com/defrostediceman/actions) are the
-exception: workflows use them at `main`, so a change there reaches every
-repository at once.
-
-- `just sysext` builds the sysext images with the shared `sysext` recipe. It
-  keeps a clone of that repository's `main` in the user's cache directory.
-- Offline it uses that clone as it is, and says so. In CI it fails instead.
-- `ACTIONS=<path>` uses a local copy instead, to test a change to it.
+- Dependencies are pinned, and
+  [Renovate](https://github.com/defrostediceman/actions#renovate) updates them.
+  When it moves cosign, run `just repin` on its branch for the checksums.
+- Workflows use the shared
+  [defrostediceman/actions](https://github.com/defrostediceman/actions) at `main`.
+  `ACTIONS=<path>` makes the recipes use a local copy, to test a change to it.
 
 ## The alpine-make-vm-image reference
 
@@ -78,8 +71,6 @@ final release:
 - `!` makes a major, or a minor before 1.0;
 - other types release nothing.
 
-Merges are squashed, so the pull request title decides.
-
 When a release is due, it makes an annotated tag on that commit and starts the
 Release workflow on it. Re-running Tag starts Release again for a final tag on
 that commit that is not published and has no run in progress.
@@ -94,19 +85,14 @@ git tag -a vX.Y.Z-rc.N -m vX.Y.Z-rc.N
 git push origin vX.Y.Z-rc.N
 ```
 
-Release runs `release-trusted.yaml` from `main`, which uses the shared
-[release workflow](https://github.com/defrostediceman/actions#releases):
+Release runs `release-trusted.yaml` from `main`. The shared
+[release workflow](https://github.com/defrostediceman/actions#releases) builds and
+signs the files, and leaves a draft. Crampon's jobs then try it:
 
-- The shared workflow refuses a tag that is not annotated or not on `main`.
-  It runs `just check`, builds the files with `just release-assets`, signs them
-  and leaves a draft.
-- The job that signs those files runs no code of Crampon's, and the jobs that
-  build and check them hold no secret and cannot sign.
-- Crampon's jobs try the draft: they install its RPM, and build and boot an
-  image with its binary. They then build the container image, from a binary
-  whose signature they check first, and sign it.
-- The shared workflow publishes the draft, if it still holds exactly the files
-  that were signed.
+- They install its RPM, and build and boot an image with its binary.
+- They build the container image, from a binary whose signature they check first,
+  and sign it.
+- The draft is published if it still holds exactly the files that were signed.
 
 `just release-dry-run` builds the same files here and signs them with
 throwaway keys.

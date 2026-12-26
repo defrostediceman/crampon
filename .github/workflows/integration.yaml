@@ -74,6 +74,10 @@ jobs:
             runner: ubuntu-24.04-arm
             config: tests/integration/uki-aarch64.toml
             expect: CRAMPON-UKI-OK aarch64
+          - name: live iso aarch64
+            runner: ubuntu-24.04-arm
+            config: tests/integration/iso-aarch64.toml
+            expect: CRAMPON-ISO-OK memory
           - name: tiny-cloud
             runner: ubuntu-latest
             config: tests/integration/tiny-cloud.toml
@@ -141,6 +145,22 @@ jobs:
       - run: just install-test "$CONFIG" "-e -L"
         env:
           CONFIG: ${{ matrix.config }}
+
+  iso:
+    name: live iso
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: defrostediceman/actions/checkout@main
+      - uses: defrostediceman/actions/setup-just@main
+      - name: Build with the repository's action & boot as a CD
+        uses: ./
+        with:
+          version: source
+          config: tests/integration/iso.toml
+          boot-expect: CRAMPON-ISO-OK memory
+      - uses: defrostediceman/actions/setup-podman@main
+      - run: just iso-test
 
   flash:
     name: flash a drive

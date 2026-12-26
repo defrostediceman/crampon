@@ -1,0 +1,10 @@
+# The live ISO integration configuration (iso.toml) for aarch64.
+extends = "iso.toml"
+
+[image]
+name = "crampon-iso-aarch64"
+output_dir = "../../dist/crampon-iso-aarch64"
+arch = "aarch64"
+
+[system]
+hostname = "crampon-iso"

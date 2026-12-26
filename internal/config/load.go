@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/url"
 	"os"
@@ -53,8 +54,9 @@ const DefaultMirror = "https://dl-cdn.alpinelinux.org/alpine"
 
 // ImageFormats are the image formats Crampon writes: qcow2 and raw for
 // QEMU/KVM, vmdk for VMware, vhdx for Hyper-V, vhd (fixed size) for Azure, vdi
-// for VirtualBox, uki, a unified kernel image, and oci, a container image.
-var ImageFormats = []string{"qcow2", "raw", "vmdk", "vhdx", "vhd", "vdi", "uki", "oci"}
+// for VirtualBox, uki, a unified kernel image, iso, a live ISO, and oci, a
+// container image.
+var ImageFormats = []string{"qcow2", "raw", "vmdk", "vhdx", "vhd", "vdi", "uki", "iso", "oci"}
 
 // IsContainer reports whether the configuration builds an OCI container
 // image (a root file system without kernel, boot loader or disk).
@@ -65,8 +67,12 @@ func (c *Config) IsContainer() bool { return c.Image.Format == "oci" }
 // initramfs, with no disk or boot loader.
 func (c *Config) IsUKI() bool { return c.Image.Format == "uki" }
 
+// IsISO reports whether the configuration builds a live ISO: a machine that
+// starts from a CD or USB drive and runs from memory.
+func (c *Config) IsISO() bool { return c.Image.Format == "iso" }
+
 // HasDisk reports whether the configuration builds a disk image.
-func (c *Config) HasDisk() bool { return !c.IsContainer() && !c.IsUKI() }
+func (c *Config) HasDisk() bool { return !c.IsContainer() && !c.IsUKI() && !c.IsISO() }
 
 // ImportsCredentials reports whether the image imports the hypervisor's
 // credentials (system.import_credentials).
@@ -108,11 +114,13 @@ func LoadWith(path string, overrides []string) (*Config, error) {
 		return nil, fmt.Errorf("resolve config path: %w", err)
 	}
 	b, err := os.ReadFile(abs)
-	if err != nil {
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("%s does not exist; crampon new makes one", path)
+	} else if err != nil {
 		return nil, fmt.Errorf("read config: %w", err)
 	}
-	files := []string{filepath.Base(abs)}
-	if len(overrides) > 0 || extends(b) {
+	files, composed := []string{filepath.Base(abs)}, len(overrides) > 0 || extends(b)
+	if composed {
 		if b, files, err = compose(abs, b, overrides); err != nil {
 			return nil, err
 		}
@@ -121,11 +129,14 @@ func LoadWith(path string, overrides []string) (*Config, error) {
 	decoder := toml.NewDecoder(bytes.NewReader(b))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&cfg); err != nil {
-		return nil, fmt.Errorf("decode TOML: %w", err)
+		return nil, decodeError(err, composed)
 	}
 	sum := sha256.Sum256(b)
 	cfg.SourcePath, cfg.SourceDir, cfg.SourceSHA256 = abs, filepath.Dir(abs), hex.EncodeToString(sum[:])
 	cfg.SourceFiles, cfg.Overrides = files, append([]string(nil), overrides...)
+	if err := expandDirectories(&cfg); err != nil {
+		return nil, err
+	}
 	applyDefaults(&cfg)
 	if err := validate(&cfg); err != nil {
 		return nil, err
@@ -133,7 +144,94 @@ func LoadWith(path string, overrides []string) (*Config, error) {
 	return &cfg, nil
 }
 
+// decodeError names the key and line of what go-toml rejects. It never quotes
+// the line, which may hold a secret. A composed document's lines are in no file.
+func decodeError(err error, composed bool) error {
+	at := func(e *toml.DecodeError, what string) error {
+		if key := strings.Join(e.Key(), "."); key != "" {
+			what = key + ": " + what
+		}
+		if line, _ := e.Position(); !composed {
+			what = fmt.Sprintf("line %d: %s", line, what)
+		}
+		return errors.New(what)
+	}
+	var unknown *toml.StrictMissingError
+	if errors.As(err, &unknown) {
+		var errs []error
+		for i := range unknown.Errors {
+			errs = append(errs, at(&unknown.Errors[i], "unknown setting"))
+		}
+		return errors.Join(errs...)
+	}
+	var one *toml.DecodeError
+	if errors.As(err, &one) {
+		return at(one, strings.TrimPrefix(one.Error(), "toml: "))
+	}
+	return fmt.Errorf("decode TOML: %w", err)
+}
+
+// expandDirectories replaces each [[files]] entry whose source is a directory
+// with an entry for every file below it. Validation then checks each of them,
+// and refuses what is not a regular file.
+func expandDirectories(c *Config) error {
+	var files []File
+	for i, f := range c.Files {
+		f.entry = i
+		if f.Source == nil || f.Content != nil || *f.Source == "" {
+			files = append(files, f)
+			continue
+		}
+		dir := *f.Source
+		if !filepath.IsAbs(dir) {
+			dir = filepath.Join(c.SourceDir, dir)
+		}
+		if info, err := os.Lstat(dir); err != nil || !info.IsDir() || !within(c.SourceDir, dir) {
+			files = append(files, f)
+			continue
+		}
+		if f.Mode != "" {
+			return fmt.Errorf("files[%d].mode: not for a directory, whose files get 0755 if their owner can execute them and 0644 otherwise", i)
+		}
+		before := len(files)
+		err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			info, err := d.Info()
+			if err != nil {
+				return err
+			}
+			rel, err := filepath.Rel(dir, p)
+			if err != nil {
+				return err
+			}
+			file, source := f, filepath.Join(*f.Source, rel)
+			file.Source, file.Destination = &source, filepath.Join(f.Destination, rel)
+			if info.Mode()&0o100 != 0 {
+				file.Mode = "0755"
+			}
+			files = append(files, file)
+			return nil
+		})
+		if err != nil {
+			return fmt.Errorf("files[%d].source: %w", i, err)
+		}
+		if len(files) == before {
+			return fmt.Errorf("files[%d].source: %q holds no files", i, *f.Source)
+		}
+	}
+	c.Files = files
+	return nil
+}
+
 func applyDefaults(c *Config) {
+	if c.IsRaspberryPi() {
+		c.System.Physical = true
+		if c.Image.Arch == "" {
+			c.Image.Arch = "aarch64"
+		}
+	}
 	if c.Image.OutputDir == "" && c.Image.Name != "" {
 		c.Image.OutputDir = filepath.Join("dist", c.Image.Name)
 	}
@@ -157,6 +255,9 @@ func applyDefaults(c *Config) {
 	}
 	if c.Image.Format == "" {
 		c.Image.Format = "qcow2"
+		if c.System.Physical {
+			c.Image.Format = "raw" // what a drive takes
+		}
 	}
 	if c.Image.Size == "" {
 		c.Image.Size = "2GiB"
@@ -184,8 +285,8 @@ func applyDefaults(c *Config) {
 		c.Kernel.Version = "latest"
 	}
 	if c.Kernel.InitramfsFeatures == nil {
-		c.Kernel.InitramfsFeatures = []string{"scsi", "virtio"}
-		if c.System.Physical {
+		c.Kernel.InitramfsFeatures = []string{"nvme", "scsi", "virtio"}
+		if c.System.Physical || c.IsISO() {
 			c.Kernel.InitramfsFeatures = []string{"ata", "mmc", "nvme", "scsi", "usb", "virtio"}
 		}
 	}
@@ -258,7 +359,7 @@ func validate(c *Config) error {
 		add("schema_version: expected 1")
 	}
 	if !nameRE.MatchString(c.Image.Name) || c.Image.Name == "." || c.Image.Name == ".." {
-		add("image.name: must be filename-safe")
+		add("image.name: must be letters, digits and . _ -")
 	}
 	if strings.ContainsFunc(c.Image.OutputDir, unicode.IsControl) {
 		add("image.output_dir: must not contain control characters")
@@ -269,8 +370,8 @@ func validate(c *Config) error {
 	if _, ok := serialPorts[c.Image.Arch]; !ok {
 		add("image.arch: must be x86_64 or aarch64")
 	}
-	if c.IsUKI() {
-		// A UKI is as large as its contents.
+	if c.IsUKI() || c.IsISO() {
+		// These are as large as their contents.
 	} else if n, err := ParseSize(c.Image.Size); err != nil {
 		add("image.size: %v", err)
 	} else if n < 1<<30 {
@@ -296,8 +397,8 @@ func validate(c *Config) error {
 		add("kernel.flavour: must be virt, lts, stable, or rpi")
 	}
 	if c.IsRaspberryPi() {
-		if c.Image.Arch != "aarch64" || !c.System.Physical {
-			add("kernel.flavour: rpi needs image.arch = \"aarch64\" and system.physical = true")
+		if c.Image.Arch != "aarch64" {
+			add("kernel.flavour: rpi needs image.arch = \"aarch64\"")
 		}
 		// The port's name differs between models.
 		if isOn(c.Boot.SerialConsole) {
@@ -335,20 +436,26 @@ func validate(c *Config) error {
 		add("boot.loader: must be %s for image.format = %q", want, c.Image.Format)
 	}
 	validateSecureBoot(c, add)
-	if c.System.Physical && !c.HasDisk() {
-		add("system.physical: only for disk images")
+	if c.System.Physical && !c.HasDisk() && !c.IsISO() {
+		add("system.physical: only for disk images and image.format = \"iso\"")
 	}
-	if c.IsUKI() && c.System.GrowRoot {
-		add("system.grow_root: a uki image has no disk")
+	if (c.IsUKI() || c.IsISO()) && c.System.GrowRoot {
+		add("system.grow_root: image.format = %q has no disk", c.Image.Format)
 	}
-	for i, f := range c.Files {
+	if c.Boot.Persistence && !c.IsISO() {
+		add("boot.persistence: needs image.format = \"iso\"")
+	}
+	if c.IsISO() && c.IsRaspberryPi() {
+		add("image.format: kernel.flavour = \"rpi\" needs a disk image")
+	}
+	for _, f := range c.Files {
 		// The kernel runs /init, which Crampon writes, as a UKI's first program.
 		if c.IsUKI() && f.Destination == "/init" {
-			add("files[%d].destination: path \"/init\" is managed or reserved", i)
+			add("files[%d].destination: path \"/init\" is managed or reserved", f.entry)
 		}
 	}
 	if !hostRE.MatchString(c.System.Hostname) {
-		add("system.hostname: invalid short hostname")
+		add("system.hostname: must be letters, digits and - (it is image.name unless set)")
 	}
 	if c.System.Timezone == "Local" || strings.HasPrefix(c.System.Timezone, "/") || strings.Contains(c.System.Timezone, "..") {
 		add("system.timezone: invalid timezone name")
@@ -390,7 +497,11 @@ func validateRepositories(c *Config, add func(string, ...any)) {
 			add("alpine.repositories: duplicate %q", r)
 		}
 		seen[r] = true
-		if r != "main" && r != "community" && (r != "testing" || c.Alpine.Branch != "edge") {
+		if r == "testing" {
+			if c.Alpine.Branch != "edge" {
+				add("alpine.repositories: testing needs alpine.branch = \"edge\"")
+			}
+		} else if r != "main" && r != "community" {
 			add("alpine.repositories: unsupported repository %q", r)
 		}
 	}
@@ -577,7 +688,7 @@ func validatePackages(c *Config, add func(string, ...any)) {
 	seen := map[string]bool{}
 	for _, p := range c.Alpine.Packages {
 		if !packageRE.MatchString(p) {
-			add("alpine.packages: malformed request %q", p)
+			add("alpine.packages: %q: use name or name=1.2.3-r0", p)
 			continue
 		}
 		n := strings.SplitN(p, "=", 2)[0]
@@ -704,7 +815,7 @@ func validateUsers(c *Config, add func(string, ...any)) {
 	names, ids, gids, keyed := map[string]bool{}, map[int]bool{}, map[int]bool{}, false
 	for i, u := range c.Users {
 		if !nameRE.MatchString(u.Name) || u.Name == "root" {
-			add("users[%d].name: invalid", i)
+			add("users[%d].name: must be letters, digits and . _ -, and not root", i)
 		}
 		if u.UID < 1000 {
 			add("users[%d].uid: must be at least 1000", i)
@@ -758,8 +869,12 @@ func validatePublicKeys(base, p string) error {
 }
 
 func validateFiles(c *Config, add func(string, ...any)) {
-	seen := map[string]bool{}
-	for i, f := range c.Files {
+	all, seen := map[string]bool{}, map[string]bool{}
+	for _, f := range c.Files {
+		all[f.Destination] = true
+	}
+	for _, f := range c.Files {
+		i := f.entry
 		if (f.Source == nil) == (f.Content == nil) {
 			add("files[%d]: exactly one of source or content is required", i)
 		}
@@ -775,9 +890,9 @@ func validateFiles(c *Config, add func(string, ...any)) {
 			add("files[%d].destination: duplicate %q", i, f.Destination)
 		}
 		seen[f.Destination] = true
-		for _, other := range c.Files {
-			if other.Destination != "" && strings.HasPrefix(f.Destination, other.Destination+"/") {
-				add("files[%d].destination: %q is inside file destination %q", i, f.Destination, other.Destination)
+		for p := filepath.Dir(f.Destination); len(p) > 1; p = filepath.Dir(p) {
+			if all[p] {
+				add("files[%d].destination: %q is inside file destination %q", i, f.Destination, p)
 			}
 		}
 		if p := f.Destination; c.BootsUKI() && (p == "/etc/kernel-hooks.d/secureboot.conf" || p == "/etc/uefi-keys" || strings.HasPrefix(p, "/etc/uefi-keys/")) {
@@ -853,7 +968,7 @@ func OpenInput(base, p string) (*os.File, error) {
 	}
 	full = filepath.Clean(full)
 	if !within(base, full) {
-		return nil, fmt.Errorf("%q escapes the configuration directory", p)
+		return nil, fmt.Errorf("%q is outside the configuration's directory: copy it there", p)
 	}
 	info, err := os.Lstat(full)
 	if err != nil {
@@ -935,9 +1050,9 @@ func (c *Config) Summary() Summary {
 }
 func WriteSummary(w io.Writer, c *Config) {
 	s := c.Summary()
-	// A UKI has no size to configure.
+	// A UKI or ISO has no size to configure.
 	what := s.Architecture + ", " + s.Format
-	if !c.IsUKI() {
+	if !c.IsUKI() && !c.IsISO() {
 		what += ", " + s.Size
 	}
 	fmt.Fprintf(w, "image: %s (%s)\noutput: %s\nalpine: %s\n", s.Name, what, s.OutputDir, s.AlpineBranch)
@@ -949,6 +1064,9 @@ func WriteSummary(w io.Writer, c *Config) {
 		fmt.Fprintf(w, "kernel: %s\nboot: %s%s\n", s.Kernel, s.Boot, signed)
 	}
 	fmt.Fprintf(w, "packages: %d requested\nfiles: %d; build hooks: %d; first-boot scripts: %d\n", len(s.Packages), s.FileCount, s.BuildHookCount, s.FirstBootScriptCount)
+	if !c.SSH.Enabled && slices.ContainsFunc(c.Users, func(u User) bool { return len(u.AuthorizedKeysFiles) > 0 }) {
+		fmt.Fprintln(w, "note: users have SSH keys, but ssh.enabled is not set: Crampon adds no SSH server")
+	}
 }
 
 // serialPorts maps each supported architecture to the serial port of QEMU's
@@ -990,12 +1108,12 @@ func (c *Config) bootLoader() string {
 // KernelArgs returns the kernel command line after root=UUID=...: the root
 // file system's type, the initramfs modules to load and the consoles. The
 // last console the VM has becomes /dev/console: hvc0 under vmspawn, otherwise
-// the serial port, and on a physical machine the screen. A UKI has no root=
-// and no Alpine initramfs to load modules. The initramfs of Alpine 3.23 and
+// the serial port, and on a physical machine the screen. A UKI or live ISO has
+// no root= and no Alpine initramfs to load modules. The initramfs of Alpine 3.23 and
 // 3.24 cannot mount the root file system without its type.
 func (c *Config) KernelArgs() string {
 	var args []string
-	if !c.IsUKI() {
+	if c.HasDisk() {
 		args = append(args, "rootfstype=ext4", "modules="+strings.Join(c.Kernel.InitramfsFeatures, ","))
 	}
 	for _, port := range c.Consoles() {

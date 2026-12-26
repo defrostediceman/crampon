@@ -99,6 +99,31 @@ func TestInitfsFeaturesAndGRUBConfig(t *testing.T) {
 	}
 }
 
+// Alpine makes the initramfs again on a kernel upgrade only without the line
+// that holds it back during the build.
+func TestMkinitfsIsReleased(t *testing.T) {
+	d := t.TempDir()
+	root, err := os.OpenRoot(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	b := &builder{root: root, dir: d}
+	const own = "features=\"base\"\ndisable_trigger=yes\n"
+	if err := b.writeFile(mkinitfsConf, []byte(own), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.appendFile(mkinitfsConf, mkinitfsHeld); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.editFile(mkinitfsConf, mkinitfsHeldLine, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(filepath.Join(d, mkinitfsConf)); err != nil || string(got) != own {
+		t.Fatalf("%q %v", got, err)
+	}
+}
+
 func TestUnescapeMountPath(t *testing.T) {
 	if got := unescapeMountPath(`/tmp/a\040b\134c`); got != `/tmp/a b\c` {
 		t.Fatalf("got %q", got)

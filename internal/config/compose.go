@@ -47,7 +47,7 @@ func resolveExtends(root, path string, data []byte, seen map[string]bool) (map[s
 	seen[path] = true
 	doc := map[string]any{}
 	if err := toml.Unmarshal(data, &doc); err != nil {
-		return nil, nil, fmt.Errorf("decode TOML in %s: %w", filepath.Base(path), err)
+		return nil, nil, fmt.Errorf("%s: %w", filepath.Base(path), decodeError(err, false))
 	}
 	ext, ok := doc["extends"]
 	if !ok {
@@ -101,12 +101,12 @@ func merge(dst, src map[string]any) map[string]any {
 	return dst
 }
 
-// stringField reports whether the dotted key names a string field of Config.
-func stringField(key string) bool {
+// fieldKind is the kind of the Config field the dotted key names, or Invalid.
+func fieldKind(key string) reflect.Kind {
 	t := reflect.TypeFor[Config]()
 	for _, name := range strings.Split(key, ".") {
 		if t.Kind() != reflect.Struct {
-			return false
+			return reflect.Invalid
 		}
 		found := false
 		for i := range t.NumField() {
@@ -117,10 +117,10 @@ func stringField(key string) bool {
 			}
 		}
 		if !found {
-			return false
+			return reflect.Invalid
 		}
 	}
-	return t.Kind() == reflect.String
+	return t.Kind()
 }
 
 // applyOverride sets one "table.key=value" override. The value is read as a
@@ -130,16 +130,19 @@ func applyOverride(doc map[string]any, o string) error {
 	key, raw, ok := strings.Cut(o, "=")
 	key, raw = strings.TrimSpace(key), strings.TrimSpace(raw)
 	if !ok || !overrideKey.MatchString(key) {
-		return fmt.Errorf("--set %q: want table.key=value", o)
+		return fmt.Errorf("--set %q: want table.key=value, with _ and not - in names", key)
 	}
 	var value any = raw
 	parsed := map[string]any{}
 	if err := toml.Unmarshal([]byte("v = "+raw), &parsed); err == nil {
 		// A text field keeps text that reads as a number or boolean, such as
 		// image.size=2147483648 or system.hostname=1234.
-		if _, isString := parsed["v"].(string); isString || !stringField(key) {
+		if _, isString := parsed["v"].(string); isString || fieldKind(key) != reflect.String {
 			value = parsed["v"]
 		}
+	}
+	if _, isString := value.(string); isString && fieldKind(key) == reflect.Slice {
+		return fmt.Errorf(`--set %s: want a list, such as '%[1]s=["a", "b"]'`, key)
 	}
 	parts := strings.Split(key, ".")
 	table := doc

@@ -3,7 +3,6 @@ package main
 import (
 	"bufio"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -28,7 +27,7 @@ type wizard struct {
 	out io.Writer
 	err error // that ended the questions
 
-	kind                      string // "1" to "4", as listed
+	kind                      string // "1" to "5", as listed
 	name, size                string
 	ssid, passphrase, country string
 	user, key                 string
@@ -41,16 +40,14 @@ const (
 	forPC        = "2"
 	forPi        = "3"
 	forContainer = "4"
+	forISO       = "5"
 )
 
 // newConfig asks questions and writes a configuration from the answers.
 func newConfig(args []string, stdin *os.File, stdout, stderr io.Writer) int {
-	set := flag.NewFlagSet("new", flag.ContinueOnError)
-	set.SetOutput(stderr)
-	set.Usage = func() { fmt.Fprintln(stderr, "usage: crampon new [config]") }
-	path, ok := parseTarget(set, args)
+	path, code, ok := parseTarget(newFlags("new", "[config]", stderr), args, stdout)
 	if !ok {
-		return 2
+		return code
 	}
 	if !strings.HasSuffix(path, ".toml") {
 		fmt.Fprintf(stderr, "new: %s: the name must end in .toml\n", path)
@@ -87,18 +84,21 @@ func newConfig(args []string, stdin *os.File, stdout, stderr io.Writer) int {
 		forVM:        "crampon test " + path,
 		forPC:        "sudo crampon flash " + path,
 		forPi:        "sudo crampon flash " + path,
+		forISO:       "sudo crampon flash " + path + ", or start a VM from " + filepath.Join(filepath.Dir(path), "dist", w.name, "disk.iso"),
 		forContainer: "podman load -i " + filepath.Join(filepath.Dir(path), "dist", w.name, "image.tar"),
 	}[w.kind]
+	if w.key != "" {
+		next += fmt.Sprintf("\nLog in with: ssh %s@ADDRESS, then doas sh to become root", w.user)
+	}
 	now := true
-	if w.yes("Build it now?", &now); w.err != nil || !now {
-		fmt.Fprintf(stdout, "Next: crampon build %s\nThen: %s\n", path, next)
-		return 0
+	if w.yes("Build it now?", &now); w.err == nil && now {
+		if code = build([]string{path}, stdout, stderr); code == 0 {
+			fmt.Fprintf(stdout, "Next: %s\n", next)
+			return 0
+		}
 	}
-	if code := build([]string{path}, stdout, stderr); code != 0 {
-		return code
-	}
-	fmt.Fprintf(stdout, "Next: %s\n", next)
-	return 0
+	fmt.Fprintf(stdout, "Next: crampon build %s\nThen: %s\n", path, next)
+	return code
 }
 
 func (w *wizard) run() error {
@@ -109,16 +109,17 @@ What is the image for?
   2  a PC or server, on a USB drive
   3  a Raspberry Pi, on an SD card
   4  a container
+  5  a live ISO, which runs from memory: a rescue disk, for example
 `)
 	w.ask("Number", w.kind, func(s string) error {
-		if len(s) != 1 || !strings.Contains("1234", s) {
-			return errors.New("answer 1, 2, 3 or 4")
+		if len(s) != 1 || !strings.Contains("12345", s) {
+			return errors.New("answer 1, 2, 3, 4 or 5")
 		}
 		w.kind = s
 		return nil
 	})
 	w.ask("Name", w.name, func(s string) error { w.name = s; return nil })
-	if w.kind == forPC || w.kind == forPi {
+	if w.kind != forVM && w.kind != forContainer {
 		w.askWiFi()
 	}
 	if w.kind != forContainer {
@@ -128,7 +129,7 @@ What is the image for?
 		w.packages = strings.Fields(s)
 		return nil
 	})
-	if w.kind == forContainer {
+	if w.kind == forContainer || w.kind == forISO {
 		return w.err
 	}
 	w.ask("Container images to build in, such as docker.io/library/nginx:1.29", "", func(s string) error {
@@ -331,7 +332,7 @@ func (w *wizard) files(name string) []newFile {
 	if runtime.GOARCH == "arm64" || w.kind == forPi {
 		arch = "aarch64"
 	}
-	format := map[string]string{forVM: "qcow2", forPC: "raw", forPi: "raw", forContainer: "oci"}[w.kind]
+	format := map[string]string{forVM: "qcow2", forPC: "raw", forPi: "raw", forContainer: "oci", forISO: "iso"}[w.kind]
 	fmt.Fprintf(&b, "schema_version = 1\n\n[image]\nname = %q\narch = %q\nformat = %q\n", w.name, arch, format)
 	if w.size != "" {
 		fmt.Fprintf(&b, "size = %q\n", w.size)
@@ -354,7 +355,7 @@ func (w *wizard) files(name string) []newFile {
 		b.WriteString("\n[container]\ncmd = [\"/bin/sh\"]\n")
 	} else {
 		fmt.Fprintf(&b, "\n[boot]\nconsole_autologin = %t # a root shell for anyone at the screen\n", w.autologin)
-		fmt.Fprintf(&b, "\n[system]\nphysical = %t\ngrow_root = true\n", w.kind != forVM)
+		fmt.Fprintf(&b, "\n[system]\nphysical = %t\ngrow_root = %t\n", w.kind != forVM, w.kind != forISO)
 	}
 	if len(services) > 0 {
 		fmt.Fprintf(&b, "\n[services]\ndefault = %s\n", list(services))

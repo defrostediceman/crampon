@@ -1,22 +1,15 @@
 # Raspberry Pi
 
-With these settings, a disk image starts a 64-bit Raspberry Pi from an SD card:
+With this setting, a disk image starts a 64-bit Raspberry Pi from an SD card:
 
 ```toml
-[image]
-arch = "aarch64"
-format = "raw"
-
 [kernel]
 flavour = "rpi"
-
-[system]
-physical = true
 ```
 
-[`examples/raspberry-pi.toml`](../examples/raspberry-pi.toml) is a whole
-configuration. On an x86_64 machine, building it needs
-[emulation](installation.md#other-architectures).
+`crampon new` writes a whole configuration, with answer 3, like
+[`examples/raspberry-pi.toml`](../examples/raspberry-pi.toml). On an x86_64
+machine, building it needs [emulation](installation.md#other-architectures).
 
 ## Models
 
@@ -36,8 +29,8 @@ The image holds what Alpine's 64-bit U-Boot supports: the Raspberry Pi 3, 4 and
 ## Write the card
 
 ```sh
-crampon build examples/raspberry-pi.toml
-sudo crampon flash examples/raspberry-pi.toml
+crampon new   # answer 3, or write image.toml yourself and run crampon build
+sudo crampon flash
 ```
 
 [`flash`](physical.md#write-the-drive) lists the SD cards and USB drives, and
@@ -51,8 +44,8 @@ or Windows. To let others download the image, compress it and say where you will
 publish it:
 
 ```sh
-xz -k -T0 dist/raspberry-pi/disk.raw
-crampon imager --url https://example.org/pi/disk.raw.xz examples/raspberry-pi.toml > pi.rpi-imager-manifest
+xz -k -T0 dist/alpine/disk.raw   # dist/<name>
+crampon imager --url https://example.org/pi/disk.raw.xz > pi.rpi-imager-manifest
 ```
 
 - Open the list by double-clicking it, or in Imager under **App Options**,

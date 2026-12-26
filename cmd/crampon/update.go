@@ -51,9 +51,8 @@ type updateOptions struct {
 }
 
 func update(args []string, stdout, stderr io.Writer) int {
-	if len(args) != 0 {
-		fmt.Fprintln(stderr, "usage: crampon update")
-		return 2
+	if _, code, ok := parseCommand(newFlags("update", "", stderr), args, 0, stdout); !ok {
+		return code
 	}
 	if runtime.GOOS != "linux" || (runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64") {
 		fmt.Fprintf(stderr, "update: unsupported platform %s/%s\n", runtime.GOOS, runtime.GOARCH)

@@ -1,0 +1,28 @@
+# Integration test configuration for a live ISO: it runs from memory, or keeps
+# its changes, which include a newer kernel (see upgrade.toml).
+schema_version = 1
+
+[image]
+name = "crampon-iso"
+output_dir = "../../dist/crampon-iso"
+format = "iso"
+
+[alpine]
+branch = "v3.24"
+
+[[users]]
+name = "operator"
+uid = 1000
+
+[[files]]
+destination = "/home/operator/settings"
+content = "x=1\n"
+uid = 1000
+gid = 1000
+mode = "0600"
+
+[hooks]
+build = ["assets/upgrade-hook.sh"]
+
+[first_boot]
+scripts = ["assets/iso-first-boot.sh"]

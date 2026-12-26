@@ -5,7 +5,7 @@
 
 ```sh
 crampon test image.toml          # the output of a configuration
-crampon test dist/alpine-minimal # an output directory
+crampon test dist/web            # an output directory
 ```
 
 QEMU and UEFI firmware are installed from Alpine, so the host needs neither. It
@@ -14,6 +14,12 @@ runs rootless or as root, and in the container image.
 - The copy must match `manifest.json`, and qcow2 and raw copies get 1 GiB more
   for `system.grow_root`.
 - KVM is used for the host's architecture when available; others are emulated.
+- An image without a serial console is refused, such as one for a
+  [physical machine](physical.md). Build it with
+  `--set boot.serial_console=true` to test it.
+- It cannot boot [Raspberry Pi](raspberry-pi.md) images.
+- A [live ISO](live-iso.md) boots from a CD drive, in the mode its menu starts by
+  default.
 - A UKI boots as the VM's kernel, with no disk and enough memory for its root
   file system.
 - An image signed for [Secure Boot](configuration.md#secure-boot) boots with it
@@ -28,48 +34,8 @@ runs rootless or as root, and in the container image.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `--expect regex` | none | Must also appear in the output, such as a first-boot script's (Go regular expression). |
+| `--expect regex` | none | Must also appear in the output, such as a line a first-boot script writes to `/dev/console` (Go regular expression). |
 | `--timeout seconds` | `300` | How long to wait. |
 | `--cidata dir` | none | Attach the directory's NoCloud files as a read-only `cidata` disk. |
 | `--set table.key=value` | none | The overrides the image was built with. |
 | `--no-cache` | off | Do not use the [package cache](installation.md#package-cache). |
-
-## USB drives
-
-From a checkout, `just install-test` boots an image for
-[physical machines](physical.md) as a USB drive, installs it to a blank NVMe
-disk with `setup-disk`, and boots that disk alone. An Alpine 3.24 system then
-upgrades itself to 3.25 and restarts. A second argument holds `setup-disk`
-options that encrypt the disk:
-
-```sh
-just test-keys   # for the Secure Boot configuration
-crampon build tests/integration/physical-secure-boot.toml
-just install-test tests/integration/physical-secure-boot.toml "-e -L"
-```
-
-`just flash-test` tries `crampon flash` in a VM, on simulated drives.
-
-## Raspberry Pi
-
-`crampon test` cannot boot [Raspberry Pi](raspberry-pi.md) images. From a
-checkout, `just raspberry-pi-test` boots one as the SD card of an emulated
-Raspberry Pi 3 B and 4 B. The image then upgrades its own kernel, U-Boot and
-firmware from Alpine 3.23's to 3.25's, and restarts:
-
-```sh
-crampon build tests/integration/raspberry-pi.toml
-just raspberry-pi-test tests/integration/raspberry-pi.toml
-```
-
-## Interactive console
-
-From a checkout, `just vm` boots a qcow2 image in Podman with its serial
-console in the terminal:
-
-```sh
-just vm dist/alpine-minimal/disk.qcow2
-just vm disk.qcow2 x86_64 4G 4   # architecture, memory and CPUs
-```
-
-It has network access and changes the image itself. `Ctrl-C` stops the VM.

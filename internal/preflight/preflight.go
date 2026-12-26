@@ -23,7 +23,7 @@ func Check(cfg *config.Config) error {
 		errs = append(errs, err)
 	}
 	if _, err := os.Stat(cfg.Image.OutputDir); err == nil {
-		errs = append(errs, fmt.Errorf("output directory already exists: %s", cfg.Image.OutputDir))
+		errs = append(errs, fmt.Errorf("%s already exists: remove it, or set another image.output_dir", cfg.Image.OutputDir))
 	} else if !os.IsNotExist(err) {
 		errs = append(errs, fmt.Errorf("inspect output directory: %w", err))
 	}

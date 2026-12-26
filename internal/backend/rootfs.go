@@ -33,6 +33,7 @@ type builder struct {
 	log            io.Writer
 	rootUUID       string
 	espUUID        string // a FAT volume ID, XXXX-XXXX
+	isoLabel       string // a live ISO's volume label
 	tools          string // the tools root, once installed
 	ownershipTools string
 	targetTools    string
@@ -101,15 +102,18 @@ func build(ctx context.Context, o *Options, log io.Writer) (err error) {
 		return err
 	}
 	b.espUUID = fmt.Sprintf("%X-%X", volume[:2], volume[2:])
+	b.isoLabel = newISOLabel(o.Name, volume)
 	// A container image (o.Container) is the root file system alone: it has
 	// only the steps for every image. A machine also gets a kernel and VM
 	// configuration such as fstab and OpenRC base services: a disk with its own
-	// initramfs and a boot loader, a UKI with the EFI stub. The image tools
-	// make a machine's image, and list the software in any (o.SBOM).
+	// initramfs and a boot loader, a UKI with the EFI stub, a live ISO with an
+	// initramfs of its own. The image tools make a machine's image, and list the
+	// software in any (o.SBOM).
 	// A disk's kernel is started by GRUB, or by the firmware as a UKI.
 	every, machine := true, o.Container == nil
 	uki := machine && o.Format == FormatUKI
-	disk := machine && !uki
+	iso := machine && o.Format == FormatISO
+	disk := machine && !uki && !iso
 	grub, diskUKI := disk && !o.BootUKI, disk && o.BootUKI
 	steps := []struct {
 		name string
@@ -119,9 +123,10 @@ func build(ctx context.Context, o *Options, log io.Writer) (err error) {
 		{"Installing image tools", b.installTools, machine || o.SBOM},
 		{"Installing base system", b.installBase, every},
 		{"Preparing chroot", b.prepareChroot, every},
+		{"Installing and configuring mkinitfs", b.installMkinitfs, disk || iso},
 		{"Installing kernel " + o.KernelPackage, b.installKernel, machine},
-		{"Installing and configuring mkinitfs", b.installMkinitfs, disk},
 		{"Fetching the EFI stub", b.fetchStub, uki},
+		{"Making the boot loader", b.makeISOLoader, iso},
 		{"Configuring system", b.configureSystem, machine},
 		{"Enabling base system services", b.enableServices, machine},
 		{"Installing additional packages", b.installPackages, every},
@@ -131,6 +136,7 @@ func build(ctx context.Context, o *Options, log io.Writer) (err error) {
 		{"Installing GRUB", b.installGRUB, grub},
 		{"Generating initramfs and unified kernel image", b.runUKIHook, diskUKI},
 		{"Writing /init", b.writeInit, uki},
+		{"Making the live initramfs", b.makeLiveInitramfs, iso},
 		{"Finishing root file system", b.finish, every},
 	}
 	for _, s := range steps {
@@ -170,6 +176,10 @@ func build(ctx context.Context, o *Options, log io.Writer) (err error) {
 		fmt.Fprintln(log, "\n> Creating unified kernel image")
 		return b.assembleUKI()
 	}
+	if o.Format == FormatISO {
+		fmt.Fprintln(log, "\n> Creating live ISO")
+		return b.assembleISO()
+	}
 	fmt.Fprintf(log, "\n> Creating %s disk image\n", o.Format)
 	return b.assemble()
 }
@@ -179,7 +189,7 @@ func (b *builder) run(name string, args ...string) error {
 	cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "LANG=C", "LC_ALL=C"}, b.fakeEnv(filepath.Join(b.o.Work, "fakeroot-target.so"))...)
 	cmd.Stdout, cmd.Stderr = b.log, b.log
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("%s: %w", name, err)
+		return fmt.Errorf("%s: %w", filepath.Base(name), err)
 	}
 	return nil
 }
@@ -385,7 +395,11 @@ func (b *builder) installBase() error {
 		return nil
 	}
 	// The disk's file systems need their fsck tools.
-	return b.apk(append([]string{"add"}, fsProgs...)...)
+	packages := append([]string{"add"}, fsProgs...)
+	if b.o.Format == FormatISO {
+		packages = append(packages, "sfdisk") // for liveInit
+	}
+	return b.apk(packages...)
 }
 
 // prepareChroot gives package scripts and the guest script /proc, /sys and a
@@ -465,18 +479,30 @@ func (b *builder) installKernel() error {
 	return b.apk(args...)
 }
 
-var mkinitfsFeatures = regexp.MustCompile(`(?m)^[# ]*(features)=.*$`)
+const (
+	mkinitfsConf = "etc/mkinitfs/mkinitfs.conf"
+	// mkinitfsHeld stops apk making an initramfs on every change until
+	// generateInitramfs makes the only one the image needs.
+	mkinitfsHeld = "disable_trigger=yes # while Crampon builds the image\n"
+)
+
+var (
+	mkinitfsFeatures = regexp.MustCompile(`(?m)^[# ]*(features)=.*$`)
+	mkinitfsHeldLine = regexp.MustCompile("(?m)^" + regexp.QuoteMeta(mkinitfsHeld))
+)
 
 func (b *builder) installMkinitfs() error {
 	if err := b.apk("add", mkinitfsPackage); err != nil {
 		return err
 	}
-	const conf = "etc/mkinitfs/mkinitfs.conf"
-	if err := b.editFile(conf, mkinitfsFeatures, `${1}="`+strings.Join(initfsFeatures(b.o.InitfsFeatures), " ")+`"`); err != nil || !b.o.BootUKI {
+	if err := b.editFile(mkinitfsConf, mkinitfsFeatures, `${1}="`+strings.Join(initfsFeatures(b.o.InitfsFeatures), " ")+`"`); err != nil {
 		return err
 	}
-	// The hook that makes the UKI makes its initramfs too.
-	return b.appendFile(conf, "disable_trigger=yes\n")
+	if b.o.BootUKI {
+		// The hook that makes the UKI makes its initramfs too.
+		return b.appendFile(mkinitfsConf, "disable_trigger=yes\n")
+	}
+	return b.appendFile(mkinitfsConf, mkinitfsHeld)
 }
 
 // initfsFeatures is upstream's "base $ROOTFS $INITFS_FEATURES", sorted and
@@ -496,8 +522,8 @@ func initfsFeatures(extra []string) []string {
 
 func (b *builder) configureSystem() error {
 	fstab := "# <fs>\t\t<mountpoint>\t<type>\t<opts>\t\t<dump/pass>\n"
-	// A UKI's root is its initramfs, and it has no EFI system partition.
-	if b.o.Format != FormatUKI {
+	// The initramfs of a UKI or a live ISO has already mounted all there is.
+	if b.o.Format != FormatUKI && b.o.Format != FormatISO {
 		fstab += fmt.Sprintf("UUID=%s\t/\t\t%s\t%s\t0 1\nUUID=%s\t/boot\t\tvfat\t%s\t0 2\n",
 			b.rootUUID, rootfsType, fstabRootOptions, b.espUUID, fstabESPOptions)
 	}
@@ -601,12 +627,16 @@ func (b *builder) enableServices() error {
 	return nil
 }
 
+// disableGRUBTrigger turns GRUB's package trigger off, with Alpine's own switch,
+// until finish removes it again. It runs update-grub, which cannot find the
+// root device during the build: its failure would make every later apk command,
+// including those in build hooks, report an error.
+func (b *builder) disableGRUBTrigger() error {
+	return b.writeFile(grubTriggerConf, []byte("disable_trigger=1\n"), 0o644)
+}
+
 func (b *builder) installPackages() error {
-	// GRUB's package trigger runs update-grub, which cannot find the root
-	// device during the build: its failure would make every later apk command,
-	// including those in build hooks, report an error. Alpine's own switch
-	// turns it off until finish removes it again.
-	if err := b.writeFile(grubTriggerConf, []byte("disable_trigger=1\n"), 0o644); err != nil {
+	if err := b.disableGRUBTrigger(); err != nil {
 		return err
 	}
 	if len(b.o.Packages) > 0 {
@@ -707,10 +737,14 @@ func (b *builder) runScript() error {
 	return runErr
 }
 
-// generateInitramfs rebuilds the initramfs once everything is configured.
+// generateInitramfs makes the initramfs once everything is configured, and
+// leaves apk to make it again on kernel upgrades in the guest.
 func (b *builder) generateInitramfs() error {
 	release, err := b.kernelRelease()
 	if err != nil {
+		return err
+	}
+	if err := b.editFile(mkinitfsConf, mkinitfsHeldLine, ""); err != nil {
 		return err
 	}
 	return b.chroot("/", "mkinitfs "+shellQuote(release))
@@ -733,11 +767,6 @@ func (b *builder) runUKIHook() error {
 	if info, err := b.root.Lstat(EFIBootDir + "/" + EFILoader(b.o.Arch)); err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
 		return errors.New("the unified kernel image was not created")
 	}
-	// Installing the kernel made an initramfs, which nothing would use or
-	// update.
-	if err := b.root.Remove("boot/initramfs-" + b.o.KernelFlavour); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
 	return nil
 }
 
@@ -757,10 +786,9 @@ func (b *builder) installGRUB() error {
 			return err
 		}
 	}
-	modules := "part_gpt part_msdos fat ext2 normal linux echo search search_fs_uuid search_label configfile gzio all_video test"
 	script := "cp /usr/lib/grub/" + efi.Platform + "/*.mod /usr/lib/grub/" + efi.Platform + "/*.lst /boot/grub/" + efi.Platform + "/\n" +
 		"if [ -f /usr/share/grub/unicode.pf2 ]; then cp /usr/share/grub/unicode.pf2 /boot/grub/fonts/; fi\n" +
-		"grub-mkimage -O " + efi.Platform + " -o /" + EFIBootDir + "/" + efi.Loader + " -p /grub " + modules
+		"grub-mkimage -O " + efi.Platform + " -o /" + EFIBootDir + "/" + efi.Loader + " -p /grub " + grubModules
 	if err := b.chroot("/", script); err != nil {
 		return err
 	}
@@ -775,6 +803,9 @@ func (b *builder) installGRUB() error {
 	}
 	return b.writeFile("boot/grub/grub.cfg", []byte(grubConfig(b.o.KernelFlavour, b.rootUUID, b.o.KernelArgs)), 0o644)
 }
+
+// grubModules are the modules built into the EFI image.
+const grubModules = "part_gpt part_msdos fat ext2 normal linux echo search search_fs_uuid search_label configfile gzio all_video test"
 
 func grubConfig(flavour, rootUUID, args string) string {
 	cmdline := strings.TrimSpace("root=UUID=" + rootUUID + " " + args)

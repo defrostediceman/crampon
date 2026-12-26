@@ -10,7 +10,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - id: crampon
-        uses: defrostediceman/crampon@v0.2.0
+        uses: defrostediceman/crampon@vX.Y.Z   # the newest release
         with:
           config: image.toml
       - uses: actions/upload-artifact@v7
@@ -19,8 +19,9 @@ jobs:
           path: ${{ steps.crampon.outputs.output-dir }}
 ```
 
-At a release tag it downloads that release and verifies its checksum and
-provenance; at any other ref it builds from source.
+Put the [newest release](https://github.com/defrostediceman/crampon/releases) in
+place of `vX.Y.Z`. At a release tag it downloads that release and verifies its
+checksum and provenance; at any other ref it builds from source.
 
 ## Inputs
 

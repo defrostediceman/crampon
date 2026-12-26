@@ -57,13 +57,15 @@ rootless-oci-test:
         || { echo "the manifest lists the fallback's fakeroot, which the image no longer has" >&2; exit 1; }
     echo "rootless-oci-test: ok"
 
-# After rootless-setup: a UKI, which checks its own files' owners, and a disk,
-# each built with the fallback and booted.
-[doc("After rootless-setup: build & boot a UKI and a disk")]
+# After rootless-setup: a UKI and a live ISO, which check their own files' owners,
+# and a disk, each built with the fallback and booted.
+[doc("After rootless-setup: build & boot a UKI, a live ISO and a disk")]
 [group('ci')]
 rootless-boot-test:
     dist/crampon build tests/integration/uki.toml
     dist/crampon test --expect 'CRAMPON-UKI-OK x86_64' tests/integration/uki.toml
+    dist/crampon build tests/integration/iso.toml
+    dist/crampon test --expect 'CRAMPON-ISO-OK memory' tests/integration/iso.toml
     dist/crampon build examples/minimal.toml
     dist/crampon test examples/minimal.toml
 
@@ -111,6 +113,20 @@ install-test config="tests/integration/physical.toml" options="": vm-container
     devices=(); [[ ! -r /dev/kvm ]] || devices+=(--device /dev/kvm)
     timeout 1500 {{ runtime }} run --rm "${devices[@]}" -v "$work:/work:z" -v "$PWD/tests/integration/assets:/assets:ro,z" \
         {{ vm_image }} sh /assets/install-vm.sh "$options"
+
+[doc("Boot the built tests/integration/iso.toml as a USB drive: keep changes across a restart, then none")]
+[group('ci')]
+iso-test: vm-container
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd {{ quote(root) }}
+    work=$(mktemp -d "$PWD/dist/iso-test.XXXXXX")
+    trap 'rm -rf -- "$work"' EXIT # after a failure, iso-vm.sh has printed the log
+    cp dist/crampon-iso/disk.iso "$work/usb.raw"
+    truncate -s 2G "$work/usb.raw"
+    devices=(); [[ ! -r /dev/kvm ]] || devices+=(--device /dev/kvm)
+    timeout 1500 {{ runtime }} run --rm "${devices[@]}" -v "$work:/work:z" -v "$PWD/tests/integration/assets:/assets:ro,z" \
+        {{ vm_image }} sh /assets/iso-vm.sh
 
 [doc("Boot CONFIG's image as the SD card of emulated Raspberry Pis, upgrade it & boot that")]
 [group('ci')]

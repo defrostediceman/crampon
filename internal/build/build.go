@@ -141,6 +141,7 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 		InitfsFeatures:    cfg.Kernel.InitramfsFeatures,
 		BootUKI:           cfg.BootsUKI(),
 		MBR:               cfg.IsRaspberryPi(),
+		Persistence:       cfg.Boot.Persistence,
 		Consoles:          cfg.Consoles(),
 		ConsoleAutologin:  cfg.Boot.ConsoleAutologin,
 		ImportCredentials: cfg.ImportsCredentials(),
@@ -168,6 +169,8 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 		if err = verifyUKI(imagePath); err == nil {
 			unpacked, err = ukiUnpacked(filepath.Join(work, backend.ImageInfoFile))
 		}
+	case cfg.IsISO():
+		// xorriso reports an ISO it could not write
 	default:
 		err = verifyImage(filepath.Join(work, backend.ImageInfoFile), cfg)
 	}

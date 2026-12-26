@@ -67,7 +67,7 @@ func (b *builder) assemble() error {
 	}
 	if err := b.tool(nil, "mkfs.ext4", "-q", "-F", "-L", ext4Label, "-U", b.rootUUID, "-O", ext4Features,
 		"-E", ext4Extended+",root_owner=0:0", "-d", b.inTools(dir), b.inTools(rootImage)); err != nil {
-		return err
+		return fmt.Errorf("making the root file system (if it is full, raise image.size): %w", err)
 	}
 	for _, part := range []struct {
 		image  string

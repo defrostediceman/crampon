@@ -1,5 +1,7 @@
 # Architecture
 
+[Security](security.md) covers what Crampon trusts.
+
 ```text
 image.toml (+ extends, --set)
     | parse strictly, apply defaults, validate offline
@@ -63,10 +65,3 @@ console is on by default.
 
 **Other architectures** run the image's programs through the host's QEMU
 user-mode emulator.
-
-## Trust
-
-Configurations and their files are data, validated and copied before use.
-Hook scripts are trusted code. Mirror metadata and the guest's report are
-validated; the signing keys and `apk.static` are pinned. See
-[security](security.md).

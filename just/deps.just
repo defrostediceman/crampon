@@ -65,8 +65,8 @@ verify-upstream-remote: verify-upstream
     resolved=${resolved:-$(awk 'NR == 1 {print $1}' <<<"$refs")}
     [[ $resolved == "$commit" ]] || { echo "$tag resolves to ${resolved:-nothing}, expected $commit" >&2; exit 1; }
     raw=https://raw.githubusercontent.com/alpinelinux/alpine-make-vm-image/$commit
-    curl -fsSL "$raw/alpine-make-vm-image" -o "$tmp/upstream"
-    curl -fsSL "$raw/LICENSE" -o "$tmp/LICENSE"
+    curl -fsSL --retry 6 "$raw/alpine-make-vm-image" -o "$tmp/upstream"
+    curl -fsSL --retry 6 "$raw/LICENSE" -o "$tmp/LICENSE"
     printf '%s  %s\n' "$(value upstream_sha256)" "$tmp/upstream" "$(value license_sha256)" "$tmp/LICENSE" | GO_OUT="$tmp" just go sha256sum --check --status
     printf '%s  %s\n' "$(value upstream_sha1)" "$tmp/upstream" | GO_OUT="$tmp" just go sha1sum --check --status
     cmp "$tmp/upstream" "$vendor/alpine-make-vm-image"
@@ -74,7 +74,7 @@ verify-upstream-remote: verify-upstream
     apk_url=$(sed -n 's/^: ${APK_TOOLS_URI:="\(.*\)"}$/\1/p' "$vendor/alpine-make-vm-image" | sed 's/\$HOST_ARCH/x86_64/')
     apk_sha=$(sed -n 's/^[[:space:]]*x86_64) : ${APK_TOOLS_SHA256:="\([0-9a-f]\{64\}\)"};;$/\1/p' "$vendor/alpine-make-vm-image")
     [[ -n $apk_url && -n $apk_sha ]] || { echo "apk-tools pin not found in the upstream script" >&2; exit 1; }
-    curl -fsSL "$apk_url" -o "$tmp/apk.static"
+    curl -fsSL --retry 6 "$apk_url" -o "$tmp/apk.static"
     printf '%s  %s\n' "$apk_sha" "$tmp/apk.static" | GO_OUT="$tmp" just go sha256sum --check --status
     echo "upstream pins verified"
 

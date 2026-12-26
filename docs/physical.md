@@ -9,7 +9,6 @@ schema_version = 1
 
 [image]
 name = "usb"
-format = "raw"
 
 [alpine]
 branch = "v3.25"
@@ -23,12 +22,14 @@ physical = true
 grow_root = true
 ```
 
-[`examples/usb.toml`](../examples/usb.toml) is this configuration.
+[`examples/usb.toml`](../examples/usb.toml) is this configuration, and
+`crampon new` writes one like it, with answer 2.
 
 ## What it changes
 
 | Setting | Default with `physical` |
 | --- | --- |
+| `image.format` | `raw`. |
 | `kernel.flavour` | `lts`, which has the drivers `virt` leaves out. |
 | `kernel.initramfs_features` | `ata`, `mmc`, `nvme`, `scsi`, `usb` and `virtio`. |
 | `image.size` | `4GiB`. |
@@ -37,8 +38,11 @@ grow_root = true
 - Kernel and service messages go to the screen.
 - `linux-firmware` is added: all of it, nearly 1 GB. To save space, list only
   what the machine needs in `alpine.packages`, such as `linux-firmware-intel`.
-- Machines need UEFI, except a [Raspberry Pi](raspberry-pi.md). BIOS is not
-  supported.
+- Machines need UEFI, with **Secure Boot off** unless the image is
+  [signed](#with-a-uki). BIOS is not supported. A [Raspberry Pi](raspberry-pi.md)
+  needs neither.
+- The keyboard layout is US. For another, run `setup-keymap gb gb` on the started
+  machine, before you set a disk passphrase. It needs a network.
 
 ### Logging in
 
@@ -46,28 +50,28 @@ Images have no passwords, so nobody can log in at the screen by default. Either:
 
 - set `boot.console_autologin`, which gives a root shell to anyone at the
   machine; or
-- set a password in a [build hook](hooks.md), with `chpasswd`.
+- set a password in a [build hook](hooks.md): `echo 'root:HASH' | chpasswd -e`,
+  with the hash from `openssl passwd -6`. Anyone with the image can try to guess
+  it, so make it a strong one.
 
 ## Write the drive
 
 ```sh
-crampon build usb.toml
-sudo crampon flash usb.toml
+crampon new   # answer 2, or write image.toml yourself and run crampon build
+sudo crampon flash
 ```
 
 `flash` lists the USB drives and SD cards, and **erases the one whose name you
 type**.
 
 - It never offers built-in disks, or a drive that took another's name while it
-  asked. It refuses a drive that is in use: unmount
-  its partitions first.
+  asked. It refuses a drive that is in use: unmount its partitions first.
 - It refuses an image older than its configuration: build it again. A changed key,
   passphrase or other file that the configuration refers to goes unnoticed.
 - It reads the drive back to check it, which also finds drives that are smaller
   than they say.
 - `--yes --drive sdb` writes to `sdb` without asking.
-- It needs `image.format = "raw"`. Any other tool that writes `disk.raw` to a
-  drive works too, such as `dd`.
+- Any other tool that writes `disk.raw` to a drive works too, such as `dd`.
 
 The drive is a normal, writable system: what you change stays on it.
 `system.grow_root` lets it fill the drive.
@@ -105,7 +109,8 @@ it needs a network at its first boot.
 Files that a build hook put elsewhere are not copied, unless you add their
 paths with `lbu include`.
 
-First-boot scripts do not run again.
+First-boot scripts that have finished do not run again. One that runs `setup-disk`
+itself does, so make it stop when the disk is not blank.
 
 Afterwards, shut down and **unplug the drive**, or the machine may start from
 it again. If you keep using the drive with that machine, first remove the swap
@@ -161,24 +166,3 @@ openssl x509 -in keys/db.crt -outform DER -out db.cer
 
 Keep the keys already there: the machine's own devices may need them. An
 installed system holds the signing key too, as the drive does.
-
-## AMD graphics cards
-
-The `lts` and `stable` kernels have AMD's driver, `amdgpu`, and an image for a
-physical machine has its firmware. For computing in containers, such as with
-ROCm, that is enough: ROCm comes in the container image. Give the card's devices
-to a container in its [kube file](configuration.md#containers-with-podman):
-
-```yaml
-      resources:
-        limits:
-          podman.io/device=/dev/kfd: 1
-          podman.io/device=/dev/dri: 1
-```
-
-With `podman run`, that is `--device /dev/kfd --device /dev/dri`.
-
-- Programs outside containers can use Vulkan, with `mesa-vulkan-ati` in
-  `alpine.packages`. Alpine has no ROCm packages.
-- This has been tested with a simulated card only.
-- NVIDIA's own driver does not support Alpine's C library, musl.

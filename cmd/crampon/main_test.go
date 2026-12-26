@@ -19,7 +19,7 @@ import (
 
 func TestValidateJSONReportsEachError(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "image.toml")
-	body := "schema_version = 1\n[image]\nname = \"test\"\nformat = \"iso\"\n[alpine]\nbranch = \"nope\"\n"
+	body := "schema_version = 1\n[image]\nname = \"test\"\nformat = \"img\"\n[alpine]\nbranch = \"nope\"\n"
 	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -100,6 +100,35 @@ func TestRuntimeNeedsContainerMode(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 		if code := run([]string{"build", arg}, &stdout, &stderr); code != 2 {
 			t.Fatalf("%s: exit code %d, stderr %s", arg, code, stderr.String())
+		}
+	}
+}
+
+func TestHelpDescribesTheOptions(t *testing.T) {
+	for command, want := range map[string]string{
+		"new": "usage: crampon new [config]\n", "validate": "machine-readable", "build": "downloaded packages",
+		"test": "to wait for the boot", "flash": "do not ask", "imager": "people will download", "update": "usage: crampon update\n",
+	} {
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{command, "--help"}, &stdout, &stderr); code != 0 || stderr.Len() > 0 || !strings.Contains(stdout.String(), want) {
+			t.Errorf("%s: exit code %d, stdout %q, stderr %q", command, code, stdout.String(), stderr.String())
+		}
+		stdout.Reset()
+		if usage(&stdout); !strings.Contains(stdout.String(), "\n  "+command+" ") {
+			t.Errorf("crampon --help leaves out %s", command)
+		}
+	}
+}
+
+func TestWrongArgumentsAreNamed(t *testing.T) {
+	for want, args := range map[string][]string{
+		`unexpected argument "image.toml"`:         {"validate", "--set", "image.format", "raw", "image.toml"},
+		`unexpected argument "now"`:                {"update", "now"},
+		"flag provided but not defined: -nonsense": {"build", "--nonsense"},
+	} {
+		var stdout, stderr bytes.Buffer
+		if code := run(args, &stdout, &stderr); code != 2 || stdout.Len() > 0 || strings.Count(stderr.String(), want) != 1 || strings.Count(stderr.String(), "usage: ") != 1 {
+			t.Errorf("%q: exit code %d, stderr %q", args, code, stderr.String())
 		}
 	}
 }
