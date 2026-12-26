@@ -50,12 +50,24 @@ Images have no passwords, so nobody can log in at the screen by default. Either:
 
 ## Write the drive
 
-Find the drive's name with `lsblk`. **This erases it.**
-
 ```sh
 crampon build usb.toml
-sudo dd if=dist/usb/disk.raw of=/dev/sdX bs=4M conv=fsync status=progress
+sudo crampon flash usb.toml
 ```
+
+`flash` lists the USB drives and SD cards, and **erases the one whose name you
+type**.
+
+- It never offers built-in disks, or a drive that took another's name while it
+  asked. It refuses a drive that is in use: unmount
+  its partitions first.
+- It refuses an image older than its configuration: build it again. A changed key,
+  passphrase or other file that the configuration refers to goes unnoticed.
+- It reads the drive back to check it, which also finds drives that are smaller
+  than they say.
+- `--yes --drive sdb` writes to `sdb` without asking.
+- It needs `image.format = "raw"`. Any other tool that writes `disk.raw` to a
+  drive works too, such as `dd`.
 
 The drive is a normal, writable system: what you change stays on it.
 `system.grow_root` lets it fill the drive.
@@ -74,8 +86,8 @@ connection, since it downloads the packages again. If that fails with an error
 from `apk`, such as `I/O error`, run it again.
 
 By default the first wired port, `eth0`, uses
-[DHCP](configuration.md#networking). For another port, or for Wi-Fi with
-`wpa_supplicant` in `alpine.packages`, run `setup-interfaces` on the machine.
+[DHCP](configuration.md#networking). For another port, run `setup-interfaces` on
+the machine. For Wi-Fi, see [its settings](configuration.md#wi-fi).
 
 The new system gets:
 
@@ -84,6 +96,11 @@ The new system gets:
   caches and logs), with the changes you made;
 - the home directories and files the configuration puts elsewhere;
 - its own SSH host keys and machine ID.
+
+Container images, containers and their volumes, in `/var/lib/containers`, are not
+copied. The new system downloads the images of its
+[kube files](configuration.md#containers-with-podman) and starts them afresh, so
+it needs a network at its first boot.
 
 Files that a build hook put elsewhere are not copied, unless you add their
 paths with `lbu include`.
@@ -144,3 +161,24 @@ openssl x509 -in keys/db.crt -outform DER -out db.cer
 
 Keep the keys already there: the machine's own devices may need them. An
 installed system holds the signing key too, as the drive does.
+
+## AMD graphics cards
+
+The `lts` and `stable` kernels have AMD's driver, `amdgpu`, and an image for a
+physical machine has its firmware. For computing in containers, such as with
+ROCm, that is enough: ROCm comes in the container image. Give the card's devices
+to a container in its [kube file](configuration.md#containers-with-podman):
+
+```yaml
+      resources:
+        limits:
+          podman.io/device=/dev/kfd: 1
+          podman.io/device=/dev/dri: 1
+```
+
+With `podman run`, that is `--device /dev/kfd --device /dev/dri`.
+
+- Programs outside containers can use Vulkan, with `mesa-vulkan-ati` in
+  `alpine.packages`. Alpine has no ROCm packages.
+- This has been tested with a simulated card only.
+- NVIDIA's own driver does not support Alpine's C library, musl.

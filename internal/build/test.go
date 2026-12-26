@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/defrostediceman/crampon/internal/alpine"
 	"github.com/defrostediceman/crampon/internal/backend"
@@ -23,25 +24,37 @@ import (
 	"github.com/defrostediceman/crampon/internal/manifest"
 )
 
-// TestTarget is the image a boot test boots, as its manifest.json describes it.
-type TestTarget struct {
-	Image, Format, Arch, SHA256, Mirror string
+// Target is a built image, as its manifest.json describes it.
+type Target struct {
+	Name, Image, Format, Arch, SHA256, Mirror string
+	Branch                                    string // of Alpine, as built
+	BuiltAt                                   time.Time
 	// Unpacked is the size of a UKI's root file system in memory.
 	Unpacked uint64
 	// Certificate (PEM) verifies a UKI signed for Secure Boot; "" for none.
 	Certificate string
+	RaspberryPi bool
 }
 
 // seedFiles are the NoCloud files a seed directory may hold.
 var seedFiles = []string{"meta-data", "user-data", "network-config", "vendor-data"}
 
-// ResolveTestTarget finds the image to boot: the output of a configuration
+// ResolveTestTarget finds the image to boot, as ResolveTarget does.
+func ResolveTestTarget(target string, overrides []string) (*Target, error) {
+	t, err := ResolveTarget(target, overrides)
+	if err == nil && t.RaspberryPi {
+		return nil, errors.New("cannot boot a Raspberry Pi image here: it starts only on a Raspberry Pi")
+	}
+	return t, err
+}
+
+// ResolveTarget finds a built image: the output of a configuration
 // (with the same overrides it was built with), or an output directory (or a
 // file in one). The image is the one its manifest.json names, which must be a
 // plain file name in that directory. For a configuration, the manifest must
 // describe the image that configuration builds, not an earlier build into the
 // same directory with other settings, such as another architecture.
-func ResolveTestTarget(target string, overrides []string) (*TestTarget, error) {
+func ResolveTarget(target string, overrides []string) (*Target, error) {
 	dir, mirror := target, config.DefaultMirror
 	var cfg *config.Config
 	if strings.HasSuffix(target, ".toml") {
@@ -79,14 +92,26 @@ func ResolveTestTarget(target string, overrides []string) (*TestTarget, error) {
 		if err == nil && cfg.Signed() {
 			err = sameCertificate(m.Image.SecureBootCertificate, cfg)
 		}
+		if err == nil && m.ConfigSHA256 != cfg.SourceSHA256 {
+			err = errors.New("the configuration has changed since")
+		}
 		if err != nil {
 			return nil, fmt.Errorf("%s holds another build than %s asks for: %w; build it first, or pass the --set options it was built with", dir, target, err)
 		}
 	}
-	if strings.HasPrefix(m.Effective.Kernel, "linux-rpi@") {
-		return nil, errors.New("cannot boot a Raspberry Pi image here: it starts only on a Raspberry Pi")
-	}
-	return &TestTarget{Image: filepath.Join(dir, file), Format: m.Effective.Format, Arch: m.Effective.Architecture, SHA256: m.Image.SHA256, Mirror: mirror, Unpacked: m.Image.VirtualSize, Certificate: m.Image.SecureBootCertificate}, nil
+	return &Target{
+		Name:        m.Effective.Name,
+		Image:       filepath.Join(dir, file),
+		Format:      m.Effective.Format,
+		Arch:        m.Effective.Architecture,
+		SHA256:      m.Image.SHA256,
+		Mirror:      mirror,
+		Branch:      m.Alpine.Branch,
+		BuiltAt:     m.BuiltAt,
+		Unpacked:    m.Image.VirtualSize,
+		Certificate: m.Image.SecureBootCertificate,
+		RaspberryPi: strings.HasPrefix(m.Effective.Kernel, "linux-rpi@"),
+	}, nil
 }
 
 // sameBuild reports how the build a manifest describes differs from the one a
@@ -156,7 +181,7 @@ func summaryFields(s config.Summary) (map[string]json.RawMessage, error) {
 // installed from Alpine, so the host needs neither. o carries the test's
 // Expect and Timeout, and CIDATA as the seed directory to read; Test fills in
 // the rest.
-func Test(ctx context.Context, t *TestTarget, o backend.TestOptions, stderr io.Writer) error {
+func Test(ctx context.Context, t *Target, o backend.TestOptions, stderr io.Writer) error {
 	// Fail fast; the copy checks the file properly.
 	if _, err := os.Lstat(t.Image); err != nil {
 		return err

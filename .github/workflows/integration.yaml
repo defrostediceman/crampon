@@ -54,6 +54,14 @@ jobs:
             runner: ubuntu-24.04-arm
             config: tests/integration/uki-loader-aarch64.toml
             expect: CRAMPON-UPGRADE-OK uki
+          - name: wi-fi
+            runner: ubuntu-latest
+            config: tests/integration/wifi.toml
+            expect: CRAMPON-WIFI-OK wpa2 wpa3
+          - name: podman
+            runner: ubuntu-latest
+            config: tests/integration/podman.toml
+            expect: CRAMPON-PODMAN-OK
           - name: oci
             runner: ubuntu-latest
             config: tests/integration/oci.toml
@@ -133,6 +141,16 @@ jobs:
       - run: just install-test "$CONFIG" "-e -L"
         env:
           CONFIG: ${{ matrix.config }}
+
+  flash:
+    name: flash a drive
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: defrostediceman/actions/checkout@main
+      - uses: defrostediceman/actions/setup-just@main
+      - uses: defrostediceman/actions/setup-podman@main
+      - run: just flash-test
 
   raspberry-pi:
     name: raspberry pi (${{ matrix.name }})

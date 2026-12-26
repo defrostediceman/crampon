@@ -23,7 +23,9 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/pelletier/go-toml/v2"
+	"golang.org/x/crypto/ssh"
 )
 
 var (
@@ -34,9 +36,17 @@ var (
 	// Alpine's kernel packages; other linux-* packages (linux-firmware-*,
 	// linux-pam, linux-headers) are ordinary packages.
 	kernelPackageRE = regexp.MustCompile(`^linux-(virt|lts|stable|edge|rpi[0-9]*)$`)
+	countryRE       = regexp.MustCompile(`^[A-Z]{2}$`)
+	passphraseRE    = regexp.MustCompile(`^[ -~]{8,63}$`)
 	versionRE       = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9+_.~-]*-r[0-9]+$`)
-	reservedPaths   = []string{"/boot", "/dev", "/proc", "/run", "/sys", "/mnt", "/etc/apk", "/etc/passwd", "/etc/group", "/etc/shadow", "/etc/hostname", "/etc/network", "/etc/ssh", "/etc/localtime", "/etc/timezone", "/etc/alpine-release", "/etc/default/grub", "/etc/update-grub.conf", "/etc/init.d/crampon-first-boot", "/etc/init.d/crampon-growroot", "/etc/init.d/crampon-credentials", "/etc/init.d/crampon-network-name", "/etc/init.d/crampon-vsock-ssh", "/usr/libexec/crampon", "/var/lib/crampon"}
+	reservedPaths   = []string{"/boot", "/dev", "/proc", "/run", "/sys", "/mnt", "/etc/apk", "/etc/passwd", "/etc/group", "/etc/shadow", "/etc/hostname", "/etc/network", "/etc/ssh", "/etc/localtime", "/etc/timezone", "/etc/alpine-release", "/etc/default/grub", "/etc/update-grub.conf", "/etc/init.d/crampon-first-boot", "/etc/init.d/crampon-growroot", "/etc/init.d/crampon-credentials", "/etc/init.d/crampon-network-name", "/etc/init.d/crampon-vsock-ssh", "/etc/init.d/crampon-podman", "/etc/init.d/crampon-wifi", "/etc/containers/kube", "/usr/libexec/crampon", "/var/lib/crampon"}
 )
+
+// HasPodman reports whether the image comes with containers.
+func (c *Config) HasPodman() bool { return len(c.Podman.Images)+len(c.Podman.Kube) > 0 }
+
+// HasWiFi reports whether the image joins a wireless network.
+func (c *Config) HasWiFi() bool { return c.Network.WiFi != WiFi{} }
 
 // DefaultMirror is the Alpine mirror used unless alpine.mirror names another.
 const DefaultMirror = "https://dl-cdn.alpinelinux.org/alpine"
@@ -206,6 +216,9 @@ func applyDefaults(c *Config) {
 	}
 	if c.Network.Interface == "" {
 		c.Network.Interface = "eth0"
+		if c.HasWiFi() {
+			c.Network.Interface = "wlan0"
+		}
 	}
 	if c.SSH.Port == 0 {
 		c.SSH.Port = 22
@@ -346,6 +359,9 @@ func validate(c *Config) error {
 		add("ssh.port: must be 1-65535")
 	}
 	validateNetwork(c, add)
+	if c.HasPodman() {
+		validatePodman(c, add)
+	}
 	validateUsers(c, add)
 	validateFiles(c, add)
 	for i, p := range c.Hooks.Build {
@@ -480,6 +496,32 @@ func validateSecureBoot(c *Config, add func(string, ...any)) {
 	}
 }
 
+func validatePodman(c *Config, add func(string, ...any)) {
+	if !c.HasDisk() {
+		add("podman: only for disk images")
+	}
+	if !slices.Contains(c.Alpine.Repositories, "community") {
+		add("podman: needs the community repository")
+	}
+	seen := map[string]bool{}
+	for i, image := range c.Podman.Images {
+		if _, err := name.ParseReference(image, name.StrictValidation); err != nil || seen[image] {
+			add("podman.images[%d]: %q is repeated, or not a full name such as docker.io/library/nginx:1.29", i, image)
+		}
+		seen[image] = true
+	}
+	for i, p := range c.Podman.Kube {
+		if err := validateInput(c.SourceDir, p); err != nil {
+			add("podman.kube[%d]: %v", i, err)
+		}
+		if base := filepath.Base(p); seen[base] || !nameRE.MatchString(base) {
+			add("podman.kube[%d]: file name %q is repeated, or has more than letters, digits and . _ -", i, base)
+		} else {
+			seen[base] = true
+		}
+	}
+}
+
 func validateCloud(c *Config, add func(string, ...any)) {
 	switch c.Cloud.Init {
 	case "none", "cloud-init":
@@ -556,12 +598,64 @@ func validateNetwork(c *Config, add func(string, ...any)) {
 			add("network.mac: incompatible with network.mode = none")
 		}
 	}
+	if c.HasWiFi() {
+		validateWiFi(c, add)
+	}
+}
+
+func validateWiFi(c *Config, add func(string, ...any)) {
+	w := c.Network.WiFi
+	if c.IsContainer() || c.Kernel.Flavour == "virt" {
+		add("network.wifi: needs a kernel with Wi-Fi drivers: kernel.flavour = \"lts\", \"stable\" or \"rpi\"")
+	}
+	if c.Network.Mode == "none" {
+		add("network.wifi: incompatible with network.mode = none")
+	}
+	if c.Network.MAC != "" {
+		add("network.wifi: incompatible with network.mac")
+	}
+	if c.Cloud.Init != "none" {
+		add("network.wifi: incompatible with cloud.init, which sets up the network itself")
+	}
+	if w.SSID == "" || len(w.SSID) > 32 || strings.ContainsFunc(w.SSID, unicode.IsControl) {
+		add("network.wifi.ssid: must be 1 to 32 bytes without control characters")
+	}
+	if !countryRE.MatchString(w.Country) || w.Country == "UK" {
+		add("network.wifi.country: must be a two-letter ISO 3166 code, such as \"GB\" (not \"UK\")")
+	}
+	if _, err := c.WiFiPassphrase(); err != nil {
+		add("network.wifi.passphrase_file: %v", err)
+	}
+}
+
+// WiFiPassphrase reads the wireless network's passphrase. Its errors never
+// hold any of it.
+func (c *Config) WiFiPassphrase() (string, error) {
+	f, err := OpenInput(c.SourceDir, c.Network.WiFi.PassphraseFile)
+	if err != nil {
+		// Without the name, in case it is the passphrase itself.
+		var cause syscall.Errno
+		if errors.As(err, &cause) {
+			return "", fmt.Errorf("cannot open the file it names: %w", cause)
+		}
+		return "", errors.New("must name a regular file beside the configuration")
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, 1<<10))
+	if err != nil {
+		return "", err
+	}
+	p := strings.TrimSuffix(strings.TrimSuffix(string(b), "\n"), "\r")
+	if !passphraseRE.MatchString(p) {
+		return "", errors.New("must hold one line of 8 to 63 printable ASCII characters")
+	}
+	return p, nil
 }
 
 func validateUsers(c *Config, add func(string, ...any)) {
 	names, ids, gids, keyed := map[string]bool{}, map[int]bool{}, map[int]bool{}, false
 	for i, u := range c.Users {
-		if !nameRE.MatchString(u.Name) {
+		if !nameRE.MatchString(u.Name) || u.Name == "root" {
 			add("users[%d].name: invalid", i)
 		}
 		if u.UID < 1000 {
@@ -592,7 +686,7 @@ func validateUsers(c *Config, add func(string, ...any)) {
 			keyed = true
 		}
 		for _, p := range u.AuthorizedKeysFiles {
-			if err := validateInput(c.SourceDir, p); err != nil {
+			if err := validatePublicKeys(c.SourceDir, p); err != nil {
 				add("users[%d].authorized_keys_files: %v", i, err)
 			}
 		}
@@ -601,6 +695,23 @@ func validateUsers(c *Config, add func(string, ...any)) {
 	if c.SSH.Enabled && !keyed && c.Cloud.Init == "none" {
 		add("ssh.enabled: requires a non-root user with an authorised key")
 	}
+}
+
+// validatePublicKeys keeps out a private key, which the image would give away.
+func validatePublicKeys(base, p string) error {
+	f, err := OpenInput(base, p)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, 1<<20))
+	if err != nil {
+		return err
+	}
+	if _, _, _, _, err := ssh.ParseAuthorizedKey(b); err != nil || bytes.Contains(b, []byte("PRIVATE KEY")) {
+		return fmt.Errorf("%q must hold SSH public keys, and no private key", p)
+	}
+	return nil
 }
 
 func validateFiles(c *Config, add func(string, ...any)) {
@@ -628,6 +739,9 @@ func validateFiles(c *Config, add func(string, ...any)) {
 		}
 		if p := f.Destination; c.BootsUKI() && (p == "/etc/kernel-hooks.d/secureboot.conf" || p == "/etc/uefi-keys" || strings.HasPrefix(p, "/etc/uefi-keys/")) {
 			add("files[%d].destination: %s is written from [boot]", i, p)
+		}
+		if p := f.Destination; c.HasWiFi() && (p == "/etc/wpa_supplicant" || p == "/etc/wpa_supplicant/wpa_supplicant.conf" || p == "/etc/conf.d/wpa_supplicant") {
+			add("files[%d].destination: %s is written from network.wifi", i, p)
 		}
 		if f.Destination == "/etc/resolv.conf" && c.Network.Mode == "static" && len(c.Network.DNS) > 0 {
 			add("files[%d].destination: /etc/resolv.conf is written from network.dns", i)
@@ -880,6 +994,14 @@ func (c *Config) EffectivePackages() []string {
 	}
 	if c.System.GrowRoot {
 		add("cloud-utils-growpart", "e2fsprogs-extra")
+	}
+	if c.HasWiFi() {
+		add("wpa_supplicant", "wireless-regdb")
+	}
+	if c.HasPodman() {
+		// Its networks need nft since Podman 6 and iptables before, which its
+		// packages do not bring. With both, apk upgrade can cross over.
+		add("podman", "iptables", "nftables")
 	}
 	switch c.Cloud.Init {
 	case "tiny-cloud":

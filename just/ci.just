@@ -77,6 +77,14 @@ test-keys:
     openssl req -x509 -newkey rsa:2048 -noenc -days 3650 -subj "/CN=crampon integration test" \
         -keyout secure-boot.key -out secure-boot.crt
 
+[doc("Try crampon flash in a VM, on simulated removable drives")]
+[group('ci')]
+flash-test: build
+    cp dist/crampon tests/integration/assets/crampon
+    rm -rf dist/crampon-flash
+    dist/crampon build tests/integration/flash.toml
+    dist/crampon test --timeout 120 --expect CRAMPON-FLASH-OK tests/integration/flash.toml
+
 [doc("Boot CONFIG's image as a USB drive, install it to a blank disk with setup-disk OPTIONS & boot that")]
 [group('ci')]
 [positional-arguments]

@@ -1,0 +1,27 @@
+# Integration test configuration: starts a pod from images that came with the
+# image. Its network has no gateway, so it cannot download them.
+schema_version = 1
+
+[image]
+name = "crampon-podman"
+output_dir = "../../dist/crampon-podman"
+
+[alpine]
+branch = "v3.25"
+repositories = ["main", "community"]
+
+[network]
+mode = "static"
+address = "192.0.2.10/24"
+
+[podman]
+images = [
+  "docker.io/library/busybox@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028",
+  "docker.io/library/alpine:latest",
+]
+# the first cannot start, which must not touch the second
+kube = ["assets/podman-broken.yaml", "assets/podman-web.yaml"]
+
+[first_boot]
+scripts = ["assets/podman-first-boot.sh"]
+timeout_seconds = 300

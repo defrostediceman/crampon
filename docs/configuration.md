@@ -22,6 +22,11 @@ packages = ["qemu-guest-agent"]
 default = ["qemu-guest-agent"]
 ```
 
+`crampon new` writes a first configuration from your answers to a few questions:
+what the image is for, Wi-Fi, SSH key, packages and container images. It copies
+your public key beside the configuration, puts a Wi-Fi passphrase in a file only
+you can read, and overwrites nothing.
+
 ## Composing configurations
 
 `extends` builds on another file in the configuration's directory:
@@ -53,6 +58,10 @@ crampon build --set image.arch=aarch64 --set image.name=web-arm image.toml
 | `format` | `qcow2` | `qcow2`, `raw`, `vmdk`, `vhdx`, `vhd`, `vdi`, `uki` or `oci`. |
 | `size` | `2GiB` | Bytes, `MiB` or `GiB`; at least 1 GiB, a multiple of 512 bytes (1 MiB for `vhd`). |
 | `arch` | `x86_64` | `x86_64` or `aarch64`; see [other architectures](installation.md#other-architectures). |
+
+Beside the image are `manifest.json`, which records how it was built,
+`sbom.cdx.json`, which lists [the software in it](security.md#known-vulnerabilities),
+and `SHA256SUMS`.
 
 The output is `disk.<format>`, `uki.efi` for [`uki`](#unified-kernel-images) or
 `image.tar` for [`oci`](#container-images).
@@ -212,6 +221,29 @@ At boot Crampon finds that MAC before networking starts, moves any NIC already
 using `interface` aside, and gives the configured NIC that name. Omit it for a
 shared image or a single-NIC VM where `eth0` is already stable.
 
+### Wi-Fi
+
+```toml
+[network.wifi]
+ssid = "Home"
+passphrase_file = "wifi-passphrase" # one line, beside the configuration
+country = "GB"                      # whose radio rules apply
+```
+
+The image joins the network by itself at boot, with WPA2 or WPA3 (personal).
+
+- **Keep the image secret:** it holds the passphrase, in
+  `/etc/wpa_supplicant/wpa_supplicant.conf`, which only root can read.
+- Wi-Fi replaces the wired port: `interface` defaults to `wlan0`, and the rest
+  of `[network]` applies to it, except `mac`.
+- It needs `kernel.flavour` `lts`, `stable` or `rpi`: `virt` has no Wi-Fi
+  drivers. [Physical machines](physical.md) and [Raspberry Pis](raspberry-pi.md)
+  get their radio's firmware too.
+- Boot waits up to 30 seconds for the radio to appear, and 30 more to join. After
+  that it goes on, and keeps trying to join in the background.
+- A radio that is plugged in or switched on later needs a restart of the machine.
+- It cannot be combined with `cloud.init`, which sets up the network itself.
+
 ## Users and SSH
 
 ```toml
@@ -293,6 +325,44 @@ datasource:
 
 Neither tiny-cloud nor cloud-init installs `doas` or `sudo`. Add one to
 `alpine.packages` if the users that the cloud creates should become root.
+
+## Containers with Podman
+
+```toml
+[alpine]
+repositories = ["main", "community"]
+
+[podman]
+images = ["docker.io/library/nginx:1.29"]
+kube = ["web.yaml"]
+```
+
+The image comes with [Podman](https://podman.io) and these container images. At
+first boot it loads them and starts the kube files with `podman kube play`, all
+without a network.
+
+- Write image names in full, with a registry and a tag or digest. The build
+  downloads them for the image's architecture, and `manifest.json` records each
+  digest.
+- For a private registry, log in with `podman login` before you build, or
+  `sudo podman login` for a build with sudo. The login stays on your computer.
+  `build --container` cannot use it.
+- A kube file that fails to start is tried again at the next boot.
+- Give the pods `restartPolicy: Always`, so that Alpine's `podman` service starts
+  them at later boots.
+- `image.size` must hold the container images as downloaded. The first boot also
+  needs room to unpack them, before it deletes the downloads. `grow_root` helps.
+- A container image that no kube file uses is there for `podman run`.
+- The kube files are in `/etc/containers/kube`, for root only. Anyone with the
+  image can read them, so keep secrets out.
+- `sbom.cdx.json` does not list the software inside container images. Scan those
+  by name, such as `grype docker.io/library/nginx:1.29`.
+
+Containers run as root, and there is no systemd, so no Quadlet files. Update them
+as on any Alpine machine, with `podman pull` and
+`podman kube play --replace /etc/containers/kube/web.yaml`.
+
+Only disk images can have `[podman]`, and `images` needs Alpine 3.22 or newer.
 
 ## Unified kernel images
 

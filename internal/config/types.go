@@ -16,6 +16,7 @@ type Config struct {
 	FirstBoot     FirstBoot `toml:"first_boot" json:"first_boot"`
 	Cloud         Cloud     `toml:"cloud" json:"cloud"`
 	Container     Container `toml:"container" json:"container"`
+	Podman        Podman    `toml:"podman" json:"podman"`
 	SourcePath    string    `toml:"-" json:"-"`
 	SourceDir     string    `toml:"-" json:"-"`
 	// SourceSHA256 is the digest of the configuration that was decoded: the
@@ -82,6 +83,14 @@ type Network struct {
 	Address   string   `toml:"address" json:"address,omitempty"`
 	Gateway   string   `toml:"gateway" json:"gateway,omitempty"`
 	DNS       []string `toml:"dns" json:"dns,omitempty"`
+	WiFi      WiFi     `toml:"wifi" json:"wifi"`
+}
+
+// WiFi is the wireless network that Network.Interface joins, with WPA2 or WPA3.
+type WiFi struct {
+	SSID           string `toml:"ssid" json:"ssid"`
+	PassphraseFile string `toml:"passphrase_file" json:"passphrase_file"`
+	Country        string `toml:"country" json:"country"` // ISO 3166, for the radio's rules
 }
 type SSH struct {
 	Enabled bool `toml:"enabled" json:"enabled"`
@@ -160,6 +169,12 @@ type Cloud struct {
 	// Providers are the tiny-cloud providers installed; with more than one,
 	// tiny-cloud detects the cloud at boot.
 	Providers []string `toml:"providers" json:"providers"`
+}
+
+// Podman has a machine start with containers.
+type Podman struct {
+	Images []string `toml:"images" json:"images"` // registry/name:tag, or @sha256:digest
+	Kube   []string `toml:"kube" json:"kube"`     // files for podman kube play
 }
 
 // Container configures an OCI image (image.format = "oci").

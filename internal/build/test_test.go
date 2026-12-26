@@ -197,7 +197,7 @@ func TestResolveTestTargetChecksTheConfiguration(t *testing.T) {
 	}
 	write := func(s config.Summary) {
 		t.Helper()
-		data, err := json.Marshal(map[string]any{"effective": s, "image": map[string]string{"file": "disk.raw", "sha256": goodSum}})
+		data, err := json.Marshal(map[string]any{"config_sha256": cfg.SourceSHA256, "effective": s, "image": map[string]string{"file": "disk.raw", "sha256": goodSum}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -228,6 +228,12 @@ func TestResolveTestTargetChecksTheConfiguration(t *testing.T) {
 		t.Fatalf("a Raspberry Pi image: %v", err)
 	}
 	write(moved)
+	if err := os.WriteFile(conf, []byte("schema_version = 1\n[image]\nname = \"t\"\noutput_dir = \"out\"\nformat = \"raw\"\n[alpine]\nbranch = \"v3.25\"\n[network]\nmode = \"none\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ResolveTestTarget(conf, nil); err == nil || !strings.Contains(err.Error(), "has changed since") {
+		t.Fatalf("a setting that the summary leaves out: %v", err)
+	}
 	// an output directory is tested as it is
 	if _, err := ResolveTestTarget(out, nil); err != nil {
 		t.Fatal(err)

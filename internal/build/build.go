@@ -27,6 +27,7 @@ import (
 	"github.com/defrostediceman/crampon/internal/backend"
 	"github.com/defrostediceman/crampon/internal/config"
 	"github.com/defrostediceman/crampon/internal/manifest"
+	"github.com/defrostediceman/crampon/internal/podman"
 	"github.com/defrostediceman/crampon/internal/staging"
 	upstream "github.com/defrostediceman/crampon/third_party/alpine-make-vm-image"
 )
@@ -86,6 +87,19 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 	if err != nil {
 		return fmt.Errorf("stage inputs: %w", err)
 	}
+	if images := cfg.Podman.Images; len(images) > 0 {
+		if !alpine.AtLeast(resolution.Branch, 3, 22) {
+			return errors.New("podman.images: needs Alpine 3.22 or newer, as older ones' Podman cannot load every image")
+		}
+		fmt.Fprintf(opts.Stderr, "downloading %d container images\n", len(images))
+		digests, err := podman.Fetch(ctx, filepath.Join(stage.Skeleton, staging.ImagesDir), cfg.Image.Arch, images)
+		if err != nil {
+			return fmt.Errorf("container images: %w", err)
+		}
+		for i, digest := range digests {
+			stage.Inputs = append(stage.Inputs, staging.Input{Kind: "container_image", Source: images[i], SHA256: digest})
+		}
+	}
 	boot, err := bootstrap(ctx, filepath.Join(work, "backend"), cfg.Alpine.Mirror, resolution.Branch)
 	if err != nil {
 		return err
@@ -107,6 +121,8 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 	defer release()
 	fmt.Fprintf(opts.Stderr, "building image (%s)\n", iso)
 	options := backend.Options{
+		Name:              cfg.Image.Name,
+		SBOM:              alpine.AtLeast(resolution.Branch, 3, 20), // older ones have no working Syft
 		Work:              work,
 		Output:            imagePath,
 		Format:            cfg.Image.Format,
@@ -193,6 +209,11 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 			return err
 		}
 		doc.Image.SecureBootCertificate = string(certificate)
+	}
+	if options.SBOM {
+		if err := os.Rename(filepath.Join(work, backend.SBOMFile), filepath.Join(artefact, backend.SBOMFile)); err != nil {
+			return err
+		}
 	}
 	if err := manifest.Write(artefact, doc); err != nil {
 		return err

@@ -27,10 +27,29 @@ Images are not byte-for-byte reproducible, as Alpine's repositories move;
   (`system.import_credentials`, on by default for disk images).
 - A disk image signed for [Secure Boot](configuration.md#secure-boot) holds the
   signing key, so keep the image secret.
+- Any image with [Wi-Fi](configuration.md#wi-fi) holds its passphrase, so keep
+  that secret too.
 - `boot.console_autologin`, or spawnah's autologin credential, gives a root
   shell to anyone who reaches the console.
 
 Inline file contents, keys and hook environments are not logged.
+
+## Known vulnerabilities
+
+Each build of Alpine 3.20 or newer runs [Syft](https://github.com/anchore/syft), from Alpine, to list the
+software in the image in `sbom.cdx.json`, an SBOM in CycloneDX. It covers
+Alpine's packages and what it recognises of the files you add, such as Go
+programs and Python packages.
+
+[Grype](https://github.com/anchore/grype) checks the list for known
+vulnerabilities:
+
+```sh
+grype sbom:dist/web/sbom.cdx.json
+```
+
+Some matches, such as the kernel's, go by the version number alone: check whether
+they apply. The list describes the image as built. A running machine changes with `apk upgrade`.
 
 ## Not supported
 
