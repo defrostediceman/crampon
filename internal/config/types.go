@@ -90,6 +90,8 @@ type Network struct {
 	MAC       string   `toml:"mac" json:"mac,omitempty"`
 	Address   string   `toml:"address" json:"address,omitempty"`
 	Gateway   string   `toml:"gateway" json:"gateway,omitempty"`
+	Address6  string   `toml:"address6" json:"address6,omitempty"` // IPv6, beside DHCP or a static IPv4 address, or alone
+	Gateway6  string   `toml:"gateway6" json:"gateway6,omitempty"`
 	DNS       []string `toml:"dns" json:"dns,omitempty"`
 	WiFi      WiFi     `toml:"wifi" json:"wifi"`
 }

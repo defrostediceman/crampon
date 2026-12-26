@@ -595,23 +595,42 @@ func validateNetwork(c *Config, add func(string, ...any)) {
 	switch c.Network.Mode {
 	case "dhcp", "none":
 		if c.Network.Address != "" || c.Network.Gateway != "" || len(c.Network.DNS) > 0 {
-			add("network: static fields are not allowed with %s", c.Network.Mode)
+			add("network: address, gateway and dns are not allowed with %s", c.Network.Mode)
+		}
+		if c.Network.Mode == "none" && c.Network.Address6+c.Network.Gateway6 != "" {
+			add("network: address6 and gateway6 are not allowed with none")
 		}
 	case "static":
-		ip, _, err := net.ParseCIDR(c.Network.Address)
-		if err != nil || ip.To4() == nil {
-			add("network.address: expected IPv4 CIDR")
+		// An IPv6 address will do.
+		if c.Network.Address != "" || c.Network.Gateway != "" || c.Network.Address6 == "" {
+			ip, _, err := net.ParseCIDR(c.Network.Address)
+			if err != nil || ip.To4() == nil {
+				add("network.address: expected IPv4 CIDR")
+			}
 		}
 		if c.Network.Gateway != "" && net.ParseIP(c.Network.Gateway).To4() == nil {
 			add("network.gateway: expected IPv4")
 		}
 		for _, d := range c.Network.DNS {
-			if net.ParseIP(d).To4() == nil {
-				add("network.dns: expected IPv4, got %q", d)
+			if net.ParseIP(d) == nil {
+				add("network.dns: expected an IP address, got %q", d)
 			}
 		}
 	default:
 		add("network.mode: must be dhcp, static, or none")
+	}
+	if c.Network.Address6 != "" || c.Network.Gateway6 != "" {
+		unicast6 := func(ip net.IP) bool {
+			return ip.To4() == nil && (ip.IsGlobalUnicast() || ip.IsLinkLocalUnicast())
+		}
+		if ip, _, _ := net.ParseCIDR(c.Network.Address6); !unicast6(ip) {
+			add("network.address6: expected IPv6 CIDR")
+		}
+		if gw := net.ParseIP(c.Network.Gateway6); unicast6(gw) {
+			c.Network.Gateway6 = gw.String() // ifup takes one that ends as IPv4 does for IPv4
+		} else if c.Network.Gateway6 != "" {
+			add("network.gateway6: expected IPv6")
+		}
 	}
 	if !nameRE.MatchString(c.Network.Interface) || len(c.Network.Interface) > 15 {
 		add("network.interface: invalid interface name")

@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path"
 	"path/filepath"
@@ -571,15 +572,23 @@ func homeDirs(c *config.Config, u config.User) []string {
 func renderNetwork(c *config.Config) string {
 	var b strings.Builder
 	b.WriteString("cat > /etc/network/interfaces <<'EOF'\nauto lo\niface lo inet loopback\n")
-	switch c.Network.Mode {
-	case "dhcp":
-		fmt.Fprintf(&b, "auto %s\niface %s inet dhcp\n", c.Network.Interface, c.Network.Interface)
-	case "static":
-		fmt.Fprintf(&b, "auto %s\niface %s inet static\n  address %s\n", c.Network.Interface, c.Network.Interface, c.Network.Address)
-		if c.Network.Gateway != "" {
-			fmt.Fprintf(&b, "  gateway %s\n", c.Network.Gateway)
+	if c.Network.Mode != "none" {
+		fmt.Fprintf(&b, "auto %s\n", c.Network.Interface)
+	}
+	static := func(family, address, gateway string) {
+		if address == "" {
+			return
+		}
+		fmt.Fprintf(&b, "iface %s %s static\n  address %s\n", c.Network.Interface, family, address)
+		if gateway != "" {
+			fmt.Fprintf(&b, "  gateway %s\n", gateway)
 		}
 	}
+	if c.Network.Mode == "dhcp" {
+		fmt.Fprintf(&b, "iface %s inet dhcp\n", c.Network.Interface)
+	}
+	static("inet", c.Network.Address, c.Network.Gateway)
+	static("inet6", c.Network.Address6, c.Network.Gateway6)
 	if c.HasWiFi() {
 		// Services that need the network start after this, so it waits for
 		// wpa_supplicant to join, but not for ever.
@@ -680,6 +689,9 @@ func renderResolvConf(c *config.Config) string {
 	var b strings.Builder
 	b.WriteString("cat > /etc/resolv.conf <<'EOF'\n")
 	for _, d := range c.Network.DNS {
+		if ip := net.ParseIP(d); ip.To4() == nil && ip.IsLinkLocalUnicast() {
+			d += "%" + c.Network.Interface // or no reply is taken as its
+		}
 		fmt.Fprintf(&b, "nameserver %s\n", d)
 	}
 	b.WriteString("EOF\n")

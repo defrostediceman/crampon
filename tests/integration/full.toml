@@ -31,7 +31,9 @@ interface = "lan0"
 mac = "52:54:00:12:34:56"
 address = "10.0.2.15/24"
 gateway = "10.0.2.2"
-dns = ["10.0.2.3"]
+address6 = "fd00:6372::15/64"
+gateway6 = "fe80::2"
+dns = ["10.0.2.3", "fd00:6372::3"]
 
 [ssh]
 enabled = true

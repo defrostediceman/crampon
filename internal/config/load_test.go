@@ -210,6 +210,32 @@ func TestInvalidConfigurations(t *testing.T) {
 	}
 }
 
+func TestStaticNetwork(t *testing.T) {
+	const v4, v6 = "address = \"192.0.2.2/24\"\n", "address6 = \"2001:db8::2/64\"\n"
+	for network, want := range map[string]string{
+		"mode = \"static\"\n" + v4: "",
+		"mode = \"static\"\n" + v6 + "gateway6 = \"fe80::1\"\ndns = [\"2001:db8::53\", \"192.0.2.53\"]\n": "",
+		"mode = \"static\"\n" + v4 + v6:                     "",
+		"mode = \"dhcp\"\n" + v6:                            "",
+		"mode = \"static\"\n":                               "network.address:",
+		"mode = \"static\"\ngateway = \"192.0.2.1\"\n" + v6: "network.address:",
+		"mode = \"static\"\naddress = \"2001:db8::2/64\"\n": "network.address:",
+		"mode = \"static\"\ndns = [\"example.org\"]\n" + v4: "network.dns:",
+		"mode = \"none\"\n" + v6:                            "not allowed with none",
+		"address6 = \"192.0.2.2/24\"\n":                     "network.address6:",
+		"address6 = \"2001:db8::2\"\n":                      "network.address6:",
+		"gateway6 = \"fe80::1\"\n":                          "network.address6:",
+		"address6 = \"ff02::5/64\"\n":                       "network.address6:",
+		"gateway6 = \"::\"\n" + v6:                          "network.gateway6:",
+		"gateway6 = \"192.0.2.1\"\n" + v6:                   "network.gateway6:",
+	} {
+		_, err := Load(writeConfig(t, strings.Replace(minimal, "[network]\n", "[network]\n"+network, 1)))
+		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+			t.Errorf("%q: got %v", network, err)
+		}
+	}
+}
+
 func TestExtraRepositories(t *testing.T) {
 	const key = "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n-----END PUBLIC KEY-----\n"
 	load := func(repositories ...[2]string) error {
