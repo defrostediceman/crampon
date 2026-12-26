@@ -108,9 +108,10 @@ ML-DSA-65+Ed25519, with no password. Its public half is
 `packaging/RPM-GPG-KEY-defrostediceman`, shared by defrostediceman's
 projects.
 
-- nfpm builds the RPMs unsigned. The shared release workflow then signs them
-  with `rpmsign` and Sequoia's `sq`. Its public key is the same one as that
-  file, which Crampon checks the draft's RPMs against.
+- `rpmbuild` builds the RPMs unsigned, with the shared `rpm-build` recipe of
+  defrostediceman/actions. The shared release workflow then signs them with
+  `rpmsign` and Sequoia's `sq`. Its public key is the same one as that file, which
+  Crampon checks the draft's RPMs against.
 - Fedora 45 is the supported floor. Fedora 44 and CentOS Stream 10 verified
   the signature too when tested.
 - Set the key as a secret of the `release` environment, never as a

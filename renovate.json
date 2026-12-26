@@ -13,12 +13,6 @@
   ],
   "packageRules": [
     {
-      "description": "tools/nfpm only pins nfpm",
-      "matchFileNames": ["tools/nfpm/go.mod"],
-      "matchPackageNames": ["!github.com/goreleaser/nfpm/v2"],
-      "enabled": false
-    },
-    {
       "description": "Pinned by checksum too",
       "matchDepNames": ["sigstore/cosign"],
       "automerge": false,
