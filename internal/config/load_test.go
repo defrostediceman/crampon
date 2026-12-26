@@ -8,6 +8,8 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
+	"fmt"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -34,8 +36,107 @@ func TestLoadMinimal(t *testing.T) {
 func TestUnknownFieldRejected(t *testing.T) {
 	p := writeConfig(t, minimal+"\n[wat]\nnope = true\n")
 	_, err := Load(p)
-	if err == nil || !strings.Contains(err.Error(), "strict mode") {
-		t.Fatalf("expected strict-decoding error, got %v", err)
+	if err == nil || err.Error() != "line 13: wat: unknown setting" {
+		t.Fatalf("expected the setting and its line, got %v", err)
+	}
+}
+
+func TestDecodeErrorsNameTheLineAndNoSecret(t *testing.T) {
+	const wifi = "\n[network.wifi]\npassphrase = \"hunter22\"\n"
+	for body, want := range map[string]string{
+		minimal + wifi:                                 "line 14: network.wifi.passphrase: unknown setting",
+		minimal + "a = 1\nb = 2\n":                     "line 12: services.a: unknown setting\nline 13: services.b: unknown setting",
+		minimal + "\n[ssh2]\nport = x\n" + wifi:        "line 14: unexpected character U+0078 'x' at start of value",
+		strings.Replace(minimal, "\"v3.25\"", "3", 1):  "line 5: alpine.branch: cannot decode TOML integer",
+		"extends = \"base.toml\"\n[image]\nname = x\n": "line 3: unexpected character",
+	} {
+		_, err := Load(writeConfig(t, body))
+		if err == nil || !strings.HasPrefix(err.Error(), want) || strings.Contains(err.Error(), "hunter22") {
+			t.Errorf("want %q, got %v", want, err)
+		}
+	}
+	d := writeFiles(t, map[string]string{"image.toml": "extends = \"base.toml\"\n", "base.toml": minimal + wifi + "x = \n"})
+	if _, err := Load(filepath.Join(d, "image.toml")); err == nil || !strings.HasPrefix(err.Error(), "base.toml: line 15: ") || strings.Contains(err.Error(), "hunter22") {
+		t.Errorf("an error in an extended file: %v", err)
+	}
+}
+
+func TestMissingConfigurationNamesTheWizard(t *testing.T) {
+	if _, err := Load(filepath.Join(t.TempDir(), "image.toml")); err == nil || !strings.HasSuffix(err.Error(), "image.toml does not exist; crampon new makes one") {
+		t.Fatal(err)
+	}
+}
+
+func TestMessagesSayWhatToWrite(t *testing.T) {
+	for want, body := range map[string]string{
+		"use name or name=1.2.3-r0":               strings.Replace(minimal, "[alpine]", "[alpine]\npackages = [\"curl>=8\"]", 1),
+		"testing needs alpine.branch = \"edge\"":  strings.Replace(minimal, "[alpine]", "[alpine]\nrepositories = [\"main\", \"testing\"]", 1),
+		"users[0].name: must be letters":          minimal + "\n[[users]]\nname = \"root\"\nuid = 1000\n",
+		"system.hostname: must be letters":        strings.Replace(minimal, `"test"`, `"my_image.v2"`, 1),
+		"(it is image.name unless set)":           strings.Replace(minimal, `"test"`, `"my_image.v2"`, 1),
+		"image.name: must be letters, digits and": strings.Replace(minimal, `"test"`, `"my image"`, 1),
+	} {
+		if _, err := Load(writeConfig(t, body)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("want %q, got %v", want, err)
+		}
+	}
+}
+
+func TestDirectorySource(t *testing.T) {
+	load := func(entry string, prepare func(dir string) error) (*Config, error) {
+		p := writeConfig(t, minimal+"\n[[files]]\ncontent = \"x\"\ndestination = \"/opt/first\"\n[[files]]\n"+entry)
+		dir := filepath.Join(filepath.Dir(p), "rootfs")
+		if err := os.MkdirAll(filepath.Join(dir, "opt", "app"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := prepare(dir); err != nil {
+			t.Fatal(err)
+		}
+		return Load(p)
+	}
+	write := func(name string, mode os.FileMode) func(string) error {
+		return func(dir string) error { return os.WriteFile(filepath.Join(dir, name), []byte("x"), mode) }
+	}
+	const entry = "source = \"rootfs\"\ndestination = \"/\"\nuid = 7\ngid = 8\n"
+	cfg, err := load(entry, func(dir string) error {
+		return errors.Join(write("opt/app/run", 0o700)(dir), write("opt/config", 0o600)(dir))
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, f := range cfg.Files[1:] {
+		got = append(got, fmt.Sprint(*f.Source, " ", f.Destination, " ", f.Mode, " ", f.UID, " ", f.GID))
+	}
+	if want := []string{"rootfs/opt/app/run /opt/app/run 0755 7 8", "rootfs/opt/config /opt/config 0644 7 8"}; !slices.Equal(got, want) {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	for want, c := range map[string]struct {
+		entry   string
+		prepare func(string) error
+	}{
+		"files[1].mode: not for a directory":                      {entry + "mode = \"0600\"\n", write("a", 0o600)},
+		"files[1].source: \"rootfs\" holds no files":              {entry, func(string) error { return nil }},
+		"symlinks are not allowed":                                {entry, func(dir string) error { return os.Symlink("opt", filepath.Join(dir, "link")) }},
+		"must be a regular file":                                  {entry, func(dir string) error { return syscall.Mkfifo(filepath.Join(dir, "pipe"), 0o600) }},
+		"files[1].destination: path \"/etc/hostname\" is managed": {strings.Replace(entry, "\"/\"", "\"/etc\"", 1), write("hostname", 0o600)},
+		"outside the configuration's directory":                   {strings.Replace(entry, "rootfs", "..", 1), write("a", 0o600)},
+		"\"\": must be a regular file":                            {strings.Replace(entry, "rootfs", "", 1), write("a", 0o600)},
+	} {
+		if _, err := load(c.entry, c.prepare); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("want %q, got %v", want, err)
+		}
+	}
+}
+
+func TestSummaryNotesKeysWithoutSSH(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		cfg := &Config{Users: []User{{Name: "a", AuthorizedKeysFiles: []string{"a.pub"}}}, SSH: SSH{Enabled: enabled}}
+		var b strings.Builder
+		WriteSummary(&b, cfg)
+		if strings.Contains(b.String(), "ssh.enabled is not set") == enabled {
+			t.Errorf("enabled %v: %s", enabled, b.String())
+		}
 	}
 }
 
@@ -52,7 +153,7 @@ func TestSourceCannotEscape(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := Load(p)
-	if err == nil || !strings.Contains(err.Error(), "escapes") {
+	if err == nil || !strings.Contains(err.Error(), "copy it there") {
 		t.Fatalf("expected escape error, got %v", err)
 	}
 }
@@ -446,7 +547,7 @@ func TestUKI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !disk.HasDisk() || disk.Boot.Loader != "grub" || !strings.HasPrefix(disk.KernelArgs(), "rootfstype=ext4 modules=scsi,virtio console=") {
+	if !disk.HasDisk() || disk.Boot.Loader != "grub" || !strings.HasPrefix(disk.KernelArgs(), "rootfstype=ext4 modules=nvme,scsi,virtio console=") {
 		t.Fatalf("disk %v, loader %q, args %q", disk.HasDisk(), disk.Boot.Loader, disk.KernelArgs())
 	}
 }
@@ -467,6 +568,34 @@ func writeKeyPair(t *testing.T, dir, name string, key crypto.Signer) {
 		if err := os.WriteFile(filepath.Join(dir, file), pem.EncodeToMemory(block), 0o600); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestISO(t *testing.T) {
+	const iso = "schema_version = 1\n[image]\nname = \"test\"\nformat = \"iso\"\n[alpine]\nbranch = \"v3.25\"\nrepositories = [\"main\", \"community\"]\n"
+	c, err := Load(writeConfig(t, iso+"[system]\nphysical = true\n[boot]\npersistence = true\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.HasDisk() || c.Kernel.Flavour != "lts" || !slices.Contains(c.Kernel.InitramfsFeatures, "usb") {
+		t.Fatalf("unexpected configuration: %+v", c)
+	}
+	if args := c.KernelArgs(); strings.Contains(args, "rootfstype") {
+		t.Fatalf("the command line names a root file system: %s", args)
+	}
+	for body, want := range map[string]string{
+		"[system]\ngrow_root = true\n":                       "system.grow_root: image.format",
+		"[boot]\nloader = \"uki\"\n":                         "boot.loader: must be grub",
+		"[podman]\nimages = [\"example.org/a:1\"]\n":         "podman: only for disk images",
+		"[kernel]\nflavour = \"rpi\"\n":                      "needs a disk image",
+		"[boot.secure_boot]\nkey = \"a\"\ncertificate=\"b\"": "boot.secure_boot: needs",
+	} {
+		if _, err := Load(writeConfig(t, iso+body)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: got %v, want %q", body, err, want)
+		}
+	}
+	if _, err := Load(writeConfig(t, strings.Replace(iso, "iso", "qcow2", 1)+"[boot]\npersistence = true\n")); err == nil || !strings.Contains(err.Error(), "boot.persistence: needs") {
+		t.Errorf("persistence on a disk: %v", err)
 	}
 }
 
@@ -526,8 +655,8 @@ func TestPhysical(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Kernel.Flavour != "lts" || cfg.Image.Size != "4GiB" || cfg.ImportsCredentials() || len(cfg.Consoles()) != 0 {
-		t.Fatalf("kernel %s, size %s, credentials %v, consoles %q", cfg.Kernel.Flavour, cfg.Image.Size, cfg.ImportsCredentials(), cfg.Consoles())
+	if cfg.Kernel.Flavour != "lts" || cfg.Image.Size != "4GiB" || cfg.Image.Format != "raw" || cfg.ImportsCredentials() || len(cfg.Consoles()) != 0 {
+		t.Fatalf("kernel %s, size %s, format %s, credentials %v, consoles %q", cfg.Kernel.Flavour, cfg.Image.Size, cfg.Image.Format, cfg.ImportsCredentials(), cfg.Consoles())
 	}
 	if got := cfg.KernelArgs(); !strings.HasSuffix(got, " console=tty0") {
 		t.Fatalf("kernel arguments %q", got)
@@ -549,8 +678,7 @@ func TestPhysical(t *testing.T) {
 }
 
 func TestRaspberryPi(t *testing.T) {
-	pi := strings.Replace(strings.Replace(minimal, `name = "test"`, "name = \"test\"\narch = \"aarch64\"", 1), "[system]", "[system]\nphysical = true", 1)
-	pi = strings.Replace(pi, "[kernel]", "[kernel]\nflavour = \"rpi\"", 1)
+	pi := strings.Replace(minimal, "[kernel]", "[kernel]\nflavour = \"rpi\"", 1)
 	cfg, err := Load(writeConfig(t, pi))
 	if err != nil {
 		t.Fatal(err)
@@ -561,13 +689,12 @@ func TestRaspberryPi(t *testing.T) {
 	if got := cfg.KernelArgs(); !strings.HasSuffix(got, " 8250.nr_uarts=1 console=tty0") {
 		t.Fatalf("kernel arguments %q", got)
 	}
-	if cfg.Image.Size != "2GiB" {
-		t.Fatalf("size %s", cfg.Image.Size)
+	if cfg.Image.Size != "2GiB" || cfg.Image.Arch != "aarch64" || cfg.Image.Format != "raw" || !cfg.System.Physical {
+		t.Fatalf("image %+v, system %+v", cfg.Image, cfg.System)
 	}
 	for want, body := range map[string]string{
-		"image.arch":          strings.Replace(pi, `arch = "aarch64"`, `arch = "x86_64"`, 1),
-		"image.size":          strings.Replace(pi, `arch = "aarch64"`, "arch = \"aarch64\"\nsize = \"2049GiB\"", 1),
-		"system.physical":     strings.Replace(pi, "physical = true", "physical = false", 1),
+		"image.arch":          strings.Replace(pi, "[image]", "[image]\narch = \"x86_64\"", 1),
+		"image.size":          strings.Replace(pi, "[image]", "[image]\nsize = \"2049GiB\"", 1),
 		"boot.serial_console": strings.Replace(pi, "[boot]", "[boot]\nserial_console = true", 1),
 		"boot.secure_boot":    strings.Replace(pi, "[boot]", "[boot]\nloader = \"uki\"\nsecure_boot = { key = \"db.key\", certificate = \"db.crt\" }", 1),
 	} {

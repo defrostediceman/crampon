@@ -8,7 +8,7 @@ relative to the configuration; checksums are in `manifest.json`.
 ```toml
 [hooks]
 build = ["scripts/configure.sh", "scripts/install-agent.sh"]
-timeout_seconds = 300
+timeout_seconds = 300   # the default, for each script
 ```
 
 Build hooks run in order through `/bin/sh` (a shebang is ignored), chrooted
@@ -24,13 +24,15 @@ fails the build.
 ```toml
 [first_boot]
 scripts = ["scripts/first-boot.sh"]
-needs_network = false
-timeout_seconds = 120
+needs_network = false   # the default
+timeout_seconds = 120   # the default, for each script
 ```
 
 The scripts run in order when the image first boots; `needs_network` orders
 them after networking. Each success is recorded and skipped on later boots.
 
-A failure stops the sequence and is logged to `/var/log/crampon-first-boot.log`.
-The script runs again at the next boot, so it must tolerate a half-finished
-attempt.
+Output goes to `/var/log/crampon-first-boot.log`. To show a line on the console,
+or match it with `crampon test --expect`, write it to `/dev/console`.
+
+A failure stops the sequence, and is logged there. The script runs again at the next
+boot, so it must tolerate a half-finished attempt.

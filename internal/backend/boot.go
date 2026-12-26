@@ -73,7 +73,7 @@ func Test(ctx context.Context, iso Isolation, o TestOptions, log io.Writer) erro
 	if _, ok := qemuPackages[o.Arch]; !ok {
 		return fmt.Errorf("cannot boot %s images", o.Arch)
 	}
-	if QemuFormat(o.Format) == "" && o.Format != FormatUKI {
+	if QemuFormat(o.Format) == "" && o.Format != FormatUKI && o.Format != FormatISO {
 		return fmt.Errorf("cannot boot %s images", o.Format)
 	}
 	if _, err := regexp.Compile(o.Expect); err != nil {
@@ -134,14 +134,18 @@ func bootTest(ctx context.Context, o *TestOptions, log io.Writer) (err error) {
 		seed = []string{"-blockdev", "driver=vvfat,node-name=cidata,dir=/cidata,label=cidata,read-only=on", "-device", "virtio-blk-pci,drive=cidata"}
 	}
 	// The firmware starts a UKI as the machine's kernel, with no disk.
+	info, err := os.Stat(image)
+	if err != nil {
+		return err
+	}
 	memory, bootFrom := uint64(512), []string{"-kernel", b.inTools(image)}
-	if o.Format == FormatUKI {
-		info, err := os.Stat(image)
-		if err != nil {
-			return err
-		}
+	switch o.Format {
+	case FormatUKI:
 		memory = max(memory, ukiMemory(o.Unpacked, uint64(info.Size())))
-	} else {
+	case FormatISO:
+		memory += 2 * uint64(info.Size()) >> 20
+		bootFrom = []string{"-device", "virtio-scsi-pci", "-drive", "if=none,id=iso,media=cdrom,format=raw,file=" + b.inTools(image), "-device", "scsi-cd,drive=iso"}
+	default:
 		format := QemuFormat(o.Format)
 		if err := b.tool(nil, "qemu-img", "resize", "-q", "-f", format, b.inTools(image), "+"+growBy); err != nil {
 			fmt.Fprintf(log, "not enlarging the %s disk: %v\n", o.Format, err)
@@ -297,7 +301,7 @@ func (b *builder) boot(o *TestOptions, args []string) error {
 		want += " and " + o.Expect
 	}
 	fmt.Fprintf(b.log, "--- last console output ---\n%s\n---\n", tail(console.last(), 120))
-	return fmt.Errorf("%s did not appear on the console: %w", want, reason)
+	return fmt.Errorf("%s did not appear on the serial console (boot.serial_console): %w", want, reason)
 }
 
 // bootPassed reports a passed boot test with the guest's kernel version.

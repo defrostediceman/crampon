@@ -2,7 +2,7 @@ FROM docker.io/library/golang:1.27.5-trixie@sha256:0927a69e8e51ee2a7c8a9eebd81fa
 FROM registry.fedoraproject.org/fedora:45@sha256:880882b72a8a2cb0ea385a00e5082b19b3310777157c335e3817c31ac9ae76e3 AS fedora
 
 FROM docker.io/library/alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS vm
-RUN apk add --no-cache mtools qemu-edk2-arm-vars qemu-edk2-i386-vars qemu-system-aarch64 qemu-system-x86_64 sfdisk
+RUN apk add --no-cache e2fsprogs mtools qemu-edk2-arm-vars qemu-edk2-i386-vars qemu-system-aarch64 qemu-system-x86_64 sfdisk
 
 FROM fedora AS enrol
 RUN dnf -y install python3-virt-firmware && dnf clean all

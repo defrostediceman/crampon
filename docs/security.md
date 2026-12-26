@@ -26,7 +26,7 @@ Images are not byte-for-byte reproducible, as Alpine's repositories move;
 - No SSH host keys, DHCP leases or random seed; the guest creates its own.
 - Root's password is locked, and SSH allows no root or password logins.
 - The exception is the hypervisor's key credentials, which can log root in
-  (`system.import_credentials`, on by default for disk images).
+  (`system.import_credentials`, on by default for virtual machines).
 - A disk image signed for [Secure Boot](configuration.md#secure-boot) holds the
   signing key, so keep the image secret.
 - Any image with [Wi-Fi](configuration.md#wi-fi) holds its passphrase, so keep

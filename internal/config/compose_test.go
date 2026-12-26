@@ -65,9 +65,13 @@ func TestOverrides(t *testing.T) {
 	if len(cfg.Overrides) != 5 {
 		t.Fatalf("overrides not recorded: %v", cfg.Overrides)
 	}
-	for _, bad := range []string{"image.arch", "=x", "Image.arch=x", "image.name.x=y", "image.bogus=1"} {
-		if _, err := LoadWith(writeConfig(t, minimal), []string{bad}); err == nil {
-			t.Fatalf("override %q should fail", bad)
+	for bad, want := range map[string]string{
+		"image.arch": "want table.key=value", "=x": "want table.key=value", "Image.arch=x": "want table.key=value",
+		"image.output-dir=x": "_ and not -", "alpine.packages=curl": `want a list, such as 'alpine.packages=["a", "b"]'`,
+		"image.name.x=y": "image.name is not a table", "image.bogus=1": "image.bogus: unknown setting",
+	} {
+		if _, err := LoadWith(writeConfig(t, minimal), []string{bad}); err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "line ") {
+			t.Fatalf("override %q: want %q, got %v", bad, want, err)
 		}
 	}
 }
@@ -78,7 +82,7 @@ func TestExtendsRejectsCyclesAndEscapes(t *testing.T) {
 		t.Fatalf("want a cycle error, got %v", err)
 	}
 	d = writeFiles(t, map[string]string{"sub/image.toml": "extends = \"../base.toml\"\n", "base.toml": minimal})
-	if _, err := Load(filepath.Join(d, "sub", "image.toml")); err == nil || !strings.Contains(err.Error(), "escapes") {
+	if _, err := Load(filepath.Join(d, "sub", "image.toml")); err == nil || !strings.Contains(err.Error(), "copy it there") {
 		t.Fatalf("want an escape error, got %v", err)
 	}
 }

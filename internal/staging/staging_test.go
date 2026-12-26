@@ -76,9 +76,9 @@ func TestHomeDirectoriesAreOwnedByTheUser(t *testing.T) {
 }
 
 func TestBuildHooksHaveTimeouts(t *testing.T) {
-	cfg := &config.Config{Hooks: config.Hooks{Build: []string{"a.sh", "b.sh"}, TimeoutSeconds: 30}}
+	cfg := &config.Config{Hooks: config.Hooks{Build: []string{"a.sh", "it's b.sh"}, TimeoutSeconds: 30}}
 	script := renderGuestScript(cfg)
-	if !strings.Contains(script, "timeout -k 5 30 /bin/sh /mnt/build-001.sh ||") {
+	if !strings.Contains(script, "timeout -k 5 30 /bin/sh /mnt/build-001.sh || { echo 'Crampon: build hook it'\\''s b.sh failed or timed out'") {
 		t.Fatalf("unexpected hook invocation:\n%s", script)
 	}
 	path := filepath.Join(t.TempDir(), "configure.sh")
@@ -87,6 +87,15 @@ func TestBuildHooksHaveTimeouts(t *testing.T) {
 	}
 	if out, err := exec.Command("sh", "-n", path).CombinedOutput(); err != nil {
 		t.Fatalf("generated shell is invalid: %v\n%s", err, out)
+	}
+}
+
+func TestShellMustBeInTheImage(t *testing.T) {
+	cfg := &config.Config{Hooks: config.Hooks{Build: []string{"a.sh"}}, Users: []config.User{{Name: "a", Shell: "/bin/ash"}, {Name: "b", Shell: "/bin/bash"}}}
+	script := renderGuestScript(cfg)
+	check := strings.Index(script, "[ -x '/bin/bash' ] || { echo 'Crampon: users[1].shell: /bin/bash is not in the image; add its package' >&2; exit 1; }\n")
+	if hook := strings.Index(script, "/mnt/build-000.sh"); check < hook {
+		t.Fatalf("no check after the build hooks, which may install a shell:\n%s", script)
 	}
 }
 
@@ -341,12 +350,17 @@ func TestWiFiPassphraseStaysOutOfTheManifest(t *testing.T) {
 	}
 }
 
-func TestInstallListIsForPhysicalImages(t *testing.T) {
+func TestInstallListIsForImagesToInstall(t *testing.T) {
 	content := "x"
 	cfg := &config.Config{Files: []config.File{{Destination: "/usr/share/app/file", Content: &content}}, Users: []config.User{{Name: "bob", Home: "/data/bob"}}}
 	if strings.Contains(renderGuestScript(cfg), "lbu.list") {
 		t.Fatal("lbu.list in a virtual machine's image")
 	}
+	cfg.Image.Format = "iso"
+	if !strings.Contains(renderGuestScript(cfg), "lbu.list") {
+		t.Fatal("no lbu.list in a live ISO, which setup-disk can install")
+	}
+	cfg.Image.Format = ""
 	cfg.System.Physical = true
 	script := renderGuestScript(cfg)
 	for _, want := range []string{"\n+etc/init.d\n", "\n+usr/share/app/file\n", "\n+data/bob\n", "\n-etc/ssh/ssh_host_*\n"} {

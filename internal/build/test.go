@@ -34,6 +34,9 @@ type Target struct {
 	// Certificate (PEM) verifies a UKI signed for Secure Boot; "" for none.
 	Certificate string
 	RaspberryPi bool
+	// NoSerial is set if a configuration, when one was given, turns the serial
+	// console off.
+	NoSerial bool
 }
 
 // seedFiles are the NoCloud files a seed directory may hold.
@@ -42,10 +45,15 @@ var seedFiles = []string{"meta-data", "user-data", "network-config", "vendor-dat
 // ResolveTestTarget finds the image to boot, as ResolveTarget does.
 func ResolveTestTarget(target string, overrides []string) (*Target, error) {
 	t, err := ResolveTarget(target, overrides)
-	if err == nil && t.RaspberryPi {
+	switch {
+	case err != nil:
+		return nil, err
+	case t.RaspberryPi:
 		return nil, errors.New("cannot boot a Raspberry Pi image here: it starts only on a Raspberry Pi")
+	case t.NoSerial && t.Format != "oci":
+		return nil, errors.New("the image's serial console, which the test reads, is off: build it with --set boot.serial_console=true, and test it with the same")
 	}
-	return t, err
+	return t, nil
 }
 
 // ResolveTarget finds a built image: the output of a configuration
@@ -69,7 +77,9 @@ func ResolveTarget(target string, overrides []string) (*Target, error) {
 		dir = filepath.Dir(target)
 	}
 	data, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
-	if err != nil {
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("no image in %s: run crampon build first", dir)
+	} else if err != nil {
 		return nil, fmt.Errorf("no Crampon manifest in %s: %w", dir, err)
 	}
 	var m manifest.Document
@@ -111,6 +121,7 @@ func ResolveTarget(target string, overrides []string) (*Target, error) {
 		Unpacked:    m.Image.VirtualSize,
 		Certificate: m.Image.SecureBootCertificate,
 		RaspberryPi: strings.HasPrefix(m.Effective.Kernel, "linux-rpi@"),
+		NoSerial:    cfg != nil && !*cfg.Boot.SerialConsole,
 	}, nil
 }
 

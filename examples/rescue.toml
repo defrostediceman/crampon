@@ -1,0 +1,24 @@
+# A live ISO with tools to rescue a machine, for a CD or USB drive. It runs from
+# memory; its boot menu can keep changes instead: see docs/live-iso.md. It logs
+# root in at the screen, so anyone at the machine has a root shell.
+schema_version = 1
+
+[image]
+name = "rescue"
+output_dir = "../dist/rescue"
+format = "iso"
+
+[alpine]
+branch = "v3.25"
+repositories = ["main", "community"]
+packages = [
+  "blkid", "btrfs-progs", "cryptsetup", "ddrescue", "dosfstools", "e2fsprogs-extra", "efibootmgr",
+  "gptfdisk", "lsblk", "lvm2", "mdadm", "mount", "nano", "ntfs-3g-progs", "nvme-cli", "openssh-client",
+  "parted", "pciutils", "rsync", "smartmontools", "testdisk", "usbutils", "wipefs", "xfsprogs",
+]
+
+[boot]
+console_autologin = true
+
+[system]
+physical = true

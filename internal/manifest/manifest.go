@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -37,8 +38,6 @@ type Document struct {
 	Packages        []string          `json:"packages"`
 	Guest           Guest             `json:"guest"`
 	Image           Image             `json:"image"`
-	Checks          []string          `json:"checks"`
-	BootTested      bool              `json:"boot_tested"`
 }
 type Guest struct {
 	KernelRelease string `json:"kernel_release"`
@@ -99,7 +98,13 @@ func New(frontend string, cfg *config.Config, res alpine.Resolution, inputs []st
 			return nil, err
 		}
 	}
-	return &Document{ManifestVersion: 2, FrontendVersion: frontend, SchemaVersion: cfg.SchemaVersion, BuiltAt: time.Now().UTC(), Backend: backend, Alpine: res, Effective: cfg.Summary(), ConfigSHA256: cfg.SourceSHA256, ConfigFiles: cfg.SourceFiles, ConfigOverrides: cfg.Overrides, Inputs: inputs, Packages: packages, Guest: guest, Image: Image{File: filepath.Base(imagePath), Format: cfg.Image.Format, VirtualSize: virtual, AllocatedSize: allocated, SHA256: imageHash}, Checks: []string{"backend completed", "guest report parsed", "requested packages present", "image exists and is non-empty", "checksums generated"}, BootTested: false}, nil
+	effective := cfg.Summary()
+	effective.OutputDir = "" // a path on the build machine
+	overrides := slices.DeleteFunc(slices.Clone(cfg.Overrides), func(o string) bool {
+		key, _, _ := strings.Cut(o, "=")
+		return strings.TrimSpace(key) == "image.output_dir"
+	})
+	return &Document{ManifestVersion: 3, FrontendVersion: frontend, SchemaVersion: cfg.SchemaVersion, BuiltAt: time.Now().UTC(), Backend: backend, Alpine: res, Effective: effective, ConfigSHA256: cfg.SourceSHA256, ConfigFiles: cfg.SourceFiles, ConfigOverrides: overrides, Inputs: inputs, Packages: packages, Guest: guest, Image: Image{File: filepath.Base(imagePath), Format: cfg.Image.Format, VirtualSize: virtual, AllocatedSize: allocated, SHA256: imageHash}}, nil
 }
 
 // ReadGuestReport reads the guest's report. An image with a kernel must

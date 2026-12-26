@@ -221,6 +221,9 @@ func TestResolveTestTargetChecksTheConfiguration(t *testing.T) {
 	if _, err := ResolveTestTarget(conf, nil); err != nil {
 		t.Fatalf("a project that moved: %v", err)
 	}
+	if _, err := ResolveTestTarget(conf, []string{"boot.serial_console=false"}); err == nil || strings.Contains(err.Error(), "serial") {
+		t.Fatalf("a build with other consoles: %v", err)
+	}
 	pi := cfg.Summary()
 	pi.Kernel = "linux-rpi@latest"
 	write(pi)
@@ -237,6 +240,39 @@ func TestResolveTestTargetChecksTheConfiguration(t *testing.T) {
 	// an output directory is tested as it is
 	if _, err := ResolveTestTarget(out, nil); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestResolveTestTargetNeedsTheSerialConsole(t *testing.T) {
+	dir := t.TempDir()
+	conf := filepath.Join(dir, "image.toml")
+	if err := os.WriteFile(conf, []byte("schema_version = 1\n[image]\nname = \"t\"\n[alpine]\nbranch = \"v3.25\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ set, want string }{
+		{"system.physical=true", "--set boot.serial_console=true"},
+		{"image.format=oci", ""},
+		{"image.format=qcow2", ""},
+	} {
+		overrides := []string{tc.set}
+		cfg, err := config.LoadWith(conf, overrides)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = os.RemoveAll(cfg.Image.OutputDir)
+		if _, err := ResolveTestTarget(conf, overrides); err == nil || !strings.HasSuffix(err.Error(), "run crampon build first") {
+			t.Fatalf("%s, not built: %v", tc.set, err)
+		}
+		data, err := json.Marshal(map[string]any{"config_sha256": cfg.SourceSHA256, "effective": cfg.Summary(), "image": map[string]string{"file": "image", "sha256": goodSum}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := errors.Join(os.MkdirAll(cfg.Image.OutputDir, 0o700), os.WriteFile(filepath.Join(cfg.Image.OutputDir, "manifest.json"), data, 0o600)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ResolveTestTarget(conf, overrides); (tc.want == "") != (err == nil) || err != nil && !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v", tc.set, err)
+		}
 	}
 }
 

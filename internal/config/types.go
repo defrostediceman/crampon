@@ -67,6 +67,9 @@ type Boot struct {
 	// ConsoleAutologin logs root in on the enabled consoles without a
 	// password; root's password is otherwise locked.
 	ConsoleAutologin bool `toml:"console_autologin" json:"console_autologin"`
+	// Persistence has a live ISO keep changes, on a partition, unless its boot
+	// menu is told otherwise.
+	Persistence bool `toml:"persistence" json:"persistence"`
 }
 type System struct {
 	Hostname string `toml:"hostname" json:"hostname"`
@@ -122,6 +125,7 @@ type File struct {
 	Mode        string  `toml:"mode" json:"mode"`
 	UID         int     `toml:"uid" json:"uid"`
 	GID         int     `toml:"gid" json:"gid"`
+	entry       int     // of files in the configuration, for errors
 }
 type Services struct {
 	Boot    []string `toml:"boot" json:"boot"`
@@ -139,7 +143,7 @@ type FirstBoot struct {
 
 type Summary struct {
 	Name                 string   `json:"name"`
-	OutputDir            string   `json:"output_dir"`
+	OutputDir            string   `json:"output_dir,omitempty"` // not in a manifest
 	Format               string   `json:"format"`
 	Size                 string   `json:"size"`
 	Architecture         string   `json:"architecture"`

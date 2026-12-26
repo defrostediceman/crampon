@@ -1,15 +1,19 @@
 # Configuration
 
-A configuration is one strict TOML file: unknown fields are errors. Local paths
-are relative to it and must stay inside its directory. Start from
-[`examples/minimal.toml`](../examples/minimal.toml):
+`crampon new` writes a first configuration from your answers to a few questions:
+what the image is for, Wi-Fi, SSH key, packages and container images. It copies
+your public key beside the configuration, puts a Wi-Fi passphrase in a file only
+you can read, and overwrites nothing.
+
+A configuration is one TOML file, in which a misspelt setting is an error. Paths
+are relative to it, and the files it names must be inside its directory. The
+minimal example:
 
 ```toml
 schema_version = 1
 
 [image]
 name = "alpine-minimal"
-output_dir = "../dist/alpine-minimal"
 format = "qcow2"
 size = "2GiB"
 
@@ -22,10 +26,8 @@ packages = ["qemu-guest-agent"]
 default = ["qemu-guest-agent"]
 ```
 
-`crampon new` writes a first configuration from your answers to a few questions:
-what the image is for, Wi-Fi, SSH key, packages and container images. It copies
-your public key beside the configuration, puts a Wi-Fi passphrase in a file only
-you can read, and overwrites nothing.
+Nobody can log in to it until you add a [user with a key](#users-and-ssh) or
+[`boot.console_autologin`](#boot). More are in [`examples/`](../examples/).
 
 ## Composing configurations
 
@@ -40,8 +42,11 @@ arch = "aarch64"
 ```
 
 Tables merge key by key; any other value, arrays included, replaces the
-base's. `validate`, `build` and `test` also take repeatable
-`--set table.key=value` overrides, read as TOML or else as a string:
+base's. Paths in the base are relative to the file you build.
+
+Every command that takes a configuration also takes repeatable
+`--set table.key=value` overrides, read as TOML or else as a string. Give `test`,
+`flash` and `imager` the same ones as `build`:
 
 ```sh
 crampon build --set image.arch=aarch64 --set image.name=web-arm image.toml
@@ -51,28 +56,36 @@ crampon build --set image.arch=aarch64 --set image.name=web-arm image.toml
 
 ## Image
 
+`system.physical` changes some defaults: see
+[what it changes](physical.md#what-it-changes).
+
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `name` | required | Artefact name; for `oci`, the image name (lowercase, digits, `.` `_` `-`). |
-| `output_dir` | `dist/<name>` | A new directory for the output. |
-| `format` | `qcow2` | `qcow2`, `raw`, `vmdk`, `vhdx`, `vhd`, `vdi`, `uki` or `oci`. |
+| `output_dir` | `dist/<name>` | A new directory for the output, which only you can open. It can be anywhere; a build stops if it exists. |
+| `format` | `qcow2` | `qcow2`, `raw`, `vmdk`, `vhdx`, `vhd`, `vdi`, `iso`, `uki` or `oci`. |
 | `size` | `2GiB` | Bytes, `MiB` or `GiB`; at least 1 GiB, a multiple of 512 bytes (1 MiB for `vhd`). |
-| `arch` | `x86_64` | `x86_64` or `aarch64`; see [other architectures](installation.md#other-architectures). |
+| `arch` | `x86_64` | `x86_64` or `aarch64`, the default for a [Raspberry Pi](raspberry-pi.md); see [other architectures](installation.md#other-architectures). |
 
 Beside the image are `manifest.json`, which records how it was built,
-`sbom.cdx.json`, which lists [the software in it](security.md#known-vulnerabilities),
-and `SHA256SUMS`.
+`SHA256SUMS` and, with Alpine 3.20 or newer, `sbom.cdx.json`, which lists
+[the software in it](security.md#known-vulnerabilities).
 
 The output is `disk.<format>`, `uki.efi` for [`uki`](#unified-kernel-images) or
-`image.tar` for [`oci`](#container-images).
+`image.tar` for [`oci`](#container-images). `disk.iso` is a [live ISO](live-iso.md),
+which has no `size`.
+
 A disk is GPT with a 512 MiB EFI system partition, an ext4 root and GRUB, or a
 [unified kernel image](#boot-loader), at the removable-media path. BIOS is not
 supported. [Raspberry Pi](raspberry-pi.md) disks differ.
 
 ## Alpine and kernel
 
-`[alpine]` and `[kernel]` are described in
-[repositories and kernels](repositories-and-kernels.md).
+[Repositories and kernels](repositories-and-kernels.md) describes:
+
+- `[alpine]`: `branch` (required), `mirror`, `repositories`, `packages` and
+  `[[alpine.extra_repositories]]`;
+- `[kernel]`: `flavour`, `version` and `initramfs_features`.
 
 ## Boot
 
@@ -81,12 +94,13 @@ supported. [Raspberry Pi](raspberry-pi.md) disks differ.
 | `boot.loader` | `grub` (disk images) | `grub` or `uki`: what the firmware starts; see [boot loader](#boot-loader). |
 | `boot.secure_boot.key` | none | PEM private key (RSA, unencrypted) that signs the UKI; see [Secure Boot](#secure-boot). |
 | `boot.secure_boot.certificate` | none | Its PEM certificate, alone in its file. |
-| `boot.serial_console` | `true` (disk images and UKIs) | Console and getty on `ttyS0` (x86_64) or `ttyAMA0` (aarch64). |
+| `boot.serial_console` | `true`, except in OCI images and with `system.physical` | Console and getty on `ttyS0` (x86_64) or `ttyAMA0` (aarch64). |
 | `boot.virtio_console` | `true` (disk images and UKIs, `virt` kernel) | Console and getty on `hvc0`, used by `systemd-vmspawn`, spawnah and libvirt's virtio console. |
 | `boot.console_autologin` | `false` | Log root in on those consoles without a password. |
+| `boot.persistence` | `false` | Start a [live ISO](live-iso.md#in-memory-or-persistent) with its changes kept, unless the boot menu is told otherwise. |
 
-Kernel messages go to every enabled console. Service and first-boot output go
-to `/dev/console`: `hvc0` where the VM has it, otherwise the serial port. A
+Kernel messages go to every enabled console. Service output goes to
+`/dev/console`: `hvc0` where the VM has it, otherwise the serial port. A
 console the VM lacks is ignored, and the screen shows a login prompt.
 
 Root's password is locked. `console_autologin` gives a root shell to anyone who
@@ -100,31 +114,21 @@ Otherwise, log in as a user with an SSH key and become root with `doas` or
 
 With `boot.loader = "uki"`, a disk image has no GRUB. The firmware starts one
 signed or unsigned EFI program holding the kernel, its command line and the
-initramfs.
+initramfs. It needs Alpine 3.22 or newer. In a [UKI image](#unified-kernel-images),
+by contrast, the whole system runs from memory and there is no disk.
 
-Both loaders keep working when `apk upgrade` brings a new kernel. Alpine does
-the work in the guest, as Crampon configured it:
+Both loaders keep working when `apk upgrade` brings a new kernel: Alpine's
+`mkinitfs` and `update-grub`, or `secureboot-hook`, which also signs, rebuild what
+the firmware starts.
 
-| Loader | On a kernel upgrade |
-| --- | --- |
-| `grub` | `mkinitfs` rebuilds the initramfs, and `update-grub` its menu. |
-| `uki` | `secureboot-hook` rebuilds the UKI, and signs it if the image has a key. |
-
+- `apk` succeeds even if the rebuild fails. **Before you restart**, check its
+  output for `kernel-hooks: ERROR`, and that `/boot` is not full.
 - The kernel command line is in `/etc/default/grub` or
-  `/etc/kernel-hooks.d/secureboot.conf`. A change to it takes effect with the
-  next rebuild.
-- `secureboot-hook` keeps the previous UKI beside the new one, with `.bak`
-  added to its name.
-- Install one kernel flavour only: each writes its UKI to the same file. After
-  removing a second one, rebuild the UKI of the first with
-  `apk fix --reinstall linux-virt`.
-- `apk` succeeds even if the rebuild fails. Before you restart, check its output
-  for `kernel-hooks: ERROR`, and that `/boot` is not full.
-- The `uki` loader needs Alpine 3.22 or newer.
-
-This differs from `image.format = "uki"`, where the whole system runs from
-memory and there is no disk; see
-[unified kernel images](#unified-kernel-images).
+  `/etc/kernel-hooks.d/secureboot.conf`. A change takes effect with the next
+  rebuild.
+- `secureboot-hook` keeps the previous UKI beside the new one, as `.bak`.
+- With `uki`, install one kernel flavour only: each writes to the same file. After
+  removing a second, run `apk fix --reinstall linux-virt`.
 
 ### Secure Boot
 
@@ -176,11 +180,11 @@ key.
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `system.hostname` | the image name, if valid | Short hostname. |
+| `system.hostname` | the image name | Short hostname. Set it if the image name is not a valid one, such as `web_1`. |
 | `system.timezone` | `UTC` | IANA timezone, such as `Europe/London`. |
 | `system.grow_root` | `false` | Grow the root partition and file system to the disk at every boot. Needs `community`. |
 | `system.physical` | `false` | Build for real hardware, such as a USB drive to install from; see [physical machines](physical.md). |
-| `system.import_credentials` | `true` (disk images and UKIs) | Import the hypervisor's systemd credentials at every boot. |
+| `system.import_credentials` | `true`, except in OCI images and with `system.physical` | Import the hypervisor's systemd credentials at every boot. |
 
 ### Hypervisor credentials
 
@@ -224,10 +228,8 @@ dns = ["192.0.2.53", "2001:db8::53"]
 - Without `address6`, a machine still gets IPv6 addresses by itself where the
   router announces the network.
 
-`mac` binds the configuration to one VM NIC even when discovery order changes.
-At boot Crampon finds that MAC before networking starts, moves any NIC already
-using `interface` aside, and gives the configured NIC that name. Omit it for a
-shared image or a single-NIC VM where `eth0` is already stable.
+Use `mac` when a VM has several NICs, whose order can change. Leave it out of a
+shared image.
 
 ### Wi-Fi
 
@@ -256,7 +258,7 @@ The image joins the network by itself at boot, with WPA2 or WPA3 (personal).
 
 ```toml
 [ssh]
-enabled = true
+enabled = true   # default false: keys alone do not turn it on
 port = 22
 
 [[users]]
@@ -266,8 +268,10 @@ groups = ["wheel"]
 authorized_keys_files = ["keys/operator.pub"]
 ```
 
-- `uid` (1000 to 65533) is required; `gid`, `home` and `shell` (`/bin/ash`)
-  have defaults.
+- `uid` (1000 to 65533) is required. By default `gid` is the same, `home` is
+  `/home/<name>` and `shell` is `/bin/ash`.
+- `groups` must exist already: Alpine's own, or those a package creates.
+- Another `shell` must be in the image: add its package.
 - Users get a random password nobody knows and log in with their keys.
 - SSH needs a user with a key, unless `cloud.init` supplies keys. Root and
   password logins are off; host keys are made at first boot.
@@ -283,13 +287,18 @@ mode = "0640"
 [[files]]
 content = "Built with Crampon.\n"     # ...or inline content
 destination = "/etc/motd"
+
+[[files]]
+source = "files/site"                 # a directory: every file in it
+destination = "/var/www/site"
 ```
 
-`mode` (default `0644`), `uid` and `gid` are optional.
+`mode` (default `0644`), `uid` and `gid` are optional. A directory takes no `mode`:
+its files get `0755` if their owner can execute them, `0644` otherwise.
 
-Rejected: symlinked or special sources, setuid, setgid and sticky bits, and
-paths Crampon manages (`/boot`, `/etc/apk`, `/etc/ssh`, `/dev`, `/proc`,
-`/run`, `/sys` and so on).
+Rejected: symlinked or special sources, empty directories, setuid, setgid and
+sticky bits, and paths Crampon manages (`/boot`, `/etc/apk`, `/etc/ssh`, `/dev`,
+`/proc`, `/run`, `/sys` and so on).
 
 ## Services
 
@@ -304,14 +313,16 @@ OpenRC services to enable. Features enable their own. Disk images also run
 
 ## Hooks
 
-`[hooks]` runs scripts during the build and `[first_boot]` at first boot; see
-[hooks](hooks.md).
+[Hooks](hooks.md) describes:
+
+- `[hooks]`, during the build: `build` and `timeout_seconds`;
+- `[first_boot]`: `scripts`, `needs_network` and `timeout_seconds`.
 
 ## Cloud initialisation
 
 ```toml
 [cloud]
-init = "tiny-cloud"              # or "cloud-init" (needs community)
+init = "tiny-cloud"              # default "none"; or "cloud-init" (needs community)
 providers = ["aws", "nocloud"]   # tiny-cloud only; default all
 ```
 
@@ -319,20 +330,10 @@ The image takes its hostname, SSH keys and user-data from the cloud's metadata,
 which can replace what the configuration set, such as the hostname or, with
 cloud-init, networking.
 
-cloud-init uses Amazon EC2's metadata only on a machine that identifies itself
-as EC2 or a known compatible cloud, since it would otherwise hold up the boot
-of a VM with no metadata for minutes. For another cloud that offers EC2's
-metadata, such as OpenStack with its own product name, add
-`/etc/cloud/cloud.cfg.d/20_ec2.cfg`:
-
-```yaml
-datasource:
-  Ec2:
-    strict_id: false
-```
-
-Neither tiny-cloud nor cloud-init installs `doas` or `sudo`. Add one to
-`alpine.packages` if the users that the cloud creates should become root.
+cloud-init [ignores EC2 metadata](troubleshooting.md#cloud-init-ignores-ec2-metadata)
+on clouds it does not know. Neither tiny-cloud nor cloud-init installs `doas` or
+`sudo`. Add one to `alpine.packages` if the users that the cloud creates should
+become root.
 
 ## Containers with Podman
 
@@ -365,6 +366,17 @@ without a network.
   image can read them, so keep secrets out.
 - `sbom.cdx.json` does not list the software inside container images. Scan those
   by name, such as `grype docker.io/library/nginx:1.29`.
+
+For computing on an AMD graphics card, such as with ROCm, a
+[physical machine](physical.md) has the driver and firmware. Give a pod's container
+the card's devices (tested with a simulated card only):
+
+```yaml
+      resources:
+        limits:
+          podman.io/device=/dev/kfd: 1
+          podman.io/device=/dev/dri: 1
+```
 
 Containers run as root, and there is no systemd, so no Quadlet files. Update them
 as on any Alpine machine, with `podman pull` and
@@ -407,9 +419,6 @@ firmware starts it from an EFI system partition as `EFI/BOOT/BOOTX64.EFI`
 - `image.size` and `kernel.initramfs_features` are ignored, and `grow_root` is
   rejected.
 - Secure Boot must be off, unless the image is [signed](#secure-boot).
-
-The EFI stub is systemd's, from the `systemd-efistub` package of the configured
-Alpine repositories.
 
 ## Container images
 

@@ -33,6 +33,8 @@ func (b *builder) installTools() error {
 		if b.o.SigningKey != "" {
 			packages = append(slices.Clone(packages), "sbsigntool")
 		}
+	} else if b.o.Format == FormatISO {
+		packages = isoToolPackages
 	}
 	if b.o.SBOM {
 		packages = append(slices.Clone(packages), "syft")
@@ -74,7 +76,7 @@ func (b *builder) installRoot(name string, packages []string, ownership bool, ar
 	}
 	args = append(append(args, "add", "--update-cache", "--initdb"), packages...)
 	if err := b.run(b.o.APK, args...); err != nil {
-		return err
+		return fmt.Errorf("check alpine.branch and alpine.mirror, and the warnings above: %w", err)
 	}
 	// An empty mount table instead of the /proc/mounts link, which needs the
 	// /proc this root does not have: mke2fs warns when it cannot read one.

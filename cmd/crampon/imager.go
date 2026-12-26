@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"flag"
 	"fmt"
 	"io"
 	"net/url"
@@ -25,16 +24,12 @@ var imagerDevices = []map[string]any{
 
 // imager writes a list that shows a Raspberry Pi image in Raspberry Pi Imager.
 func imager(args []string, stdout, stderr io.Writer) int {
-	set := flag.NewFlagSet("imager", flag.ContinueOnError)
-	set.SetOutput(stderr)
+	set := newFlags("imager", "[--set table.key=value]... [--url https://...] [config | output-dir]", stderr)
 	link := set.String("url", "", "where people will download the image, or its compressed copy beside it")
 	overrides := setFlag(set)
-	set.Usage = func() {
-		fmt.Fprintln(stderr, "usage: crampon imager [--set table.key=value]... [--url https://...] [config | output-dir]")
-	}
-	target, ok := parseTarget(set, args)
+	target, code, ok := parseTarget(set, args, stdout)
 	if !ok {
-		return 2
+		return code
 	}
 	entry, err := imagerEntry(target, *link, *overrides)
 	if err != nil {

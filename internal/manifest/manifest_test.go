@@ -1,10 +1,14 @@
 package manifest
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/defrostediceman/crampon/internal/alpine"
+	"github.com/defrostediceman/crampon/internal/config"
 )
 
 func TestWriteChecksums(t *testing.T) {
@@ -24,6 +28,25 @@ func TestWriteChecksums(t *testing.T) {
 	}
 	if !strings.Contains(string(b), "disk.raw") || !strings.Contains(string(b), "manifest.json") {
 		t.Fatalf("bad checksums: %s", b)
+	}
+}
+
+func TestNewLeavesOutTheOutputDirectory(t *testing.T) {
+	image := filepath.Join(t.TempDir(), "image.tar")
+	if err := os.WriteFile(image, []byte("image"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{SourceSHA256: "x", Overrides: []string{"image.output_dir=/home/me/dist/a"}, Image: config.Image{Format: "oci", OutputDir: "/home/me/dist/a"}}
+	doc, err := New("v1", cfg, alpine.Resolution{}, nil, nil, Guest{}, image, Backend{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"manifest_version":3`) || strings.Contains(string(b), "output_dir") || cfg.Summary().OutputDir == "" {
+		t.Fatalf("%s", b)
 	}
 }
 

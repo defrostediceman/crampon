@@ -50,6 +50,7 @@ type Options struct {
 	InitfsFeatures    []string          `json:"initfs_features"`
 	BootUKI           bool              `json:"boot_uki,omitempty"`     // a disk that boots a UKI, not GRUB
 	MBR               bool              `json:"mbr,omitempty"`          // partition the disk with an MBR, not GPT
+	Persistence       bool              `json:"persistence,omitempty"`  // a live ISO keeps changes unless told otherwise
 	SigningKey        string            `json:"signing_key,omitempty"`  // signs a UKI image; in Work
 	SigningCert       string            `json:"signing_cert,omitempty"` // its certificate
 	Consoles          []string          `json:"consoles"`               // devices that get a getty

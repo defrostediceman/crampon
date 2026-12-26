@@ -356,8 +356,9 @@ func renderGuestScript(c *config.Config) string {
 		fmt.Fprintf(&b, "chown %d:%d %s/.ssh/authorized_keys\nchmod 0600 %s/.ssh/authorized_keys\n", u.UID, u.GID, sh(u.Home), sh(u.Home))
 	}
 	if c.ImportsCredentials() && c.System.HostnameDefault {
-		// The credentials service sets the hostname.
-		b.WriteString("rm -f /etc/hostname\n")
+		// The credentials service sets the hostname. Without the file, apk
+		// upgrade would bring Alpine's own, localhost.
+		b.WriteString(": > /etc/hostname\n")
 	} else {
 		fmt.Fprintf(&b, "printf '%%s\\n' %s > /etc/hostname\n", sh(c.System.Hostname))
 	}
@@ -438,9 +439,12 @@ func renderGuestScript(c *config.Config) string {
 			b.WriteString("rc-update del hwclock boot\nrc-update add swclock boot\n")
 		}
 	}
-	for i := range c.Hooks.Build {
+	for i, p := range c.Hooks.Build {
 		// The backend kills anything a hook leaves running before it unmounts.
-		fmt.Fprintf(&b, "timeout -k 5 %d /bin/sh /mnt/build-%03d.sh || { echo 'Crampon: build hook %d failed or timed out' >&2; exit 1; }\n", c.Hooks.TimeoutSeconds, i, i)
+		fmt.Fprintf(&b, "timeout -k 5 %d /bin/sh /mnt/build-%03d.sh || { echo %s >&2; exit 1; }\n", c.Hooks.TimeoutSeconds, i, sh("Crampon: build hook "+p+" failed or timed out"))
+	}
+	for i, u := range c.Users {
+		fmt.Fprintf(&b, "[ -x %s ] || { echo %s >&2; exit 1; }\n", sh(u.Shell), sh(fmt.Sprintf("Crampon: users[%d].shell: %s is not in the image; add its package", i, u.Shell)))
 	}
 	if c.IsRaspberryPi() {
 		b.WriteString("k=/boot/$(sed -n 's/^kernel=//p' /boot/config.txt | tail -n 1)\n[ -f \"$k\" ] && [ -s \"$k\" ] || { echo 'Crampon: /boot/config.txt needs a kernel= line that names U-Boot in /boot' >&2; exit 1; }\n")
@@ -468,7 +472,7 @@ func renderGuestScript(c *config.Config) string {
 		// upgrades.
 		fmt.Fprintf(&b, "printf 'GRUB_TIMEOUT=1\\nGRUB_DISABLE_OS_PROBER=true\\nGRUB_CMDLINE_LINUX_DEFAULT=\"root=UUID=%%s %s\"\\n' \"$root_uuid\" > /etc/default/grub\n", c.KernelArgs())
 	}
-	if c.System.Physical {
+	if c.System.Physical || c.IsISO() {
 		b.WriteString(installList(c))
 	}
 	b.WriteString("echo 'Crampon: recording guest metadata'\napk --no-network --repositories-file /dev/null info -v > /mnt/packages.txt\n" + providedScript(c) + "uname_kernel=$(ls /lib/modules 2>/dev/null | head -n1)\nprintf '{\"kernel_release\":\"%s\",\"root_uuid\":\"%s\"}\\n' \"$uname_kernel\" \"$root_uuid\" > /mnt/guest-report.json\nrm -f /etc/ssh/ssh_host_* /var/lib/dhcpcd/*.lease /var/lib/misc/random-seed\n")

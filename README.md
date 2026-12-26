@@ -1,17 +1,17 @@
 # crampon
 
-Crampon builds Alpine Linux images from one TOML file: bootable VM disks
-(qcow2, raw, vmdk, vhdx, vhd, vdi), unified kernel images or OCI container
-images.
+Crampon builds Alpine Linux images from one TOML file: disks for VMs with UEFI
+firmware (qcow2, raw, vmdk, vhdx, vhd, vdi), USB drives and SD cards, live ISOs,
+unified kernel images or OCI container images.
 
 [Install](docs/installation.md) the static binary, then:
 
 ```sh
-crampon new                # answer a few questions to write image.toml
-crampon build image.toml   # rootless, or with sudo
-crampon test image.toml    # boot it and wait for the login prompt
-crampon flash image.toml   # write it to a USB drive or SD card
-crampon update             # verified update from the latest GitHub release
+crampon new                     # answer a few questions to write image.toml
+crampon build image.toml        # rootless, or with sudo
+crampon test image.toml         # boot it and wait for the login prompt
+sudo crampon flash image.toml   # write it to a USB drive or SD card (raw or iso)
+crampon update                  # verified update from the latest GitHub release
 ```
 
 ```toml
@@ -26,6 +26,9 @@ packages = ["nginx"]
 
 [services]
 default = ["nginx"]
+
+[boot]
+console_autologin = true # a root shell for anyone at the console
 ```
 
 - One static binary. The host needs no image tools, QEMU or loop devices:
@@ -35,6 +38,7 @@ default = ["nginx"]
 - x86_64 and aarch64, natively or cross-built.
 - Secure Boot with your own key, and USB drives that install to a machine's
   disk, encrypted if you like.
+- Live ISOs that run from memory, such as a rescue disk, or keep their changes.
 - Container images and kube files built in, which start without a network.
 - Users, SSH keys, files, networking, services, build and first-boot hooks,
   root growth, cloud-init or tiny-cloud, systemd-vmspawn credentials.
@@ -47,7 +51,7 @@ signing keys and `apk.static` pin, but [never run](docs/architecture.md#followin
 
 ## Documentation
 
-Getting started: [installation](docs/installation.md),
+Getting started: [installation and first image](docs/installation.md),
 [verifying releases](docs/verification.md),
 [troubleshooting](docs/troubleshooting.md).
 
@@ -55,16 +59,17 @@ Building images: [configuration](docs/configuration.md),
 [repositories and kernels](docs/repositories-and-kernels.md),
 [hooks](docs/hooks.md), [boot testing](docs/testing.md),
 [USB drives and physical machines](docs/physical.md),
-[Raspberry Pi](docs/raspberry-pi.md).
+[live ISOs](docs/live-iso.md), [Raspberry Pi](docs/raspberry-pi.md).
 
 Running Crampon: [GitHub Action](docs/github-action.md),
-[container](docs/container.md).
+[container](docs/container.md), [systemd-sysext image](docs/sysext.md).
 
 Internals: [security](docs/security.md),
 [architecture](docs/architecture.md), [development](docs/development.md).
 
 More configurations are in [`examples/`](examples/), including an
-[XFCE desktop image](examples/desktop.toml).
+[XFCE desktop image](examples/desktop.toml) and a
+[rescue disk](examples/rescue.toml).
 
 ## Licence
 
