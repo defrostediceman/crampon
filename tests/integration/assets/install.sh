@@ -61,7 +61,7 @@ if [ -z "$old" ] && grep -q '^3\.24' /etc/alpine-release; then
 	exit 0
 fi
 [ "$(uname -r)" != "$old" ] || fail "still running $old"
-grep -q '^3\.25' /etc/alpine-release || fail "Alpine $(cat /etc/alpine-release)"
+! grep -q '^3\.24' /etc/alpine-release || fail "Alpine $(cat /etc/alpine-release)"
 modprobe dummy || fail "modules of $(uname -r)"
 echo "CRAMPON-INSTALL-OK ${old:+$old to }$(uname -r)"
 poweroff

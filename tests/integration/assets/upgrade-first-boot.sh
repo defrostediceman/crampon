@@ -2,7 +2,7 @@
 # Upgrade the kernel as an administrator would, restart, and check what came
 # up. Crampon runs a first-boot script again at the next boot if it fails, so
 # exiting 1 after asking for the restart brings this script back afterwards.
-fail() { echo "CRAMPON-UPGRADE-FAILED: $*" > /dev/console; exit 0; }
+fail() { echo "CRAMPON-UPGRADE-FAILED: $*" > /dev/console; poweroff; exit 0; }
 new=$(cat /usr/share/upgrade/release)
 if [ -e /var/lib/upgraded ]; then
 	[ "$(uname -r)" = "$new" ] || fail "running $(uname -r), not $new"

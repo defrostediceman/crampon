@@ -2,7 +2,7 @@ name: Trusted release
 
 # Releases the run's tag. The shared workflow of defrostediceman/actions checks
 # it, builds & signs its files & leaves a draft. The jobs here try that draft &
-# make the container images, whose signatures name this workflow at main. Then
+# make the container images, whose attestations name this workflow at main. Then
 # the shared one publishes it.
 on:
   workflow_call:
@@ -100,7 +100,6 @@ jobs:
       - uses: defrostediceman/actions/checkout@main
       - uses: defrostediceman/actions/setup-just@main
       - uses: defrostediceman/actions/setup-podman@main
-      - run: just install-cosign
       - run: just container-manifest "$TAG"
         env:
           GH_TOKEN: ${{ github.token }}
@@ -109,10 +108,6 @@ jobs:
         run: just image-outputs "ghcr.io/$GITHUB_REPOSITORY:$TAG"
         env:
           TAG: ${{ needs.release.outputs.tag }}
-      - run: just sign-container "$NAME" "$DIGEST"
-        env:
-          NAME: ${{ steps.image.outputs.name }}
-          DIGEST: ${{ steps.image.outputs.digest }}
       - name: Attest multi-architecture image
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:

@@ -1,7 +1,8 @@
 # Verifying releases
 
-Release files and container images are signed with Sigstore, using a GitHub
-workflow's identity rather than a key, and have signed SLSA build provenance.
+Release files are signed with Sigstore, using a GitHub workflow's identity
+rather than a key. They and the container images have SLSA build provenance,
+signed the same way.
 
 ## Release files
 
@@ -34,17 +35,23 @@ repository and the tag matter as much as the identity.
 
 ## Container image
 
-Container images are signed by Crampon's own release workflow:
+The provenance of a container image is signed by Crampon's own release
+workflow. With `gh`:
 
 ```sh
 version=vX.Y.Z
 image=ghcr.io/defrostediceman/crampon:$version
 identity=https://github.com/defrostediceman/crampon/.github/workflows/release-trusted.yaml@refs/heads/main
-cosign verify "$image" \
+gh attestation verify "oci://$image" --repo defrostediceman/crampon \
+  --cert-identity "$identity" --source-ref "refs/tags/$version"
+```
+
+Or with `cosign`:
+
+```sh
+cosign verify-attestation "$image" --type slsaprovenance1 \
   --certificate-identity "$identity" \
   --certificate-github-workflow-repository defrostediceman/crampon \
   --certificate-github-workflow-ref "refs/tags/$version" \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com
-gh attestation verify "oci://$image" --repo defrostediceman/crampon \
-  --cert-identity "$identity" --source-ref "refs/tags/$version"
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
 ```

@@ -218,3 +218,16 @@ jobs:
         run: just rootless-oci-test
       - if: ${{ !env.ACT }}
         run: just rootless-boot-test
+
+  # The one check of this workflow that main requires: a job missing from needs
+  # can fail & still be merged.
+  passed:
+    name: all image tests
+    if: always()
+    needs: [image, install, iso, flash, raspberry-pi, container, rootless-fallback]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: jq -e 'all(.[]; .result == "success")' <<< "$NEEDS"
+        env:
+          NEEDS: ${{ toJSON(needs) }}

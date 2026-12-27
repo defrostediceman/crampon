@@ -1,5 +1,5 @@
 #!/bin/sh
-fail() { { echo "CRAMPON-FLASH-FAILED: $*"; cat /tmp/out; } > /dev/console; exit 0; }
+fail() { { echo "CRAMPON-FLASH-FAILED: $*"; cat /tmp/out; } > /dev/console; poweroff; exit 0; }
 # $1 is what crampon must say; the rest is its arguments
 expect() {
 	want=$1; shift

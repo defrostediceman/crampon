@@ -80,15 +80,6 @@ container-digest image:
 
 [group('release')]
 [positional-arguments]
-sign-container image digest:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    image=$1 digest=$2
-    [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "invalid image digest: $digest" >&2; exit 2; }
-    cosign sign --yes "$image@$digest"
-
-[group('release')]
-[positional-arguments]
 container-manifest tag:
     #!/usr/bin/env bash
     set -euo pipefail

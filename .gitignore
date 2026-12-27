@@ -1,5 +1,4 @@
-/dist/
-/cosign.key
+dist/
 /image.toml
 *.qcow2
 *.raw
