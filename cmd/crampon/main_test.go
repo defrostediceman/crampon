@@ -86,7 +86,6 @@ func TestContainerImage(t *testing.T) {
 		"v1.0.0-rc-1":       "ghcr.io/defrostediceman/crampon:v1.0.0-rc-1",
 		"v0.2.0-12-gabc123": "crampon:dev",
 		"v0.2.0-dirty":      "crampon:dev",
-		"v1.0.0-rc.01":      "crampon:dev",
 		"devel":             "crampon:dev",
 	} {
 		if got := containerImage(v); got != want {
@@ -95,19 +94,10 @@ func TestContainerImage(t *testing.T) {
 	}
 }
 
-func TestRuntimeNeedsContainerMode(t *testing.T) {
-	for _, arg := range []string{"--runtime=podman", "--image=example"} {
-		var stdout, stderr bytes.Buffer
-		if code := run([]string{"build", arg}, &stdout, &stderr); code != 2 {
-			t.Fatalf("%s: exit code %d, stderr %s", arg, code, stderr.String())
-		}
-	}
-}
-
 func TestHelpDescribesTheOptions(t *testing.T) {
 	for command, want := range map[string]string{
 		"new": "usage: crampon new [config]\n", "validate": "machine-readable", "build": "downloaded packages",
-		"test": "to wait for the boot", "flash": "do not ask", "imager": "people will download", "update": "usage: crampon update\n",
+		"test": "to wait for the boot", "flash": "do not ask", "imager": "people will download",
 	} {
 		var stdout, stderr bytes.Buffer
 		if code := run([]string{command, "--help"}, &stdout, &stderr); code != 0 || stderr.Len() > 0 || !strings.Contains(stdout.String(), want) {
@@ -123,8 +113,11 @@ func TestHelpDescribesTheOptions(t *testing.T) {
 func TestWrongArgumentsAreNamed(t *testing.T) {
 	for want, args := range map[string][]string{
 		`unexpected argument "image.toml"`:         {"validate", "--set", "image.format", "raw", "image.toml"},
-		`unexpected argument "now"`:                {"update", "now"},
+		`unexpected argument "now"`:                {"new", "a.toml", "now"},
 		"flag provided but not defined: -nonsense": {"build", "--nonsense"},
+		"--runtime and --image need --container":   {"build", "--runtime", "podman"},
+		"--timeout must be more than 0":            {"test", "--timeout", "0"},
+		"--yes needs --drive":                      {"flash", "--yes"},
 	} {
 		var stdout, stderr bytes.Buffer
 		if code := run(args, &stdout, &stderr); code != 2 || stdout.Len() > 0 || strings.Count(stderr.String(), want) != 1 || strings.Count(stderr.String(), "usage: ") != 1 {

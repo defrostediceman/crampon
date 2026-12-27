@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"runtime"
 
 	"github.com/defrostediceman/crampon/internal/backend"
 	"github.com/defrostediceman/crampon/internal/config"
@@ -14,9 +13,7 @@ import (
 // Check reports every unmet host requirement for building cfg.
 func Check(cfg *config.Config) error {
 	var errs []error
-	if runtime.GOOS != "linux" {
-		errs = append(errs, fmt.Errorf("requires Linux; host is %s", runtime.GOOS))
-	} else if err := backend.CheckArch(cfg.Image.Arch); err != nil {
+	if err := backend.CheckArch(cfg.Image.Arch); err != nil {
 		errs = append(errs, err)
 	}
 	if _, err := backend.Detect(); err != nil {

@@ -19,8 +19,6 @@ import (
 // from Alpine, so hosts need none of them and all build with the same ones.
 var toolPackages = []string{"busybox", "e2fsprogs", "dosfstools", "mtools", "sfdisk", "qemu-img"}
 
-var ownershipToolPackages = []string{"busybox", "fakeroot", "fuse-overlayfs"}
-
 // toolsWork is where the work directory appears inside the tools root.
 const toolsWork = "/work"
 
@@ -39,23 +37,13 @@ func (b *builder) installTools() error {
 	if b.o.SBOM {
 		packages = append(slices.Clone(packages), "syft")
 	}
-	if err := b.installRoot("tools", packages, false, HostArch()); err != nil {
-		return err
-	}
-	if !b.o.VirtualOwnership {
-		return nil
-	}
-	target := filepath.Join(b.tools, strings.TrimPrefix(toolsWork, "/"), filepath.Base(b.dir))
-	if err := unix.Mount(b.dir, target, "", unix.MS_BIND, ""); err != nil {
-		return fmt.Errorf("bind virtual root into image tools: %w", err)
-	}
-	return nil
+	return b.installRoot("tools", packages)
 }
 
 // installRoot installs packages into an Alpine root named name inside the
 // work directory, for the host's architecture, and prepares it for commands
 // (toolCmd): a private /dev and the work directory bound at /work.
-func (b *builder) installRoot(name string, packages []string, ownership bool, arch string) error {
+func (b *builder) installRoot(name string, packages []string) error {
 	dir := filepath.Join(b.o.Work, name)
 	if err := os.MkdirAll(filepath.Join(dir, "etc/apk/keys"), 0o755); err != nil {
 		return err
@@ -67,11 +55,8 @@ func (b *builder) installRoot(name string, packages []string, ownership bool, ar
 	if err != nil {
 		return err
 	}
-	args := []string{"--no-progress", "--root", dir, "--arch", arch}
-	if b.o.VirtualOwnership {
-		args = append(args, "--no-chown")
-	}
-	if b.o.ToolsCache != "" && arch == HostArch() {
+	args := []string{"--no-progress", "--root", dir, "--arch", HostArch()}
+	if b.o.ToolsCache != "" {
 		args = append(args, "--cache-dir", b.o.ToolsCache)
 	}
 	args = append(append(args, "add", "--update-cache", "--initdb"), packages...)
@@ -88,15 +73,9 @@ func (b *builder) installRoot(name string, packages []string, ownership bool, ar
 		return err
 	}
 	// Mount only on real directories: a symlink from a package must not
-	// redirect a mount. Ordinary image tools deliberately get no /proc:
-	// through /proc/1/root, a path an image names could reach host files. The
-	// separate ownership root gives /proc only to the trusted fuse-overlayfs
-	// process, which needs /proc/self/fd while serving the mount.
-	dirs := []string{"dev", strings.TrimPrefix(toolsWork, "/")}
-	if ownership {
-		dirs = append(dirs, "proc")
-	}
-	for _, d := range dirs {
+	// redirect a mount. The tools deliberately get no /proc: through
+	// /proc/1/root, a path an image names could reach host files.
+	for _, d := range []string{"dev", strings.TrimPrefix(toolsWork, "/")} {
 		p := filepath.Join(dir, d)
 		if err := os.Mkdir(p, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
 			return err
@@ -108,23 +87,10 @@ func (b *builder) installRoot(name string, packages []string, ownership bool, ar
 	if err := mountDev(filepath.Join(dir, "dev")); err != nil {
 		return err
 	}
-	if ownership {
-		if err := bindDevice(filepath.Join(dir, "dev"), "fuse"); err != nil {
-			return err
-		}
-		if err := unix.Mount("proc", filepath.Join(dir, "proc"), "proc", unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, ""); err != nil {
-			return fmt.Errorf("mount ownership-tools /proc: %w", err)
-		}
-	}
 	if err := unix.Mount(b.o.Work, filepath.Join(dir, toolsWork), "", unix.MS_BIND, ""); err != nil {
 		return fmt.Errorf("bind work directory: %w", err)
 	}
-	if ownership {
-		b.ownershipTools = dir
-		b.controlProc = filepath.Join(dir, "proc")
-	} else {
-		b.tools = dir
-	}
+	b.tools = dir
 	return nil
 }
 
@@ -156,14 +122,10 @@ func relWithin(base, p string) (string, bool) {
 
 // toolCmd prepares a command from the tools root, run chrooted into it.
 func (b *builder) toolCmd(env []string, name string, args ...string) (*exec.Cmd, error) {
-	return b.toolCmdIn(b.tools, env, name, args...)
-}
-
-func (b *builder) toolCmdIn(root string, env []string, name string, args ...string) (*exec.Cmd, error) {
 	bin := ""
 	for _, d := range []string{"/usr/sbin", "/usr/bin", "/sbin", "/bin"} {
 		// Lstat: a symlink (mkfs.ext4 -> mke2fs) resolves inside the chroot.
-		if info, err := os.Lstat(filepath.Join(root, d, name)); err == nil && (info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0) {
+		if info, err := os.Lstat(filepath.Join(b.tools, d, name)); err == nil && (info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0) {
 			bin = path.Join(d, name)
 			break
 		}
@@ -174,9 +136,9 @@ func (b *builder) toolCmdIn(root string, env []string, name string, args ...stri
 	cmd := exec.CommandContext(b.ctx, bin, args...)
 	// No network: none of the tools needs it, and an image QEMU opens could
 	// otherwise name a network backing file (nbd://host:port).
-	cmd.SysProcAttr = &syscall.SysProcAttr{Chroot: root, Cloneflags: syscall.CLONE_NEWNET}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Chroot: b.tools, Cloneflags: syscall.CLONE_NEWNET}
 	cmd.Dir = "/"
-	cmd.Env = append(append(append([]string{}, guestEnv...), b.fakeEnv("/work/fakeroot-host.so")...), env...)
+	cmd.Env = append(slices.Clone(guestEnv), env...)
 	return cmd, nil
 }
 

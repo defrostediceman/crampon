@@ -16,8 +16,6 @@ import (
 	"sync/atomic"
 	"syscall"
 
-	"golang.org/x/mod/semver"
-
 	"github.com/defrostediceman/crampon/internal/backend"
 	buildrun "github.com/defrostediceman/crampon/internal/build"
 	"github.com/defrostediceman/crampon/internal/config"
@@ -61,8 +59,6 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return flash(args[1:], os.Stdin, stdout, stderr)
 	case "imager":
 		return imager(args[1:], stdout, stderr)
-	case "update":
-		return update(args[1:], stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "crampon: unknown command %q\n", args[0])
 		usage(stderr)
@@ -122,6 +118,7 @@ func build(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	if (*runtime != "" || *image != "") && !*container {
+		fmt.Fprintln(stderr, "--runtime and --image need --container")
 		fs.Usage()
 		return 2
 	}
@@ -175,19 +172,15 @@ func build(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// releaseVersion is a SemVer release tag, as the shared verify-tag action and
-// the action accept it. sourceVersion is what git describe adds to one for a
-// build that is not of the tag itself.
+// releaseVersion is a release tag. sourceVersion is what git describe adds to
+// one for a build that is not of the tag itself.
 var (
 	releaseVersion = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$`)
 	sourceVersion  = regexp.MustCompile(`(-[0-9]+-g[0-9a-f]+|-dirty)$`)
 )
 
-// releaseTag reports whether v is a release tag.
-func releaseTag(v string) bool { return releaseVersion.MatchString(v) && semver.IsValid(v) }
-
 // isRelease reports whether v is the version of a published release.
-func isRelease(v string) bool { return releaseTag(v) && !sourceVersion.MatchString(v) }
+func isRelease(v string) bool { return releaseVersion.MatchString(v) && !sourceVersion.MatchString(v) }
 
 func containerBuild(cfg *config.Config, requestedRuntime, image string, noCache bool, overrides []string, stdout, stderr io.Writer) int {
 	runtime, kind, err := findContainerRuntime(requestedRuntime)
@@ -410,6 +403,7 @@ func test(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	if *timeout <= 0 {
+		fmt.Fprintln(stderr, "--timeout must be more than 0")
 		fs.Usage()
 		return 2
 	}
@@ -456,7 +450,6 @@ Commands:
   test      boot the image in a VM, or run a container image, to check it
   flash     write the image to a USB drive or an SD card
   imager    write a list that shows the image in Raspberry Pi Imager
-  update    replace crampon with its latest release
 
 The configuration is ./image.toml unless you name another.
 crampon COMMAND --help shows a command's options, and crampon --version the

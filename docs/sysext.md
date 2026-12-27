@@ -58,8 +58,7 @@ sudo /usr/lib/systemd/systemd-sysupdate -C crampon update
 sudo systemd-sysext refresh
 ```
 
-- To update, run the last two commands again. `crampon update` leaves a
-  sysext image's binary alone.
+- To update, run the last two commands again.
 - To merge the image at every boot, run
   `sudo systemctl enable systemd-sysext.service`.
 - To install one release by hand instead, download its image to

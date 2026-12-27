@@ -19,15 +19,13 @@ size = "2GiB"
 
 [alpine]
 branch = "v3.25"
-repositories = ["main", "community"]
-packages = ["qemu-guest-agent"]
-
-[services]
-default = ["qemu-guest-agent"]
 ```
 
 Nobody can log in to it until you add a [user with a key](#users-and-ssh) or
 [`boot.console_autologin`](#boot). More are in [`examples/`](../examples/).
+
+For libvirt or Proxmox, add `qemu-guest-agent`, from the `community`
+repository, to `alpine.packages` and `services.default`.
 
 ## Composing configurations
 

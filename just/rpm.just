@@ -49,7 +49,6 @@ rpm-check tag="":
         dnf -q install -y --setopt=localpkg_gpgcheck=$check /rpms/crampon-*."$(uname -m)".rpm
         crampon --version
         test -s /usr/share/licenses/crampon/LICENSE
-        if out=$(crampon update 2>&1) || [[ $out != *RPM* ]]; then echo "crampon update did not leave the RPM alone: $out" >&2; exit 1; fi
         echo "rpm-check: $(ls /rpms/crampon-*.rpm | wc -l) RPMs"'
 
 # In a release's run: the draft's RPMs, as signed, pass rpm-check, which installs

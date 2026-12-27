@@ -291,8 +291,7 @@ func TestSameCertificate(t *testing.T) {
 	}
 }
 
-// An OCI image has no disk, kernel or boot loader, and a build recorded by an
-// older crampon, with them, is still the build its configuration asks for.
+// An OCI image has no disk, kernel or boot loader.
 func TestOCISummary(t *testing.T) {
 	conf := filepath.Join(t.TempDir(), "oci.toml")
 	if err := os.WriteFile(conf, []byte("schema_version = 1\n[image]\nname = \"t\"\nformat = \"oci\"\n[alpine]\nbranch = \"v3.25\"\n"), 0o600); err != nil {
@@ -310,13 +309,9 @@ func TestOCISummary(t *testing.T) {
 	if err != nil || strings.Contains(string(data), "kernel") || strings.Contains(string(data), `"boot"`) {
 		t.Fatalf("OCI summary as JSON %s (%v)", data, err)
 	}
-	old := s
-	old.Kernel, old.Boot = "linux-virt@latest", "uefi/grub"
-	if err := sameBuild(old, s); err != nil {
-		t.Fatalf("an older crampon's OCI build: %v", err)
-	}
-	old.Architecture = "aarch64"
-	if err := sameBuild(old, s); err == nil {
+	other := s
+	other.Architecture = "aarch64"
+	if err := sameBuild(other, s); err == nil {
 		t.Fatal("an OCI build for another architecture passed")
 	}
 }

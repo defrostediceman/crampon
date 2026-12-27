@@ -1,7 +1,7 @@
 # Running in a container
 
-Each release publishes Crampon as a signed container image for amd64 and
-arm64, holding only Crampon and CA certificates:
+Each release publishes Crampon as a container image with signed provenance, for
+amd64 and arm64, holding only Crampon and CA certificates:
 
 ```text
 ghcr.io/defrostediceman/crampon:vX.Y.Z   # one release

@@ -26,25 +26,15 @@ var guestEnv = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C", "LC_ALL=
 var devNodes = []string{"null", "zero", "full", "random", "urandom"}
 
 type builder struct {
-	ctx            context.Context
-	o              *Options
-	dir            string   // root file system directory
-	root           *os.Root // every write into the image goes through this
-	log            io.Writer
-	rootUUID       string
-	espUUID        string // a FAT volume ID, XXXX-XXXX
-	isoLabel       string // a live ISO's volume label
-	tools          string // the tools root, once installed
-	ownershipTools string
-	targetTools    string
-	ownership      *exec.Cmd
-	ownershipDone  chan error
-	ownershipMount string
-	controlProc    string
-	fakeKey        string
-	fakeDaemon     *exec.Cmd
-	fakeDone       chan error
-	fakeStats      map[fakeFileID]fakeStat
+	ctx      context.Context
+	o        *Options
+	dir      string   // root file system directory
+	root     *os.Root // every write into the image goes through this
+	log      io.Writer
+	rootUUID string
+	espUUID  string // a FAT volume ID, XXXX-XXXX
+	isoLabel string // a live ISO's volume label
+	tools    string // the tools root, once installed
 }
 
 // build runs every step inside the helper. The root file system directory is
@@ -64,15 +54,10 @@ func build(ctx context.Context, o *Options, log io.Writer) (err error) {
 	dir := filepath.Join(work, "rootfs")
 	b := &builder{ctx: ctx, o: o, dir: dir, log: log}
 	defer func() {
-		b.killStrays()
-		cleanup := b.unmountGuest()
-		if o.VirtualOwnership {
-			cleanup = errors.Join(cleanup, b.stopVirtualOwnership(), b.stopFakeroot())
-		}
 		killStrays()
-		cleanup = errors.Join(cleanup, unmountAll(work))
+		cleanup := unmountAll(work)
 		if cleanup == nil {
-			for _, name := range []string{"rootfs", "rootfs-lower", "rootfs-upper", "rootfs-overlay-work", "tools", "ownership-tools", "fakeroot-target", "fakeroot-host.so", "fakeroot-target.so", "fakeroot.state"} {
+			for _, name := range []string{"rootfs", "tools"} {
 				cleanup = errors.Join(cleanup, removeTree(filepath.Join(work, name)))
 			}
 		}
@@ -80,12 +65,7 @@ func build(ctx context.Context, o *Options, log io.Writer) (err error) {
 			err = cleanup
 		}
 	}()
-	if o.VirtualOwnership {
-		fmt.Fprintln(log, "\n> Preparing virtual ownership")
-		if err := b.startVirtualOwnership(); err != nil {
-			return err
-		}
-	} else if err := os.Mkdir(dir, 0o755); err != nil {
+	if err := os.Mkdir(dir, 0o755); err != nil {
 		return err
 	}
 	root, err := os.OpenRoot(dir)
@@ -153,14 +133,9 @@ func build(ctx context.Context, o *Options, log io.Writer) (err error) {
 	}
 	// Nothing may still run in, or be mounted inside, the tree that is
 	// about to become the image.
-	b.killStrays()
-	if err := b.unmountGuest(); err != nil {
+	killStrays()
+	if err := unmountAll(b.dir); err != nil {
 		return err
-	}
-	if o.VirtualOwnership {
-		if err := b.normalizeOwnership(o.Container == nil); err != nil {
-			return err
-		}
 	}
 	if o.SBOM {
 		fmt.Fprintln(log, "\n> Listing the image's software")
@@ -186,7 +161,7 @@ func build(ctx context.Context, o *Options, log io.Writer) (err error) {
 
 func (b *builder) run(name string, args ...string) error {
 	cmd := exec.CommandContext(b.ctx, name, args...)
-	cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "LANG=C", "LC_ALL=C"}, b.fakeEnv(filepath.Join(b.o.Work, "fakeroot-target.so"))...)
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "LANG=C", "LC_ALL=C"}
 	cmd.Stdout, cmd.Stderr = b.log, b.log
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("%s: %w", filepath.Base(name), err)
@@ -195,9 +170,6 @@ func (b *builder) run(name string, args ...string) error {
 }
 
 func (b *builder) apk(args ...string) error {
-	if b.o.VirtualOwnership {
-		return b.virtualAPK(args...)
-	}
 	full := []string{"--no-progress", "--root", b.dir, "--arch", b.o.Arch}
 	if b.o.GuestCache != "" {
 		full = append(full, "--cache-dir", b.o.GuestCache)
@@ -209,7 +181,7 @@ func (b *builder) chroot(dir, script string) error {
 	cmd := exec.CommandContext(b.ctx, "/bin/sh", "-euc", script)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Chroot: b.dir}
 	cmd.Dir = dir
-	cmd.Env = append(append([]string{}, guestEnv...), b.fakeEnv("/run/crampon-fakeroot/libfakeroot.so")...)
+	cmd.Env = guestEnv
 	cmd.Stdout, cmd.Stderr = b.log, b.log
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("in chroot: %s: %w", script, err)
@@ -430,10 +402,7 @@ func (b *builder) prepareChroot() error {
 	if err != nil {
 		return fmt.Errorf("host resolv.conf: %w", err)
 	}
-	if err := b.writeFile("etc/resolv.conf", append(resolv, []byte("\n"+resolvConfMark+"\n")...), 0o644); err != nil {
-		return err
-	}
-	return b.wrapScanelf()
+	return b.writeFile("etc/resolv.conf", append(resolv, []byte("\n"+resolvConfMark+"\n")...), 0o644)
 }
 
 // mountDev mounts a private /dev at dev: a tmpfs holding binds of a few host
@@ -716,7 +685,7 @@ func (b *builder) runScript() error {
 	}
 	// Nothing a package script left running may swap /mnt between the check
 	// and the mount.
-	b.killStrays()
+	killStrays()
 	mnt, err := b.mountpoint("mnt")
 	if err != nil {
 		return err
@@ -730,7 +699,7 @@ func (b *builder) runScript() error {
 	}
 	runErr := b.chroot("/mnt", "./"+filepath.Base(b.o.Script))
 	// Processes the script left behind would keep /mnt busy.
-	b.killStrays()
+	killStrays()
 	if err := unix.Unmount(mnt, unix.MNT_DETACH); err != nil {
 		return errors.Join(runErr, fmt.Errorf("unmount /mnt: %w", err))
 	}
@@ -813,26 +782,12 @@ func grubConfig(flavour, rootUUID, args string) string {
 }
 
 func (b *builder) finish() error {
-	if err := b.restoreScanelf(); err != nil {
-		return err
-	}
-	if b.o.VirtualOwnership {
-		if err := b.apk("del", ".crampon-fakeroot"); err != nil {
-			return err
-		}
-		if err := b.recordInventoryAgain(); err != nil {
-			return err
-		}
-	}
 	// Nothing is deleted below while anything runs or is mounted in the image.
-	b.killStrays()
-	if err := b.unmountGuest(); err != nil {
+	killStrays()
+	if err := unmountAll(b.dir); err != nil {
 		return err
 	}
 	if err := b.root.Remove(grubTriggerConf); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	if err := b.root.RemoveAll("run/crampon-fakeroot"); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	if data, err := b.root.ReadFile("etc/resolv.conf"); err == nil && strings.Contains(string(data), resolvConfMark) {

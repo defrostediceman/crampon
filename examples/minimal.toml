@@ -10,8 +10,3 @@ size = "2GiB"
 
 [alpine]
 branch = "v3.25"
-repositories = ["main", "community"]
-packages = ["qemu-guest-agent"]
-
-[services]
-default = ["qemu-guest-agent"]

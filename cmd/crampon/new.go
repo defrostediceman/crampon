@@ -337,11 +337,8 @@ func (w *wizard) files(name string) []newFile {
 	if w.size != "" {
 		fmt.Fprintf(&b, "size = %q\n", w.size)
 	}
-	packages, services := w.packages, []string{}
-	switch w.kind {
-	case forVM:
-		packages, services = append([]string{"qemu-guest-agent"}, packages...), []string{"qemu-guest-agent"}
-	case forPi:
+	packages, services := w.packages, []string(nil)
+	if w.kind == forPi {
 		services = []string{"ntpd"}
 	}
 	if w.key != "" {
@@ -356,9 +353,7 @@ func (w *wizard) files(name string) []newFile {
 	} else {
 		fmt.Fprintf(&b, "\n[boot]\nconsole_autologin = %t # a root shell for anyone at the screen\n", w.autologin)
 		fmt.Fprintf(&b, "\n[system]\nphysical = %t\ngrow_root = %t\n", w.kind != forVM, w.kind != forISO)
-	}
-	if len(services) > 0 {
-		fmt.Fprintf(&b, "\n[services]\ndefault = %s\n", list(services))
+		fmt.Fprintf(&b, "\n[services]\ndefault = %s # a package's service starts only if it is listed here\n", list(services))
 	}
 	if w.ssid != "" {
 		fmt.Fprintf(&b, "\n[network.wifi]\nssid = %q\npassphrase_file = %q\ncountry = %q\n", w.ssid, passphrase, w.country)

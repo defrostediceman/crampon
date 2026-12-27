@@ -13,9 +13,7 @@ to you, but is still not a sandbox.
   checked against Alpine's embedded signing keys, or in the image also those of
   the [repositories you add](repositories-and-kernels.md#other-package-repositories).
 - **Harm to the host:** disk images are never mounted, builds run in private
-  namespaces, and image writes cannot follow symlinks out. The single-ID
-  rootless fallback mounts `fuse-overlayfs` only inside the private mount
-  namespace.
+  namespaces, and image writes cannot follow symlinks out.
 - **Damaged output:** images are verified, and output is never overwritten.
 
 Images are not byte-for-byte reproducible, as Alpine's repositories move;

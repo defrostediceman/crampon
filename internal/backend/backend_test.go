@@ -35,7 +35,6 @@ func TestIsolationString(t *testing.T) {
 	}{
 		{Isolation{}, "root"},
 		{Isolation{Rootless: true}, "rootless (user namespace)"},
-		{Isolation{Rootless: true, virtualOwnership: true}, "rootless (user namespace, virtual ownership)"},
 	} {
 		if got := tc.isolation.String(); got != tc.want {
 			t.Errorf("Isolation.String() = %q, want %q", got, tc.want)
@@ -347,5 +346,11 @@ func TestConsoleWatch(t *testing.T) {
 	_, _ = c.Write([]byte("FIRST-BOOT-OK\n"))
 	if !c.passed() || len(c.last()) > consoleTail+64 || !bytes.Contains(c.first(), []byte("Linux version")) {
 		t.Fatalf("passed=%v tail=%d", c.passed(), len(c.last()))
+	}
+	failure := "\x1b[31;01m*\x1b[0m ERROR: web failed to start\r\n"
+	_, _ = c.Write([]byte(strings.ReplaceAll(failure, "web", "old") + "Linux version 7.3.7-1-virt (builder)\n" + failure + failure))
+	var log bytes.Buffer
+	if err := (&builder{log: &log}).bootPassed(c); err != nil || log.String() != "warning: the service web failed to start\nboot test passed: Alpine reached its login prompt (kernel 7.3.7-1-virt)\n" {
+		t.Fatalf("error %v, log %q", err, log.String())
 	}
 }

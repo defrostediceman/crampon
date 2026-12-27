@@ -69,15 +69,32 @@ func TestMissingConfigurationNamesTheWizard(t *testing.T) {
 
 func TestMessagesSayWhatToWrite(t *testing.T) {
 	for want, body := range map[string]string{
-		"use name or name=1.2.3-r0":               strings.Replace(minimal, "[alpine]", "[alpine]\npackages = [\"curl>=8\"]", 1),
-		"testing needs alpine.branch = \"edge\"":  strings.Replace(minimal, "[alpine]", "[alpine]\nrepositories = [\"main\", \"testing\"]", 1),
-		"users[0].name: must be letters":          minimal + "\n[[users]]\nname = \"root\"\nuid = 1000\n",
-		"system.hostname: must be letters":        strings.Replace(minimal, `"test"`, `"my_image.v2"`, 1),
-		"(it is image.name unless set)":           strings.Replace(minimal, `"test"`, `"my_image.v2"`, 1),
-		"image.name: must be letters, digits and": strings.Replace(minimal, `"test"`, `"my image"`, 1),
+		"use name or name=1.2.3-r0":                           strings.Replace(minimal, "[alpine]", "[alpine]\npackages = [\"curl>=8\"]", 1),
+		"testing needs alpine.branch = \"edge\"":              strings.Replace(minimal, "[alpine]", "[alpine]\nrepositories = [\"main\", \"testing\"]", 1),
+		"users[0].name: must be letters":                      minimal + "\n[[users]]\nname = \"root\"\nuid = 1000\n",
+		"system.hostname: must be letters":                    strings.Replace(minimal, `"test"`, `"my_image.v2"`, 1),
+		"(it is image.name unless set)":                       strings.Replace(minimal, `"test"`, `"my_image.v2"`, 1),
+		"image.name: must be letters, digits and":             strings.Replace(minimal, `"test"`, `"my image"`, 1),
+		"grow_root: add \"community\" to alpine.repositories": strings.Replace(minimal, "[system]", "[system]\ngrow_root = true", 1),
+		"requires a non-root user with an authorised key":     strings.Replace(minimal, "[ssh]", "[ssh]\nenabled = true", 1),
+		"path \"/etc/ssh/sshd_config\" is managed":            minimal + "\n[[files]]\ncontent = \"x\"\ndestination = \"/etc/ssh/sshd_config\"\n",
 	} {
 		if _, err := Load(writeConfig(t, body)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("want %q, got %v", want, err)
+		}
+	}
+}
+
+// A private key would be given away with the image, even after a public one.
+func TestPrivateKeyRefused(t *testing.T) {
+	p := writeConfig(t, minimal+"\n[[users]]\nname = \"ada\"\nuid = 1000\nauthorized_keys_files = [\"keys\"]\n")
+	const public = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f a@b\n"
+	for keys, refused := range map[string]bool{public: false, public + "-----BEGIN OPENSSH PRIVATE KEY-----\n": true} {
+		if err := os.WriteFile(filepath.Join(filepath.Dir(p), "keys"), []byte(keys), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(p); (err != nil) != refused || refused && !strings.Contains(err.Error(), "no private key") {
+			t.Errorf("%q: %v", keys, err)
 		}
 	}
 }
@@ -259,7 +276,6 @@ func TestInvalidConfigurations(t *testing.T) {
 		"point release":                   strings.Replace(minimal, `branch = "v3.25"`, `branch = "v3.25.1"`, 1),
 		"stable testing":                  strings.Replace(minimal, `branch = "v3.25"`, "branch = \"v3.25\"\nrepositories = [\"main\", \"testing\"]", 1),
 		"bios":                            strings.Replace(minimal, "[boot]", "[boot]\nmode = \"bios\"", 1),
-		"grow_root without community":     strings.Replace(minimal, "[system]", "[system]\ngrow_root = true", 1),
 		"oci with a serial console":       strings.Replace(strings.Replace(minimal, `name = "test"`, "name = \"test\"\nformat = \"oci\"", 1), "[boot]", "[boot]\nserial_console = true", 1),
 		"oci importing credentials":       strings.Replace(strings.Replace(minimal, `name = "test"`, "name = \"test\"\nformat = \"oci\"", 1), "[system]", "[system]\nimport_credentials = true", 1),
 		"container without oci":           minimal + "\n[container]\ntag = \"x\"\n",

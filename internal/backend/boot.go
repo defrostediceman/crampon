@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sync"
 	"time"
 
@@ -20,20 +22,19 @@ import (
 // until the guest's login prompt (and Expect, if set) appears on its serial
 // console.
 type TestOptions struct {
-	Work             string `json:"work"`         // private work directory; must exist
-	Image            string `json:"image"`        // copy of the image to boot, in Work; the test may change it
-	Format           string `json:"format"`       // Crampon image format (config.ImageFormats)
-	Arch             string `json:"arch"`         // the image's architecture
-	APK              string `json:"apk"`          // path of a verified apk.static
-	KeysDir          string `json:"keys_dir"`     // Alpine signing keys
-	Repositories     string `json:"repositories"` // repositories providing QEMU (main and community)
-	Expect           string `json:"expect"`       // extended regular expression that must also appear
-	Timeout          int    `json:"timeout"`      // seconds to wait for the boot
-	Unpacked         uint64 `json:"unpacked"`     // bytes a UKI's root file system takes in memory
-	CIDATA           string `json:"cidata"`       // NoCloud seed directory in Work; "" for none
-	Cache            string `json:"cache"`        // apk cache directory for the QEMU root; "" for none
-	Certificate      string `json:"certificate"`  // PEM: enforce Secure Boot, trusting only this; "" for none
-	VirtualOwnership bool   `json:"virtual_ownership,omitempty"`
+	Work         string `json:"work"`         // private work directory; must exist
+	Image        string `json:"image"`        // copy of the image to boot, in Work; the test may change it
+	Format       string `json:"format"`       // Crampon image format (config.ImageFormats)
+	Arch         string `json:"arch"`         // the image's architecture
+	APK          string `json:"apk"`          // path of a verified apk.static
+	KeysDir      string `json:"keys_dir"`     // Alpine signing keys
+	Repositories string `json:"repositories"` // repositories providing QEMU (main and community)
+	Expect       string `json:"expect"`       // extended regular expression that must also appear
+	Timeout      int    `json:"timeout"`      // seconds to wait for the boot
+	Unpacked     uint64 `json:"unpacked"`     // bytes a UKI's root file system takes in memory
+	CIDATA       string `json:"cidata"`       // NoCloud seed directory in Work; "" for none
+	Cache        string `json:"cache"`        // apk cache directory for the QEMU root; "" for none
+	Certificate  string `json:"certificate"`  // PEM: enforce Secure Boot, trusting only this; "" for none
 }
 
 // growBy enlarges the disk before booting, as a VM's disk often is, so an
@@ -63,6 +64,7 @@ var (
 	// root's shell prompt.
 	loginPrompt   = regexp.MustCompile(`[A-Za-z0-9-]+ login:|[A-Za-z0-9-]+:~# `)
 	kernelVersion = regexp.MustCompile(`Linux version (\S+)`)
+	failedService = regexp.MustCompile(`ERROR: (\S+) failed to start`) // OpenRC's
 )
 
 // Test boots an image (see TestOptions). It returns ctx.Err() when cancelled.
@@ -79,7 +81,6 @@ func Test(ctx context.Context, iso Isolation, o TestOptions, log io.Writer) erro
 	if _, err := regexp.Compile(o.Expect); err != nil {
 		return fmt.Errorf("expected console output: %w", err)
 	}
-	o.VirtualOwnership = iso.virtualOwnership
 	return runHelper(ctx, iso, "test", o.Work, o, log)
 }
 
@@ -100,7 +101,7 @@ func bootTest(ctx context.Context, o *TestOptions, log io.Writer) (err error) {
 	if err != nil {
 		return err
 	}
-	b := &builder{ctx: ctx, o: &Options{Work: work, APK: o.APK, KeysDir: o.KeysDir, ToolsRepositories: o.Repositories, ToolsCache: o.Cache, VirtualOwnership: o.VirtualOwnership}, log: log}
+	b := &builder{ctx: ctx, o: &Options{Work: work, APK: o.APK, KeysDir: o.KeysDir, ToolsRepositories: o.Repositories, ToolsCache: o.Cache}, log: log}
 	defer func() {
 		killStrays()
 		cleanup := unmountAll(work)
@@ -112,7 +113,7 @@ func bootTest(ctx context.Context, o *TestOptions, log io.Writer) (err error) {
 		}
 	}()
 	fmt.Fprintf(log, "\n> Installing QEMU for %s\n", o.Arch)
-	if err := b.installRoot("qemu", qemuPackages[o.Arch], false, HostArch()); err != nil {
+	if err := b.installRoot("qemu", qemuPackages[o.Arch]); err != nil {
 		return err
 	}
 	kvm, err := b.passKVM(o.Arch)
@@ -192,11 +193,8 @@ func bootTest(ctx context.Context, o *TestOptions, log io.Writer) (err error) {
 		args = append(args, "-no-reboot")
 	}
 	// Once set up, QEMU runs as nobody under its seccomp sandbox, so a device
-	// emulation bug the guest triggers does not get root. A single-ID namespace
-	// has no second ID (or setgroups permission), so it retains its isolated ID.
-	if !o.VirtualOwnership {
-		args = append(args, "-run-with", "user=65534:65534")
-	}
+	// emulation bug the guest triggers does not get root.
+	args = append(args, "-run-with", "user=65534:65534")
 	args = append(args, seed...)
 	accel := "emulation"
 	if kvm {
@@ -310,6 +308,16 @@ func (b *builder) bootPassed(console *consoleWatch) error {
 	// the last one, as the guest may have restarted into another
 	if m := kernelVersion.FindAllSubmatch(append(console.first(), console.last()...), -1); m != nil {
 		kernel = fmt.Sprintf(" (kernel %s)", m[len(m)-1][1])
+	}
+	// Only the last boot counts, as one that ends in a restart may fail services.
+	boot := console.last()
+	boot = boot[max(0, bytes.LastIndex(boot, []byte("Linux version "))):]
+	failed := map[string]bool{}
+	for _, m := range failedService.FindAllSubmatch(boot, -1) {
+		failed[string(m[1])] = true
+	}
+	for _, name := range slices.Sorted(maps.Keys(failed)) {
+		fmt.Fprintf(b.log, "warning: the service %s failed to start\n", name)
 	}
 	fmt.Fprintf(b.log, "boot test passed: Alpine reached its login prompt%s\n", kernel)
 	return nil

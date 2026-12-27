@@ -52,6 +52,10 @@ jobs:
           - branch: edge
             config: tests/integration/physical-3.25.toml
             install: true
+    env:
+      BRANCH: ${{ matrix.branch }}
+      CONFIG: ${{ matrix.config }}
+      EXPECT: ${{ matrix.expect }}
     steps:
       - uses: defrostediceman/actions/checkout@main
       - uses: defrostediceman/actions/setup-just@main
@@ -59,16 +63,7 @@ jobs:
       - run: just build
       # the rescue disk has no serial console, which the test reads
       - run: dist/crampon build --set "alpine.branch=$BRANCH" --set boot.serial_console=true "$CONFIG"
-        env:
-          BRANCH: ${{ matrix.branch }}
-          CONFIG: ${{ matrix.config }}
       - if: ${{ !matrix.install }}
         run: dist/crampon test --set "alpine.branch=$BRANCH" --set boot.serial_console=true --timeout 900 --expect "$EXPECT" "$CONFIG"
-        env:
-          BRANCH: ${{ matrix.branch }}
-          CONFIG: ${{ matrix.config }}
-          EXPECT: ${{ matrix.expect }}
       - if: ${{ matrix.install }}
         run: just install-test "$CONFIG"
-        env:
-          CONFIG: ${{ matrix.config }}

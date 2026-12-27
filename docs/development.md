@@ -7,9 +7,6 @@ in `tools/Containerfile`, locally and in CI. Every CI step is a recipe:
 just check                  # vendored reference, tests, vet and lint
 just ci                     # what the PR checks run, but for `just sysext-merge-test`
 just build                  # dist/crampon
-just image                  # build examples/minimal.toml
-just image examples/desktop.toml aarch64
-just boot                   # build it if needed, then run crampon test
 just vm disk.qcow2          # interactive console; Ctrl-C stops the VM, which changes the disk
 just vm disk.qcow2 x86_64 4G 4      # architecture, memory and CPUs
 just install-test CONFIG "-e -L"    # install to a blank disk, here encrypted, and boot that
@@ -114,6 +111,19 @@ throwaway keys.
 
 A fully green final release becomes `latest` only if it is the highest final
 release; a fully green pre-release is published as a pre-release.
+
+### If a release is bad
+
+Merge a `fix`: it is released by itself, and becomes `latest`. Until then, give
+downloads and the container image the last good release:
+
+```sh
+gh release edit vX.Y.Z --latest
+docker buildx imagetools create -t ghcr.io/defrostediceman/crampon:latest \
+  ghcr.io/defrostediceman/crampon:vX.Y.Z
+```
+
+Leave the bad release up, as configurations and workflows may name it.
 
 ### RPM signing key
 

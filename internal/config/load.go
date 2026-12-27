@@ -509,7 +509,7 @@ func validateRepositories(c *Config, add func(string, ...any)) {
 		add("alpine.repositories: main is required")
 	}
 	if c.System.GrowRoot && !seen["community"] {
-		add("system.grow_root: needs the community repository (cloud-utils-growpart)")
+		add("system.grow_root: add \"community\" to alpine.repositories, for cloud-utils-growpart")
 	}
 	keys := map[string]string{}
 	for i, r := range c.Alpine.Extra {
@@ -641,7 +641,7 @@ func validatePodman(c *Config, add func(string, ...any)) {
 		add("podman: only for disk images")
 	}
 	if !slices.Contains(c.Alpine.Repositories, "community") {
-		add("podman: needs the community repository")
+		add("podman: add \"community\" to alpine.repositories")
 	}
 	seen := map[string]bool{}
 	for i, image := range c.Podman.Images {
@@ -669,7 +669,7 @@ func validateCloud(c *Config, add func(string, ...any)) {
 			add("cloud.providers: only for cloud.init = \"tiny-cloud\"")
 		}
 		if c.Cloud.Init == "cloud-init" && !slices.Contains(c.Alpine.Repositories, "community") {
-			add("cloud.init: cloud-init needs the community repository")
+			add("cloud.init: add \"community\" to alpine.repositories, for cloud-init")
 		}
 	case "tiny-cloud":
 		seen := map[string]bool{}
