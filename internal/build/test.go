@@ -132,10 +132,6 @@ func ResolveTarget(target string, overrides []string) (*Target, error) {
 // manifest was found, and a project that moved keeps its builds.
 func sameBuild(built, want config.Summary) error {
 	built.OutputDir, want.OutputDir = "", ""
-	if want.Format == "oci" {
-		// what crampon v0.7.1 and older wrongly recorded for an OCI image
-		built.Kernel, built.Boot = "", ""
-	}
 	b, err := summaryFields(built)
 	if err != nil {
 		return err
@@ -247,7 +243,7 @@ func Test(ctx context.Context, t *Target, o backend.TestOptions, stderr io.Write
 	}
 	err = backend.Test(ctx, iso, o, stderr)
 	// The backend has already said why; its exit status adds nothing.
-	if exit := (*exec.ExitError)(nil); errors.As(err, &exit) && ctx.Err() == nil {
+	if exit := (*exec.ExitError)(nil); errors.As(err, &exit) && exit.Exited() && ctx.Err() == nil {
 		return errors.New("the image did not pass its boot test")
 	}
 	return err

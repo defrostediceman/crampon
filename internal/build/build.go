@@ -15,6 +15,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -52,7 +53,7 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(opts.Stderr, "resolved Alpine branch: %s\n", resolution.Branch)
+	fmt.Fprintf(opts.Stderr, "crampon %s on %s, resolved Alpine branch: %s\n", opts.Version, backend.HostArch(), resolution.Branch)
 	parent := filepath.Dir(cfg.Image.OutputDir)
 	owner, err := outputOwner(parent)
 	if err != nil {
@@ -157,6 +158,10 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 	if err == nil {
 		// an interrupt the backend did not report still stops the build
 		err = ctx.Err()
+	}
+	// The backend has already said why; its exit status adds nothing.
+	if exit := (*exec.ExitError)(nil); errors.As(err, &exit) && exit.Exited() && ctx.Err() == nil {
+		return errors.New("see the error above")
 	}
 	if err != nil {
 		return err

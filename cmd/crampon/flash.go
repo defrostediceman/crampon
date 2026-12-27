@@ -29,6 +29,7 @@ func flash(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return code
 	}
 	if *yes && *drive == "" {
+		fmt.Fprintln(stderr, "--yes needs --drive")
 		set.Usage()
 		return 2
 	}

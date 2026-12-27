@@ -201,8 +201,8 @@ jobs:
   container:
     uses: ./.github/workflows/container.yaml
 
-  rootless-fallback:
-    name: rootless ownership fallback
+  rootless:
+    name: rootless build & boot
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -210,21 +210,15 @@ jobs:
       - uses: defrostediceman/actions/setup-just@main
       - uses: defrostediceman/actions/setup-podman@main
       - run: just build
-      # The rest takes this host's subordinate IDs away to force the fallback,
-      # so it runs on GitHub's throwaway runners only, never under act.
-      - if: ${{ !env.ACT }}
-        run: just rootless-setup
-      - if: ${{ !env.ACT }}
-        run: just rootless-oci-test
-      - if: ${{ !env.ACT }}
-        run: just rootless-boot-test
+      - run: just rootless-oci-test
+      - run: just rootless-boot-test
 
   # The one check of this workflow that main requires: a job missing from needs
   # can fail & still be merged.
   passed:
     name: all image tests
     if: always()
-    needs: [image, install, iso, flash, raspberry-pi, container, rootless-fallback]
+    needs: [image, install, iso, flash, raspberry-pi, container, rootless]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

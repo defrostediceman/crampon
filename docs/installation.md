@@ -79,8 +79,7 @@ sudo dnf install --setopt=localpkg_gpgcheck=1 \
 
 - Keep `localpkg_gpgcheck=1`: without it, `dnf` does not check the signature of
   an RPM given by its address.
-- To update, run the second block again: `crampon update` leaves an RPM's binary
-  alone.
+- To update, run the second block again.
 
 ## systemd-sysext image
 
@@ -100,16 +99,10 @@ container rather than on the host.
 
 ## Updating
 
-`crampon update` replaces the binary with the newest release after checking
-its checksum and Sigstore signature. A final release follows final releases; a
-pre-release follows the newest of either kind. It never downgrades, and
-refuses to replace a build from source.
+Run the [install commands](#release-binary) again: they fetch the newest release
+and check its checksum.
 
-If it says that no identity matched, install the [newest release](#release-binary)
-by hand once.
-
-For a pre-release, replace `latest/download` with `download/<tag>` in the
-[install commands](#release-binary).
+For a pre-release, replace `latest/download` with `download/<tag>` in them.
 
 ## Host requirements
 
@@ -117,17 +110,24 @@ The host needs no image tools: a build installs them, and `crampon test`
 installs QEMU, from Alpine into a private root. It needs network access to the
 Alpine mirror and `gitlab.alpinelinux.org`.
 
-It runs as root, or rootless with unprivileged user namespaces and either:
+It runs as root, or rootless. The output belongs to you either way.
 
-- `newuidmap`, `newgidmap` (`uidmap` or `shadow-utils`) and 65536 subordinate
-  IDs in `/etc/subuid` and `/etc/subgid`; or
-- a usable `/dev/fuse`. Crampon then installs `fuse-overlayfs` from Alpine and
-  records guest ownership in extended attributes while it builds.
+### Rootless builds
 
-Subordinate IDs are preferred. The FUSE path is an automatic fallback and
-needs a backing file system that supports user extended attributes. Ubuntu
-23.10 and later restrict unprivileged user namespaces; build with `sudo` when
-the restriction is enabled. The output still belongs to you.
+A rootless build needs unprivileged user namespaces, `newuidmap` and `newgidmap`,
+and 65536 subordinate IDs, which most desktop distributions set up for each user.
+If crampon says that they are missing:
+
+1. Install `uidmap` (Debian and Ubuntu) or `shadow-utils` (Fedora).
+2. Add a line for your user to `/etc/subuid`, and the same one to `/etc/subgid`.
+   The range must not overlap another line's:
+
+```sh
+echo "$USER:100000:65536" | sudo tee -a /etc/subuid /etc/subgid
+```
+
+Ubuntu 23.10 and later restrict unprivileged user namespaces: build with `sudo`
+there.
 
 ## Package cache
 

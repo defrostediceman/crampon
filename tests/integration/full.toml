@@ -11,7 +11,7 @@ output_dir = "../../dist/crampon-full"
 [alpine]
 branch = "v3.25"
 repositories = ["main", "community"]
-packages = ["qemu-guest-agent", "nginx"]
+packages = ["nginx"]
 
 # Its nginx is newer than Alpine's.
 [[alpine.extra_repositories]]
@@ -63,7 +63,7 @@ destination = "/etc/motd"
 content = "Built with Crampon.\n"
 
 [services]
-default = ["qemu-guest-agent"]
+default = ["nginx"]
 
 [hooks]
 build = ["assets/check-build.sh"]

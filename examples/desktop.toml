@@ -20,7 +20,6 @@ packages = [
   "lightdm-gtk-greeter",
   "mesa-dri-gallium",
   "polkit-elogind",
-  "qemu-guest-agent",
   "xf86-input-libinput",
   "xfce4",
   "xfce4-screensaver",
@@ -45,7 +44,7 @@ autologin-session=xfce
 """
 
 [services]
-default = ["dbus", "lightdm", "qemu-guest-agent"]
+default = ["dbus", "lightdm"]
 
 [hooks]
 build = ["assets/udev.sh"]

@@ -11,7 +11,6 @@ crampon new                     # answer a few questions to write image.toml
 crampon build image.toml        # rootless, or with sudo
 crampon test image.toml         # boot it and wait for the login prompt
 sudo crampon flash image.toml   # write it to a USB drive or SD card (raw or iso)
-crampon update                  # verified update from the latest GitHub release
 ```
 
 ```toml

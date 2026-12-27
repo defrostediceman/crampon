@@ -29,6 +29,7 @@ if command -v growpart >/dev/null; then
 	size=$(df -k / | awk 'NR == 2 { print $2 }')
 	[ "$size" -gt 2000000 ] || fail "root file system did not grow ($size KiB)"
 fi
+[ -L /etc/runlevels/default/nginx ] || fail "nginx is not enabled"
 # The hypervisor's power button shuts the image down.
 rc-service acpid status >/dev/null 2>&1 || fail acpid
 # With no credentials passed, nothing changes.
