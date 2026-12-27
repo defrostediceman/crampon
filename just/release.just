@@ -23,20 +23,6 @@ _package-version:
     [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ && ! $v =~ (-[0-9]+-g[0-9a-f]+|-dirty)$ ]] || v=0.0.0-dev
     echo "$v"
 
-[group('release')]
-install-cosign:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    case {{ arch }} in
-        amd64) sum=318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6 ;;
-        arm64) sum=bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334 ;;
-    esac
-    tmp=$(mktemp)
-    trap 'rm -f -- "$tmp"' EXIT
-    curl -fsSLo "$tmp" https://github.com/sigstore/cosign/releases/download/v3.1.6/cosign-linux-{{ arch }}
-    echo "$sum  $tmp" | sha256sum --check --quiet
-    sudo install -m 0755 "$tmp" /usr/local/bin/cosign
-
 # Every file of the release TAG, unsigned, in DIR, which is empty: the shared
 # release workflow calls it, then signs them and writes SHA256SUMS.
 [doc("Build & check every file of the release TAG, unsigned, into DIR")]

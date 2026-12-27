@@ -2,51 +2,6 @@
 
 vendor := "third_party/alpine-make-vm-image"
 
-# The checksums beside cosign's version, against the checksums its release publishes: check, or write them after
-# Renovate moves the version, once each download matches
-[group('deps')]
-[positional-arguments]
-pins mode="check":
-    #!/usr/bin/env bash
-    set -euo pipefail
-    mode=$1
-    [[ $mode =~ ^(check|write)$ ]] || { echo "pins: MODE is check or write" >&2; exit 2; }
-    d=$(mktemp -d)
-    trap 'rm -rf -- "$d"' EXIT
-    v=$(sed -n 's#.*github\.com/sigstore/cosign/releases/download/\(v[0-9.]*\)/.*#\1#p' just/release.just)
-    [[ -n $v ]] || { echo "pins: no cosign version in just/release.just" >&2; exit 1; }
-    url=https://github.com/sigstore/cosign/releases/download/$v
-    curl -fsSL --retry 3 -o "$d/sums" "$url/cosign_checksums.txt"
-    # every checksum first, then one rewrite of the file: a failed download changes nothing
-    declare -A want
-    for arch in amd64 arm64; do
-        want[$arch]=$(awk -v a="cosign-linux-$arch" '$2 == a { print $1 }' "$d/sums")
-        [[ ${want[$arch]} =~ ^[0-9a-f]{64}$ ]] || { echo "pins: cosign_checksums.txt has no one checksum for cosign-linux-$arch" >&2; exit 1; }
-        if [[ $mode == write ]]; then
-            curl -fsSL --retry 3 -o "$d/f" "$url/cosign-linux-$arch"
-            [[ $(sha256sum "$d/f" | cut -d' ' -f1) == "${want[$arch]}" ]] || { echo "pins: cosign-linux-$arch does not match cosign_checksums.txt" >&2; exit 1; }
-        fi
-    done
-    if [[ $mode == write ]]; then
-        cp just/release.just "$d/release.just"
-        for arch in amd64 arm64; do
-            sed -i -E "s/^( *$arch\) sum=)[^ ]*( ;;)$/\1${want[$arch]}\2/" "$d/release.just"
-        done
-        cat "$d/release.just" > just/release.just
-    fi
-    for arch in amd64 arm64; do
-        # exactly one pin, and nothing more beside it than the case's end
-        if [[ $(grep -cE "^ *$arch\) sum=" just/release.just) != 1 ]] || ! grep -qxE " *$arch\) sum=${want[$arch]} ;;" just/release.just; then
-            echo "pins: just/release.just does not pin cosign-linux-$arch at ${want[$arch]} alone, as cosign_checksums.txt does: run just repin" >&2
-            exit 1
-        fi
-    done
-    echo "pins: cosign $v"
-
-[group('deps')]
-repin: (pins "write")
-
-
 [group('deps')]
 verify-upstream:
     just go sh -c 'cd {{ vendor }} && sha256sum --check --quiet SHA256SUMS'
@@ -112,34 +67,8 @@ update-upstream tag="latest":
     just go gofmt -w "$vendor/embed.go"
     echo "alpine-make-vm-image $tag ($commit); now run: just test ./third_party/... ./internal/backend/..."
 
+# Weekly, not on pull requests, which a fault at GitHub would then block
+[doc("Check the vendored copy upstream, and fail if there is a newer release")]
 [group('deps')]
-upstream-sync:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    script={{ vendor }}/alpine-make-vm-image
-    trust() { sed -n "/^readonly ALPINE_KEYS='/,/^'\$/p; /APK_TOOLS_SHA256:=/p; /APK_TOOLS_URI:=/p" "$script" | sha256sum; }
-    before=$(trust)
-    old=$(mktemp)
-    trap 'rm -f -- "$old"' EXIT
-    cp "$script" "$old"
-    just update-upstream latest
-    git diff --quiet && exit 0
-    tag=$(sed -n 's/^tag = "\(.*\)"/\1/p' {{ vendor }}/provenance.toml)
-    branch=deps/alpine-make-vm-image-$tag
-    [[ $(gh pr list --head "$branch" --state all --json number --jq length) == 0 ]] || { echo "$tag already handled"; exit 0; }
-    title="chore(deps): update alpine-make-vm-image to $tag"
-    facts=true trusted=true
-    just go go test ./third_party/... ./internal/backend/... || { facts=false; title+=" (needs porting)"; }
-    [[ $(trust) == "$before" ]] || { trusted=false; title+=" (new trust keys)"; echo "::warning::$tag changes the signing keys or the apk-tools pin"; }
-    { echo "## alpine-make-vm-image $tag"; echo '```diff'; diff -u "$old" "$script" || true; echo '```'; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
-    git config user.name "github-actions[bot]"
-    git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-    git switch -C "$branch"
-    git commit -qam "chore(deps): update alpine-make-vm-image to $tag"
-    git push -q --force origin "$branch"
-    gh pr create -B main -H "$branch" -t "$title" -b ""
-    gh workflow run pr-title.yaml --ref "$branch" -f title="$title"
-    gh workflow run pr-validation.yaml --ref "$branch"
-    gh workflow run integration.yaml --ref "$branch"
-    if $facts && $trusted; then gh pr merge "$branch" --auto --squash || echo "::warning::auto-merge is unavailable"; fi
-    $facts || { echo "::error::TestFactsMatchUpstream failed: port the changes in internal/backend"; exit 1; }
+upstream-check: verify-upstream-remote (update-upstream "latest")
+    git diff --exit-code -- {{ vendor }} || { echo "a newer alpine-make-vm-image: run just update-upstream & see docs/development.md" >&2; exit 1; }

@@ -1,5 +1,5 @@
 #!/bin/sh
-fail() { echo "CRAMPON-UKI-FAILED: $*" > /dev/console; exit 0; }
+fail() { echo "CRAMPON-UKI-FAILED: $*" > /dev/console; poweroff; exit 0; }
 # The root file system is the initramfs the kernel unpacked, not a disk.
 [ "$(awk '$2 == "/" { print $3 }' /proc/mounts)" = rootfs ] || fail "root is not the initramfs"
 grep -q 'root=UUID' /proc/cmdline && fail "kernel command line names a root"

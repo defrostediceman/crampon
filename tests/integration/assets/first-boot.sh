@@ -1,10 +1,20 @@
 #!/bin/sh
-fail() { echo "CRAMPON-FIRST-BOOT-FAILED: $*" > /dev/console; exit 0; }
+fail() { echo "CRAMPON-FIRST-BOOT-FAILED: $*" > /dev/console; poweroff; exit 0; }
 # grub-mkconfig runs in the guest on kernel upgrades; it must be able to probe
 # the root file system the build created.
 if ! grub-mkconfig -o /tmp/grub.cfg >/dev/null 2>&1 || ! grep -q vmlinuz /tmp/grub.cfg; then
 	fail grub-mkconfig
 fi
+# Root is locked, nobody has an empty password, and SSH takes keys alone.
+grep -q '^root:[*!]' /etc/shadow || fail "root is not locked"
+! grep -q '^[^:]*::' /etc/shadow || fail "a user needs no password"
+ssh-keygen -A > /dev/null # sshd -T needs the host keys, which sshd may not have made yet
+sshd=$(sshd -T | tr '[:upper:]' '[:lower:]')
+for setting in 'port 2022' 'permitrootlogin no' 'passwordauthentication no' 'kbdinteractiveauthentication no'; do
+	echo "$sshd" | grep -qx "$setting" || fail "sshd does not have: $setting"
+done
+id -nG operator | grep -qw wheel || fail "operator is not in wheel"
+[ "$(readlink -f /etc/localtime)" = /usr/share/zoneinfo/Europe/London ] || fail "time zone"
 # GRUB's package trigger is only disabled during the build.
 [ ! -e /etc/update-grub.conf ] || fail "update-grub trigger left disabled"
 # The configured name server, written after the build hooks.

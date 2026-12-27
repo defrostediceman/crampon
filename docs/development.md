@@ -25,7 +25,8 @@ just container              # crampon:dev, with Podman
 first, from `tests/integration/`. For `physical-secure-boot.toml`, first run `just test-keys`.
 
 Unit tests need no root. Image builds and boot tests run in the Integration
-workflow through the repository's own action.
+workflow through the repository's own action. `main` requires only its last job,
+`all image tests`, which needs all the others: add a new job there too.
 
 Pull requests are squashed, so a pull request's title becomes the commit on
 `main`. CI checks that it is a conventional commit of at most 100 characters;
@@ -41,23 +42,37 @@ The `justfile` holds what the recipes share, and imports one file per area from
 
 - Dependencies are pinned, and
   [Renovate](https://github.com/defrostediceman/actions#renovate) updates them.
-  When it moves cosign, run `just repin` on its branch for the checksums.
 - Workflows use the shared
   [defrostediceman/actions](https://github.com/defrostediceman/actions) at `main`.
   `ACTIONS=<path>` makes the recipes use a local copy, to test a change to it.
 
+## The weekly workflow
+
+Every Monday, `weekly.yaml` tries what can break with no change here. It blocks
+nothing, so read its failures:
+
+- `alpine edge` builds and boots images of Alpine's next release. Fix what fails
+  before that release comes out, as `latest-stable` then names it.
+- `alpine latest-stable` does so with the release that `crampon new` chooses.
+- `vuln` looks for known vulnerabilities in the Go code. Title an update that
+  mends one `fix(deps): …`, as `chore` makes no release.
+- `upstream-check` fails on a new alpine-make-vm-image.
+
+GitHub stops the schedule after 60 days without a commit, and says so by email.
+
 ## The alpine-make-vm-image reference
 
-The Upstream sync workflow checks for a new release every Monday and opens a
-pull request. It merges itself unless `TestFactsMatchUpstream` fails or the
-signing keys or `apk.static` pin changed. By hand:
+The [weekly workflow](#the-weekly-workflow) fails when there is a new release.
+Then:
 
 ```sh
 just update-upstream            # latest release, or: just update-upstream v0.14.0
 just verify-upstream-remote     # check the vendored copy and its pins upstream
+just check
 ```
 
-Each `TestFactsMatchUpstream` failure names a behaviour to port in
+Read the diff before you commit it, above all the signing keys and the
+`apk.static` pin. Each `TestFactsMatchUpstream` failure names a behaviour to port in
 `internal/backend`.
 
 ## Releases
@@ -91,7 +106,7 @@ signs the files, and leaves a draft. Crampon's jobs then try it:
 
 - They install its RPM, and build and boot an image with its binary.
 - They build the container image, from a binary whose signature they check first,
-  and sign it.
+  and sign its provenance.
 - The draft is published if it still holds exactly the files that were signed.
 
 `just release-dry-run` builds the same files here and signs them with

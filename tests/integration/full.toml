@@ -37,6 +37,7 @@ dns = ["10.0.2.3", "fd00:6372::3"]
 
 [ssh]
 enabled = true
+port = 2022
 
 [[users]]
 name = "operator"
