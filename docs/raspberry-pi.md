@@ -76,8 +76,9 @@ machines, or a unified kernel image with
 - The firmware's settings, such as overlays, go in `/boot/usercfg.txt`. Write it
   in a [build hook](hooks.md) or on the Raspberry Pi. A few, such as `gpu_mem`,
   work only in `/boot/config.txt`: keep its `kernel` line, or the build fails.
-- `/boot/cmdline.txt` has no effect: the kernel's command line comes from GRUB or
-  the UKI.
+- `/boot/cmdline.txt` has no effect with U-Boot: the kernel's command line comes
+  from GRUB or the UKI. It counts only if you change `/boot/config.txt` to start
+  the kernel directly.
 - [Secure Boot](configuration.md#secure-boot) is refused: nothing would check
   that U-Boot itself is the one you installed.
 - `boot.serial_console` is refused, as the port's name differs between models.
@@ -85,6 +86,15 @@ machines, or a unified kernel image with
   `image.size` is `2GiB`, and only the Raspberry Pi's own firmware is added.
 - `crampon test` cannot boot the image. In the
   [GitHub Action](github-action.md), set `boot-test: "false"`.
+
+### A Raspberry Pi 5 stops at the U-Boot logo
+
+U-Boot waits two seconds for a key, and listens on the serial port too. With
+nothing on the debug connector, a Raspberry Pi 5 can reportedly take noise for a
+key and stop there.
+
+If yours does, add `enable_uart=0` to `/boot/usercfg.txt`. This turns off the
+serial port, and has not been tested with Crampon.
 
 ## Upgrades
 
