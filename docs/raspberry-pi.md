@@ -20,7 +20,8 @@ The image holds what Alpine's 64-bit U-Boot supports: the Raspberry Pi 3, 4 and
 | --- | --- |
 | 3 B, 4 B | In QEMU, without the Raspberry Pi's own firmware: Alpine 3.23, upgraded to 3.25's kernel, U-Boot and firmware. |
 | Compute Module 5 Lite | On the board, from an SD card, with GRUB: Alpine 3.25, with its kernel, U-Boot and firmware installed again. |
-| 5 and others | No. |
+| 5 (1 GB) | On the board, from an SD card, with GRUB: Alpine 3.25, eight cold starts, wired network, and its kernel, U-Boot and firmware installed again. |
+| Others | No. |
 
 - A unified kernel image has been tested in QEMU only.
 - Start a Raspberry Pi 5 or Compute Module 5 from an SD card. U-Boot found no
@@ -89,12 +90,23 @@ machines, or a unified kernel image with
 
 ### A Raspberry Pi 5 stops at the U-Boot logo
 
-U-Boot waits two seconds for a key, and listens on the serial port too. With
-nothing on the debug connector, a Raspberry Pi 5 can reportedly take noise for a
-key and stop there.
+U-Boot waits two seconds for a key, and listens on the serial port too. Anything
+that arrives there stops it, and with nothing on the debug connector, that can
+reportedly be noise. `enable_uart=0` does not help.
 
-If yours does, add `enable_uart=0` to `/boot/usercfg.txt`. This turns off the
-serial port, and has not been tested with Crampon.
+If yours stops, have the firmware start the kernel itself, without U-Boot, in a
+[build hook](hooks.md):
+
+```sh
+cat > /boot/config.txt <<'EOF'
+arm_64bit=1
+kernel=vmlinuz-rpi
+initramfs initramfs-rpi
+include usercfg.txt
+EOF
+root=$(awk '$2 == "/" { print $1 }' /etc/fstab)
+echo "root=$root rootfstype=ext4 modules=mmc console=tty0" > /boot/cmdline.txt
+```
 
 ## Upgrades
 
